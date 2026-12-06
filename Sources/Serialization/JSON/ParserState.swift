@@ -1663,10 +1663,16 @@ extension JSONParserDecoder {
                 return
             }
 
-            /// Skips a single JSON value (string, number, boolean, null, object, or array)
-            /// with zero heap allocations and no recursion, validating container nesting
-            /// up to `maxDepth` (clamped to 512) using a fixed stack bitset.
-            /// Used by `peekField` lookahead before rewinding to the strict decode pass.
+            /// Finds the end of a single JSON value (string, number, boolean, null, object, or array)
+            /// with zero heap allocations and no recursion.
+            ///
+            /// This is a structural skip for `peekField` lookahead, not a validator. Inside an object
+            /// or array it only tracks string boundaries and checks that braces and brackets pair up,
+            /// to a depth of `maxDepth` (clamped to 512) recorded in a fixed stack bitset. It does not
+            /// check keys, separators, or scalar syntax, so it accepts some input that
+            /// `ParserState.skipValue()` rejects. Callers must not treat a successful skip as proof
+            /// that the value is well-formed: `peekField` rewinds, and the value is validated when
+            /// the object is decoded.
             @inlinable
             mutating func fastSkipValue(maxDepth: Int) throws(JSONError) {
                 let first = try consumeWhitespaceAndPeek()

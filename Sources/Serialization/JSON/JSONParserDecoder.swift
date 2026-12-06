@@ -323,11 +323,17 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             key: StaticString,
             decodeValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> T
         ) throws(CodingError.Decoding) -> T? {
+            // Lookahead never consumes input: every exit restores the reader position and
+            // the coding path key to what they were on entry.
             let savedOffset = parserState.reader.readOffset
+            let savedPathNode = parserState.currentTopCodingPathNode.pointee
+            defer {
+                parserState.reader.readOffset = savedOffset
+                parserState.currentTopCodingPathNode.pointee = savedPathNode
+            }
             do throws(_JSONDecodingError) {
                 var nextChar = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
                 if nextChar == ._closebrace {
-                    parserState.reader.readOffset = savedOffset
                     return nil
                 }
 
@@ -363,18 +369,24 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                             }
                         }
                     }
+                    // The reader is just past the key's closing quote.
+                    let keyEnd = parserState.reader.readOffset - 1
 
                     let colon = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
                     try parserState.reader.expectObjectKeyValueColon(colon) ^^ .jsonError
                     parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
 
+                    // Same as `decodeEachField`: errors thrown while reading this field's value report its key.
+                    let keyBuffer = parserState.reader.bytes.extracting(unchecked: keyStart..<keyEnd).withUnsafeBytes { $0 }
+                    parserState.currentTopCodingPathNode.pointee.setDictionaryKey(keyBuffer)
+
                     if matched {
                         valueDecoder.state.copyRelevantState(from: self.parserState)
-                        let result = try valueDecoderClosure(&valueDecoder) ^^ .decodingError
-                        self.parserState.reader.readOffset = savedOffset
-                        return result
+                        return try valueDecoderClosure(&valueDecoder) ^^ .decodingError
                     }
 
+                    // Lookahead only needs to find where this value ends, so it uses the structural
+                    // skipper. The value is fully validated when the object is decoded afterwards.
                     let remainingDepth = max(1, JSONParserDecoder.maximumRecursionDepth - self.parserState.depth)
                     try parserState.reader.fastSkipValue(maxDepth: remainingDepth) ^^ .jsonError
 
@@ -384,18 +396,15 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                         parserState.reader.moveReaderIndex(forwardBy: 1)
                         nextChar = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
                         if nextChar == ._closebrace {
-                            self.parserState.reader.readOffset = savedOffset
                             return nil
                         }
                     case ._closebrace:
-                        self.parserState.reader.readOffset = savedOffset
                         return nil
                     default:
                         throw .json(JSONError.unexpectedCharacter(context: "in object during peekField", ascii: sep, location: parserState.reader.sourceLocation))
                     }
                 }
             } catch {
-                self.parserState.reader.readOffset = savedOffset
                 switch error {
                 case .json(let error):
                     throw error.at(self.codingPath)
@@ -404,7 +413,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 }
             }
         }
-        
+
         public func prepareIntermediateValueStorage() -> JSONIntermediateKeyValueStorage {
             .init(options: self.parserState.options[])
         }
@@ -1219,6 +1228,13 @@ extension JSONParserDecoder {
     @_lifetime(self: copy self)
     public mutating func decodeAny<V: JSONDecodingVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V) throws(CodingError.Decoding) -> V.DecodedValue {
         // TODO: Add coding path
+        if midContainer {
+            // A wrapping decoder (see `withWrappingDecoder(_:)`) is already positioned inside an
+            // object, past its opening brace, so there is no leading byte to dispatch on.
+            return try self.decodeDictionary { dictDecoder throws(CodingError.Decoding) in
+                try visitor.visit(decoder: &dictDecoder)
+            }
+        }
         do throws(_JSONDecodingError) {
             let byte = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
             let result: V.DecodedValue
@@ -1261,11 +1277,6 @@ extension JSONParserDecoder {
     
     @_lifetime(self: copy self)
     public mutating func decodeJSONPrimitive() throws(CodingError.Decoding) -> JSONPrimitive {
-        if midContainer {
-            return try self.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                try JSONElementVisitor().visit(decoder: &structDecoder)
-            }
-        }
         return try decodeAny(JSONElementVisitor())
     }
     
@@ -1672,6 +1683,13 @@ extension JSONParserDecoder: CommonDecoder {
     
     @_lifetime(self: copy self)
     public mutating func decodeAny<V: CommonDecodingVisitor>(_ visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
+        if midContainer {
+            // A wrapping decoder (see `withWrappingDecoder(_:)`) is already positioned inside an
+            // object, past its opening brace, so there is no leading byte to dispatch on.
+            return try self.decodeDictionary { dictDecoder throws(CodingError.Decoding) in
+                try visitor.visit(decoder: &dictDecoder)
+            }
+        }
         do throws(_JSONDecodingError) {
             let byte = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
             let result: V.DecodedValue

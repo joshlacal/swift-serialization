@@ -107,6 +107,56 @@ private enum PeekUnion: Equatable, JSONDecodable {
     }
 }
 
+/// Collects an object's keys through `decodeAny`, to exercise visitor-based decoding
+/// inside `withWrappingDecoder`.
+private struct KeyListVisitor: JSONDecodingVisitor {
+    typealias DecodedValue = [String]
+    var prefersArbitraryPrecisionNumbers: Bool { false }
+
+    func visit(decoder: inout some JSONDictionaryDecoder & ~Escapable) throws(CodingError.Decoding) -> [String] {
+        var keys: [String] = []
+        try decoder.decodeEachKeyAndValue { key, _ throws(CodingError.Decoding) in
+            keys.append(key)
+        }
+        return keys
+    }
+
+    func visit(decoder: inout some JSONArrayDecoder & ~Escapable) throws(CodingError.Decoding) -> [String] { ["<array>"] }
+    func visit(_ integer: Int64) throws(CodingError.Decoding) -> [String] { ["<number>"] }
+    func visit(_ integer: UInt64) throws(CodingError.Decoding) -> [String] { ["<number>"] }
+    func visit(_ double: Double) throws(CodingError.Decoding) -> [String] { ["<number>"] }
+    func visit(_ bool: Bool) throws(CodingError.Decoding) -> [String] { ["<bool>"] }
+    func visitUTF8Bytes(_ span: UTF8Span) throws(CodingError.Decoding) -> [String] { ["<string>"] }
+    func visitArbitraryPrecisionNumber(_ span: UTF8Span) throws(CodingError.Decoding) -> [String] { ["<number>"] }
+    func visitArbitraryPrecisionNumber(_ string: String) throws(CodingError.Decoding) -> [String] { ["<number>"] }
+    func visitNone() throws(CodingError.Decoding) -> [String] { ["<null>"] }
+}
+
+/// Peeks the `$type` tag as a string, then reads the whole object through a visitor.
+private struct PeekedKeys: Equatable, JSONDecodable {
+    let tag: String?
+    let keys: [String]
+
+    static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> PeekedKeys {
+        try decoder.decodeStruct { s throws(CodingError.Decoding) in
+            let tag = try s.peekField(key: "$type", decodeValue: { d throws(CodingError.Decoding) in
+                try d.decode(String.self)
+            })
+            let keys = try s.withWrappingDecoder { d throws(CodingError.Decoding) in
+                try d.decodeAny(KeyListVisitor())
+            }
+            return PeekedKeys(tag: tag, keys: keys)
+        }
+    }
+}
+
+private func decodeWithBothDecoders<T: JSONDecodable>(_ type: T.Type, _ json: String) throws -> (parser: T, primitive: T) {
+    let parser = try NewJSONDecoder().decode(T.self, from: Data(json.utf8).bytes)
+    let prim = try NewJSONDecoder().decode(JSONPrimitive.self, from: Data(json.utf8).bytes)
+    var primDecoder = JSONPrimitiveDecoder(value: prim)
+    return (parser, try T.decode(from: &primDecoder))
+}
+
 @Suite("JSONDictionaryDecoder.peekField")
 struct PeekFieldTests {
     @Test("Matches $type first, middle, and last")
@@ -178,5 +228,81 @@ struct PeekFieldTests {
         var primDecoder = JSONPrimitiveDecoder(value: prim)
         let decoded = try PeekUnion.decode(from: &primDecoder)
         #expect(decoded == .alpha(PeekAlpha(name: "prim", count: 9)))
+    }
+
+    @Test("decodeAny with a custom visitor reads the whole object inside withWrappingDecoder")
+    func decodeAnyInsideWrappingDecoder() throws {
+        let tagged = try decodeWithBothDecoders(PeekedKeys.self, #"{"a":1,"$type":"t","b":[1,{"c":2}]}"#)
+        #expect(tagged.parser == PeekedKeys(tag: "t", keys: ["a", "$type", "b"]))
+        #expect(tagged.primitive == tagged.parser)
+
+        let empty = try decodeWithBothDecoders(PeekedKeys.self, #"{}"#)
+        #expect(empty.parser == PeekedKeys(tag: nil, keys: []))
+        #expect(empty.primitive == empty.parser)
+    }
+
+    @Test("A missing key returns nil and leaves the object fully decodable")
+    func missingKeyLeavesDecoderUntouched() throws {
+        let decoded = try decodeWithBothDecoders(PeekedKeys.self, #"{"a":{"$type":"nested"},"b":"two"}"#)
+        #expect(decoded.parser == PeekedKeys(tag: nil, keys: ["a", "b"]))
+        #expect(decoded.primitive == decoded.parser)
+    }
+
+    @Test("The first occurrence of a duplicated key is used")
+    func firstDuplicateKeyWins() throws {
+        let decoded = try decodeWithBothDecoders(PeekedKeys.self, #"{"$type":"first","a":1,"$type":"second"}"#)
+        #expect(decoded.parser.tag == "first")
+        #expect(decoded.primitive.tag == "first")
+    }
+
+    @Test("An error in the peeked value reports the field's coding path")
+    func peekedValueErrorCodingPath() throws {
+        // `PeekedKeys` decodes the tag as a string, so a number is a type mismatch at `$type`.
+        let nested = #"{"outer":{"name":"x","$type":123}}"#
+        struct Outer: JSONDecodable {
+            static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Outer {
+                try decoder.decodeStruct { s throws(CodingError.Decoding) in
+                    try s.decodeEachKeyAndValue { _, v throws(CodingError.Decoding) in
+                        _ = try v.decode(PeekedKeys.self)
+                    }
+                    return Outer()
+                }
+            }
+        }
+        let error = try #require(throws: CodingError.Decoding.self) {
+            _ = try NewJSONDecoder().decode(Outer.self, from: Data(nested.utf8).bytes)
+        }
+        let path = try #require(error.codingPath).description
+        #expect(path == "outer.$type")
+    }
+
+    @Test("Invalid JSON in a value skipped by the lookahead is still rejected")
+    func invalidJSONInSkippedValue() throws {
+        // Key present: the lookahead finds `$type`, and decoding the object reports the syntax error.
+        for json in [
+            #"{"bad":{ unquoted !@# garbage },"$type":"example.alpha","name":"x","count":1}"#,
+            #"{"bad":[1 2],"$type":"example.alpha","name":"x","count":1}"#,
+        ] {
+            let error = try #require(throws: CodingError.Decoding.self) {
+                _ = try NewJSONDecoder().decode(PeekUnion.self, from: Data(json.utf8).bytes)
+            }
+            #expect(!String(describing: error).contains("missing $type"), "\(json) -> \(error)")
+            let path = try #require(error.codingPath).description
+            #expect(path.hasPrefix("bad"), "\(json) -> \(path)")
+        }
+
+        // Key absent: `peekField` returns nil, and decoding the object still reports the syntax error.
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try NewJSONDecoder().decode(PeekedKeys.self, from: Data(#"{"bad":{ unquoted !@# garbage },"name":"x"}"#.utf8).bytes)
+        }
+    }
+
+    @Test("A structural error found by the lookahead reports the skipped field's coding path")
+    func lookaheadErrorCodingPath() throws {
+        let error = try #require(throws: CodingError.Decoding.self) {
+            _ = try NewJSONDecoder().decode(PeekUnion.self, from: Data(#"{"bad":[1,2},"$type":"example.alpha"}"#.utf8).bytes)
+        }
+        let path = try #require(error.codingPath).description
+        #expect(path == "bad")
     }
 }

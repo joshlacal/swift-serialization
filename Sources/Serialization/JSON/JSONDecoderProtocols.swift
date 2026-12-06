@@ -67,17 +67,28 @@ public protocol JSONDictionaryDecoder: CommonStructDecoder, CommonDictionaryDeco
     @_lifetime(self: copy self)
     mutating func withWrappingDecoder<T>(_ closure: (inout ValueDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T
 
-    /// Scans top-level keys of the current object for a field matching `key`,
-    /// skipping non-matching values without allocating intermediate trees.
+    /// Looks ahead in the current object for a field named `key` and decodes its value,
+    /// without consuming any input.
     ///
-    /// When `key` is found, `valueDecoderClosure` decodes its value and the
-    /// decoder is restored to the start of the object so subsequent decoding
-    /// (such as ``withWrappingDecoder(_:)``) reads the full object.
+    /// Use this to read a discriminator (for example, the `"type"` field of an internally
+    /// tagged union) that may appear anywhere in the object, then decode the whole object
+    /// with ``withWrappingDecoder(_:)`` once the concrete type is known.
+    ///
+    /// The search covers the fields that have not been decoded yet. Call this before
+    /// decoding any field of the object; calling it after a field has been consumed is not
+    /// supported. On return, whether a value is returned, `nil` is returned, or an error is
+    /// thrown, the decoder is where it was before the call.
+    ///
+    /// If the object contains `key` more than once, the first occurrence is used.
+    ///
+    /// The lookahead may pass over the other fields without fully validating them. Malformed
+    /// input in those fields is reported when the object itself is decoded, so a `nil` result
+    /// means only that `key` was not found.
     ///
     /// - Parameters:
-    ///   - key: The exact top-level field name to locate (for example, `"$type"`).
+    ///   - key: The exact field name to locate.
     ///   - valueDecoderClosure: Closure invoked with a decoder positioned at the matched field's value.
-    /// - Returns: The decoded value returned by `valueDecoderClosure`, or `nil` if `key` is not present.
+    /// - Returns: The value returned by `valueDecoderClosure`, or `nil` if `key` is not present.
     @_lifetime(self: copy self)
     mutating func peekField<T: ~Copyable>(
         key: StaticString,
