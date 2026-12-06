@@ -66,7 +66,24 @@ public protocol JSONDictionaryDecoder: CommonStructDecoder, CommonDictionaryDeco
 
     @_lifetime(self: copy self)
     mutating func withWrappingDecoder<T>(_ closure: (inout ValueDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T
-    
+
+    /// Scans top-level keys of the current object for a field matching `key`,
+    /// skipping non-matching values without allocating intermediate trees.
+    ///
+    /// When `key` is found, `valueDecoderClosure` decodes its value and the
+    /// decoder is restored to the start of the object so subsequent decoding
+    /// (such as ``withWrappingDecoder(_:)``) reads the full object.
+    ///
+    /// - Parameters:
+    ///   - key: The exact top-level field name to locate (for example, `"$type"`).
+    ///   - valueDecoderClosure: Closure invoked with a decoder positioned at the matched field's value.
+    /// - Returns: The decoded value returned by `valueDecoderClosure`, or `nil` if `key` is not present.
+    @_lifetime(self: copy self)
+    mutating func peekField<T: ~Copyable>(
+        key: StaticString,
+        decodeValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> T
+    ) throws(CodingError.Decoding) -> T?
+
     func prepareIntermediateValueStorage() -> JSONIntermediateKeyValueStorage
     
     var sizeHint: Int? { get }

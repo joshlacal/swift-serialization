@@ -317,6 +317,93 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             self.parserState.copyRelevantState(from: decoder.state)
             return result
         }
+
+        @_lifetime(self: copy self)
+        public mutating func peekField<T: ~Copyable>(
+            key: StaticString,
+            decodeValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> T
+        ) throws(CodingError.Decoding) -> T? {
+            let savedOffset = parserState.reader.readOffset
+            do throws(_JSONDecodingError) {
+                var nextChar = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
+                if nextChar == ._closebrace {
+                    parserState.reader.readOffset = savedOffset
+                    return nil
+                }
+
+                var valueDecoder = JSONParserDecoder(state: self.parserState)
+                while true {
+                    _ = try parserState.reader.expectBeginningOfObjectKey(nextChar) ^^ .jsonError
+                    parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
+
+                    let keyStart = parserState.reader.readOffset
+                    var matched = false
+                    if try (parserState.reader.matchExpectedString(key) ^^ .jsonError),
+                       parserState.reader.peek() == ._quote
+                    {
+                        parserState.reader.moveReaderIndex(forwardBy: 1) // consume close quote
+                        matched = true
+                    } else {
+                        parserState.reader.readOffset = keyStart
+                        let stopByte = try parserState.reader.skipUTF8StringTillQuoteOrBackslash() ^^ .jsonError
+                        if stopByte == ._quote {
+                            parserState.reader.moveReaderIndex(forwardBy: 1) // consume close quote
+                        } else {
+                            // Rare escaped key (e.g. "\u0024type"): decode and compare.
+                            parserState.reader.readOffset = keyStart
+                            let parsed = try parserState.reader.parsedStringContentAndTrailingQuote()
+                            switch parsed {
+                            case .span(let span):
+                                matched = span.span.withUnsafeBufferPointer { buff in
+                                    guard buff.count == key.utf8CodeUnitCount else { return false }
+                                    return memcmp(buff.baseAddress!, key.utf8Start, key.utf8CodeUnitCount) == 0
+                                }
+                            case .string(let s, _):
+                                matched = (s == key.description)
+                            }
+                        }
+                    }
+
+                    let colon = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
+                    try parserState.reader.expectObjectKeyValueColon(colon) ^^ .jsonError
+                    parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
+
+                    if matched {
+                        valueDecoder.state.copyRelevantState(from: self.parserState)
+                        let result = try valueDecoderClosure(&valueDecoder) ^^ .decodingError
+                        self.parserState.reader.readOffset = savedOffset
+                        return result
+                    }
+
+                    let remainingDepth = max(1, JSONParserDecoder.maximumRecursionDepth - self.parserState.depth)
+                    try parserState.reader.fastSkipValue(maxDepth: remainingDepth) ^^ .jsonError
+
+                    let sep = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
+                    switch sep {
+                    case ._comma:
+                        parserState.reader.moveReaderIndex(forwardBy: 1)
+                        nextChar = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
+                        if nextChar == ._closebrace {
+                            self.parserState.reader.readOffset = savedOffset
+                            return nil
+                        }
+                    case ._closebrace:
+                        self.parserState.reader.readOffset = savedOffset
+                        return nil
+                    default:
+                        throw .json(JSONError.unexpectedCharacter(context: "in object during peekField", ascii: sep, location: parserState.reader.sourceLocation))
+                    }
+                }
+            } catch {
+                self.parserState.reader.readOffset = savedOffset
+                switch error {
+                case .json(let error):
+                    throw error.at(self.codingPath)
+                case .decoding(let error):
+                    throw error
+                }
+            }
+        }
         
         public func prepareIntermediateValueStorage() -> JSONIntermediateKeyValueStorage {
             .init(options: self.parserState.options[])
@@ -1174,6 +1261,11 @@ extension JSONParserDecoder {
     
     @_lifetime(self: copy self)
     public mutating func decodeJSONPrimitive() throws(CodingError.Decoding) -> JSONPrimitive {
+        if midContainer {
+            return try self.decodeStruct { structDecoder throws(CodingError.Decoding) in
+                try JSONElementVisitor().visit(decoder: &structDecoder)
+            }
+        }
         return try decodeAny(JSONElementVisitor())
     }
     

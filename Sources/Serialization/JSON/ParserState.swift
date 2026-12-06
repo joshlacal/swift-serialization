@@ -1662,6 +1662,92 @@ extension JSONParserDecoder {
                 // Either we hit EOF and an error was already thrown, or we hit an unescaped quote, and we're done.
                 return
             }
+
+            /// Skips a single JSON value (string, number, boolean, null, object, or array)
+            /// with zero heap allocations and no recursion, validating container nesting
+            /// up to `maxDepth` (clamped to 512) using a fixed stack bitset.
+            /// Used by `peekField` lookahead before rewinding to the strict decode pass.
+            @inlinable
+            mutating func fastSkipValue(maxDepth: Int) throws(JSONError) {
+                let first = try consumeWhitespaceAndPeek()
+                switch first {
+                case ._quote:
+                    moveReaderIndex(forwardBy: 1)
+                    try skipUTF8StringTillNextUnescapedQuote()
+                    moveReaderIndex(forwardBy: 1)
+                    return
+                case ._openbrace, ._openbracket:
+                    let limit = min(max(maxDepth, 1), 512)
+                    // 512-bit stack bitset: bit = 1 for '{', bit = 0 for '['.
+                    var kindBits = InlineArray<8, UInt64>(repeating: 0)
+                    var depth = 1
+                    if first == ._openbrace {
+                        kindBits[0] = 1
+                    }
+                    moveReaderIndex(forwardBy: 1)
+                    let end = endOffset
+                    while depth > 0 {
+                        guard readOffset < end else {
+                            throw JSONError.unexpectedEndOfFile
+                        }
+                        let b = bytes._loadByteUnchecked(readOffset)
+                        switch b {
+                        case ._quote:
+                            moveReaderIndex(forwardBy: 1)
+                            try skipUTF8StringTillNextUnescapedQuote()
+                            moveReaderIndex(forwardBy: 1)
+                        case ._openbrace:
+                            guard depth < limit else {
+                                throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
+                            }
+                            let word = depth >> 6
+                            let mask: UInt64 = 1 &<< (depth & 63)
+                            kindBits[word] |= mask
+                            depth += 1
+                            moveReaderIndex(forwardBy: 1)
+                        case ._openbracket:
+                            guard depth < limit else {
+                                throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
+                            }
+                            let word = depth >> 6
+                            let mask: UInt64 = 1 &<< (depth & 63)
+                            kindBits[word] &= ~mask
+                            depth += 1
+                            moveReaderIndex(forwardBy: 1)
+                        case ._closebrace:
+                            depth -= 1
+                            let word = depth >> 6
+                            let mask: UInt64 = 1 &<< (depth & 63)
+                            guard (kindBits[word] & mask) != 0 else {
+                                throw JSONError.unexpectedCharacter(context: "mismatched closing brace", ascii: b, location: sourceLocation)
+                            }
+                            moveReaderIndex(forwardBy: 1)
+                        case ._closebracket:
+                            depth -= 1
+                            let word = depth >> 6
+                            let mask: UInt64 = 1 &<< (depth & 63)
+                            guard (kindBits[word] & mask) == 0 else {
+                                throw JSONError.unexpectedCharacter(context: "mismatched closing bracket", ascii: b, location: sourceLocation)
+                            }
+                            moveReaderIndex(forwardBy: 1)
+                        default:
+                            moveReaderIndex(forwardBy: 1)
+                        }
+                    }
+                    return
+                case UInt8(ascii: "t"), UInt8(ascii: "f"):
+                    _ = try readBool()
+                    return
+                case UInt8(ascii: "n"):
+                    try readNull()
+                    return
+                case UInt8(ascii: "-"), _asciiNumbers:
+                    _ = skipNumber()
+                    return
+                default:
+                    throw JSONError.unexpectedCharacter(context: "while skipping JSON value", ascii: first, location: sourceLocation)
+                }
+            }
         }
 
     }

@@ -198,6 +198,21 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             var subDecoder = JSONPrimitiveDecoder(value: .dictionary(Array(self.dictionary)), options: self.options, codingPath: self.codingPath, depth: self.depth)
             return try closure(&subDecoder)
         }
+
+        public mutating func peekField<T: ~Copyable>(
+            key: StaticString,
+            decodeValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> T
+        ) throws(CodingError.Decoding) -> T? {
+            let keyStr = key.description
+            guard let val = dictionary[keyStr] else { return nil }
+            var valueDecoder = JSONPrimitiveDecoder(
+                value: val,
+                options: self.options,
+                codingPath: self.codingPath.appending(keyStr),
+                depth: self.depth
+            )
+            return try valueDecoderClosure(&valueDecoder)
+        }
         
         public func prepareIntermediateValueStorage() -> JSONIntermediateKeyValueStorage {
             .init(options: self.options)
