@@ -12,6 +12,7 @@
 
 // MARK: CommonDecodable primitive types
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension String: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -20,6 +21,7 @@ extension String: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -28,6 +30,7 @@ extension Int: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int8: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -36,6 +39,7 @@ extension Int8: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int16: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -44,6 +48,7 @@ extension Int16: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int32: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -52,6 +57,7 @@ extension Int32: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int64: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -60,6 +66,7 @@ extension Int64: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int128: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -68,6 +75,7 @@ extension Int128: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -76,6 +84,7 @@ extension UInt: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt8: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -84,6 +93,7 @@ extension UInt8: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt16: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -92,6 +102,7 @@ extension UInt16: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt32: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -100,6 +111,7 @@ extension UInt32: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt64: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -108,6 +120,7 @@ extension UInt64: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt128: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -116,6 +129,7 @@ extension UInt128: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Float: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -124,6 +138,7 @@ extension Float: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Double: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -132,6 +147,7 @@ extension Double: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Bool: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -140,6 +156,7 @@ extension Bool: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Optional: CommonDecodable where Wrapped: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -152,6 +169,7 @@ extension Optional: CommonDecodable where Wrapped: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Array: CommonDecodable where Element: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -160,6 +178,7 @@ extension Array: CommonDecodable where Element: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Dictionary: CommonDecodable where Key: CodingStringKeyRepresentable, Value: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -170,6 +189,7 @@ extension Dictionary: CommonDecodable where Key: CodingStringKeyRepresentable, V
 
 // MARK: RawRepresentable extension
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension RawRepresentable where Self: CommonDecodable, RawValue: CommonDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -184,6 +204,7 @@ extension RawRepresentable where Self: CommonDecodable, RawValue: CommonDecodabl
 
 // MARK: stdlib adoptions
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension InlineArray: CommonDecodable where Element: CommonDecodable & ~Copyable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -207,6 +228,7 @@ extension InlineArray: CommonDecodable where Element: CommonDecodable & ~Copyabl
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Range: CommonDecodable where Bound: CommonDecodable {
     public static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> Range {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
@@ -224,6 +246,7 @@ extension Range: CommonDecodable where Bound: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension PartialRangeUpTo: CommonDecodable where Bound: CommonDecodable {
     public static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> PartialRangeUpTo {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in

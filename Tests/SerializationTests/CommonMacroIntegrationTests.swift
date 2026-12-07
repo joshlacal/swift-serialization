@@ -18,12 +18,14 @@ import Foundation
 #endif
 import NewCodable
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonEncodable
 struct CommonSimplePost {
     let title: String
     let body: String
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonEncodable
 struct CommonBlogPost {
     let title: String
@@ -32,15 +34,18 @@ struct CommonBlogPost {
     let rating: Double?
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonEncodable
 struct CommonEmptyEncodable {}
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 struct CommonRoundTripPerson {
     let name: String
     let age: Int
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 struct CommonRoundTripPost {
     let title: String
@@ -48,26 +53,31 @@ struct CommonRoundTripPost {
     let rating: Double?
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonDecodable
 struct CommonDecodableOnly {
     let name: String
     let value: Int
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonDecodable
 struct CommonDecodableOnlyWithRequiredCustomKey {
     @CodingKey("date_published") let publishDate: String
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonDecodable
 struct CommonEmptyDecodable {}
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 struct CommonCodablePerson {
     let name: String
     let age: Int
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 struct CommonCodablePost {
     let title: String
@@ -75,12 +85,14 @@ struct CommonCodablePost {
     let rating: Double?
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 struct CommonCodableStructWithDefaultedProperty {
     @CodableDefault("hello")
     let bar: String
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 struct CommonCodableStructWithVarDefaultProperty {
     let name: String
@@ -89,6 +101,7 @@ struct CommonCodableStructWithVarDefaultProperty {
 
 // Public types exercise access-level propagation in the generated extensions.
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonEncodable
 public struct PublicCommonEncodablePerson {
     public var name: String
@@ -98,11 +111,13 @@ public struct PublicCommonEncodablePerson {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonDecodable
 public struct PublicCommonDecodablePerson {
     public var name: String
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 public struct PublicCommonCodablePerson {
     public var name: String
@@ -113,6 +128,7 @@ public struct PublicCommonCodablePerson {
 }
 
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 struct CommonCodableStructWithAliasedProperty {
     @DecodableAlias("baz", "qux")
@@ -123,6 +139,7 @@ struct CommonCodableStructWithAliasedProperty {
 @Suite("@CommonEncodable Macro Integration")
 struct CommonEncodableMacroIntegrationTests {
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func simpleStruct() throws {
         let post = CommonSimplePost(title: "Hello", body: "World")
         let data = try NewJSONEncoder().encode(post)
@@ -130,6 +147,7 @@ struct CommonEncodableMacroIntegrationTests {
         #expect(json == #"{"title":"Hello","body":"World"}"#)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func customCodingKey() throws {
         let post = CommonBlogPost(title: "Test", publishDate: "2026-01-01", tags: ["swift"], rating: 4.5)
         let data = try NewJSONEncoder().encode(post)
@@ -137,6 +155,7 @@ struct CommonEncodableMacroIntegrationTests {
         #expect(json == #"{"title":"Test","date_published":"2026-01-01","tags":["swift"],"rating":4.5}"#)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func optionalNilValue() throws {
         let post = CommonBlogPost(title: "Test", publishDate: "2026-01-01", tags: [], rating: nil)
         let data = try NewJSONEncoder().encode(post)
@@ -144,6 +163,7 @@ struct CommonEncodableMacroIntegrationTests {
         #expect(json == #"{"title":"Test","date_published":"2026-01-01","tags":[],"rating":null}"#)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func emptyStruct() throws {
         let empty = CommonEmptyEncodable()
         let data = try NewJSONEncoder().encode(empty)
@@ -154,6 +174,7 @@ struct CommonEncodableMacroIntegrationTests {
 
 // MARK: - @CodableBy with @CommonCodable Integration Tests
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 struct CommonCodableByISO8601Type: Equatable {
     @CodableBy(.dateFormat(.iso8601))
@@ -163,6 +184,7 @@ struct CommonCodableByISO8601Type: Equatable {
     let modifiedAt: Date
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 struct CommonCodableByBase64Type: Equatable {
     @CodableBy(.base64)
@@ -172,6 +194,7 @@ struct CommonCodableByBase64Type: Equatable {
 @Suite("@CodableBy with @CommonCodable Integration")
 struct CommonCodableByIntegrationTests {
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func iso8601RoundTrip() throws {
         let date = try Date.ISO8601FormatStyle().parse("2026-01-15T10:30:00Z")
         let date2 = try Date.ISO8601FormatStyle().parse("2026-01-15T10:42:00Z")
@@ -183,6 +206,7 @@ struct CommonCodableByIntegrationTests {
         #expect(decoded == original)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func base64RoundTrip() throws {
         let bytes = Data([0xDE, 0xAD, 0xBE, 0xEF])
         let original = CommonCodableByBase64Type(payload: bytes)
@@ -197,6 +221,7 @@ struct CommonCodableByIntegrationTests {
 @Suite("@CommonDecodable Macro Integration")
 struct CommonDecodableMacroIntegrationTests {
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTripBasic() throws {
         let original = CommonRoundTripPerson(name: "Alice", age: 30)
         let data = try NewJSONEncoder().encode(original)
@@ -207,6 +232,7 @@ struct CommonDecodableMacroIntegrationTests {
         #expect(decoded.age == 30)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTripCustomCodingKey() throws {
         let original = CommonRoundTripPost(title: "Hello", publishDate: "2026-01-01", rating: 4.5)
         let data = try NewJSONEncoder().encode(original)
@@ -218,6 +244,7 @@ struct CommonDecodableMacroIntegrationTests {
         #expect(decoded.rating == 4.5)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTripOptionalNil() throws {
         let original = CommonRoundTripPost(title: "Test", publishDate: "2026-03-05", rating: nil)
         let data = try NewJSONEncoder().encode(original)
@@ -226,6 +253,7 @@ struct CommonDecodableMacroIntegrationTests {
         #expect(decoded.rating == nil)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func decodeOnly() throws {
         let json = Data(#"{"name":"Bob","value":42}"#.utf8)
         let decoded = try NewJSONDecoder().decode(CommonDecodableOnly.self, from: json)
@@ -233,6 +261,7 @@ struct CommonDecodableMacroIntegrationTests {
         #expect(decoded.value == 42)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func missingRequiredFieldErrorIncludesCustomKeyName() {
         let json = Data("{}".utf8)
 
@@ -246,6 +275,7 @@ struct CommonDecodableMacroIntegrationTests {
         #expect(error.debugDescription.contains("Missing required field 'date_published'"))
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func emptyDecodable() throws {
         let json = Data("{}".utf8)
         let decoded = try NewJSONDecoder().decode(CommonEmptyDecodable.self, from: json)
@@ -253,30 +283,35 @@ struct CommonDecodableMacroIntegrationTests {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 enum CommonSimpleStatus: Equatable {
     case active
     case inactive
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 enum CommonTaskStatus: Equatable {
     @CodingKey("in_progress") case inProgress
     case done
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 enum CommonFlexibleStatus: Equatable {
     @DecodableAlias("in-progress") @CodingKey("in_progress") case inProgress
     case done
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 enum CommonShape: Equatable {
     case circle(radius: Double)
     case point
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @CommonCodable
 enum CommonWrapper: Equatable {
     case single(Int)
@@ -286,6 +321,7 @@ enum CommonWrapper: Equatable {
 @Suite("@CommonCodable Macro Integration")
 struct CommonCodableMacroIntegrationTests {
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTrip() throws {
         let original = CommonCodablePerson(name: "Alice", age: 30)
         let data = try NewJSONEncoder().encode(original)
@@ -296,6 +332,7 @@ struct CommonCodableMacroIntegrationTests {
         #expect(decoded.age == 30)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTripWithCustomKey() throws {
         let original = CommonCodablePost(title: "Hello", publishDate: "2026-01-01", rating: 4.5)
         let data = try NewJSONEncoder().encode(original)
@@ -307,6 +344,7 @@ struct CommonCodableMacroIntegrationTests {
         #expect(decoded.rating == 4.5)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTripOptionalNil() throws {
         let original = CommonCodablePost(title: "Test", publishDate: "2026-03-10", rating: nil)
         let data = try NewJSONEncoder().encode(original)
@@ -315,6 +353,7 @@ struct CommonCodableMacroIntegrationTests {
         #expect(decoded.rating == nil)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func enumWithoutAssociatedValues() throws {
         let original = CommonSimpleStatus.active
         let data = try NewJSONEncoder().encode(original)
@@ -331,6 +370,7 @@ struct CommonCodableMacroIntegrationTests {
         #expect(decoded2 == inactive)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func enumWithCodingKey() throws {
         let original = CommonTaskStatus.inProgress
         let data = try NewJSONEncoder().encode(original)
@@ -340,6 +380,7 @@ struct CommonCodableMacroIntegrationTests {
         #expect(decoded == original)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func enumWithDecodableAlias() throws {
         let original = CommonFlexibleStatus.inProgress
         let data = try NewJSONEncoder().encode(original)
@@ -352,6 +393,7 @@ struct CommonCodableMacroIntegrationTests {
         #expect(decoded == .inProgress)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func enumWithLabeledAssociatedValues() throws {
         let circle = CommonShape.circle(radius: 3.14)
         let data = try NewJSONEncoder().encode(circle)
@@ -368,6 +410,7 @@ struct CommonCodableMacroIntegrationTests {
         #expect(decoded2 == point)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func enumWithUnlabeledAssociatedValues() throws {
         let single = CommonWrapper.single(42)
         let data = try NewJSONEncoder().encode(single)
@@ -384,6 +427,7 @@ struct CommonCodableMacroIntegrationTests {
         #expect(decoded2 == pair)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func varDefaultValueUsedWhenFieldMissing() throws {
         let json = #"{"name":"Yeo"}"#
         let data = Data(json.utf8)
@@ -392,6 +436,7 @@ struct CommonCodableMacroIntegrationTests {
         #expect(decoded.locale == "en")
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func varDefaultValueOverriddenByProvidedField() throws {
         let json = #"{"name":"Yeo","locale":"ko"}"#
         let data = Data(json.utf8)
@@ -400,6 +445,7 @@ struct CommonCodableMacroIntegrationTests {
         #expect(decoded.locale == "ko")
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func varDefaultValueRoundTrip() throws {
         let original = CommonCodableStructWithVarDefaultProperty(name: "Yeo")
         let data = try NewJSONEncoder().encode(original)

@@ -18,12 +18,14 @@ import Foundation
 #endif
 import NewCodable
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONEncodable
 struct SimplePost {
     let title: String
     let body: String
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONEncodable
 struct BlogPost {
     let title: String
@@ -32,15 +34,18 @@ struct BlogPost {
     let rating: Double?
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONEncodable
 struct EmptyEncodable {}
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct RoundTripPerson {
     let name: String
     let age: Int
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct RoundTripPost {
     let title: String
@@ -48,26 +53,31 @@ struct RoundTripPost {
     let rating: Double?
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONDecodable
 struct DecodableOnly {
     let name: String
     let value: Int
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONDecodable
 struct DecodableOnlyWithRequiredCustomKey {
     @CodingKey("date_published") let publishDate: String
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONDecodable
 struct EmptyDecodable {}
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodablePerson {
     let name: String
     let age: Int
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodablePost {
     let title: String
@@ -75,12 +85,14 @@ struct CodablePost {
     let rating: Double?
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodableStructWithDefaultedProperty {
     @CodableDefault("hello")
     let bar: String
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodableStructWithAliasedProperty {
     @DecodableAlias("baz", "qux")
@@ -92,6 +104,7 @@ struct CodableStructWithAliasedProperty {
 // fail to compile with "method must be declared public because it matches a
 // requirement in public protocol".
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONEncodable
 public struct PublicEncodablePerson {
     public var name: String
@@ -103,12 +116,14 @@ public struct PublicEncodablePerson {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONDecodable
 public struct PublicDecodablePerson {
     public var name: String
     public var age: Int
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 public struct PublicCodablePerson {
     public var name: String
@@ -123,6 +138,7 @@ public struct PublicCodablePerson {
 @Suite("@JSONEncodable Macro Integration")
 struct JSONEncodableMacroIntegrationTests {
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func simpleStruct() throws {
         let post = SimplePost(title: "Hello", body: "World")
         let data = try NewJSONEncoder().encode(post)
@@ -130,6 +146,7 @@ struct JSONEncodableMacroIntegrationTests {
         #expect(json == #"{"title":"Hello","body":"World"}"#)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func customCodingKey() throws {
         let post = BlogPost(title: "Test", publishDate: "2026-01-01", tags: ["swift"], rating: 4.5)
         let data = try NewJSONEncoder().encode(post)
@@ -137,6 +154,7 @@ struct JSONEncodableMacroIntegrationTests {
         #expect(json == #"{"title":"Test","date_published":"2026-01-01","tags":["swift"],"rating":4.5}"#)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func optionalNilValue() throws {
         let post = BlogPost(title: "Test", publishDate: "2026-01-01", tags: [], rating: nil)
         let data = try NewJSONEncoder().encode(post)
@@ -144,6 +162,7 @@ struct JSONEncodableMacroIntegrationTests {
         #expect(json == #"{"title":"Test","date_published":"2026-01-01","tags":[],"rating":null}"#)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func emptyStruct() throws {
         let empty = EmptyEncodable()
         let data = try NewJSONEncoder().encode(empty)
@@ -155,6 +174,7 @@ struct JSONEncodableMacroIntegrationTests {
 @Suite("@JSONDecodable Macro Integration")
 struct JSONDecodableMacroIntegrationTests {
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTripBasic() throws {
         let original = RoundTripPerson(name: "Alice", age: 30)
         let data = try NewJSONEncoder().encode(original)
@@ -165,6 +185,7 @@ struct JSONDecodableMacroIntegrationTests {
         #expect(decoded.age == 30)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTripCustomCodingKey() throws {
         let original = RoundTripPost(title: "Hello", publishDate: "2026-01-01", rating: 4.5)
         let data = try NewJSONEncoder().encode(original)
@@ -176,6 +197,7 @@ struct JSONDecodableMacroIntegrationTests {
         #expect(decoded.rating == 4.5)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTripOptionalNil() throws {
         let original = RoundTripPost(title: "Test", publishDate: "2026-03-05", rating: nil)
         let data = try NewJSONEncoder().encode(original)
@@ -184,6 +206,7 @@ struct JSONDecodableMacroIntegrationTests {
         #expect(decoded.rating == nil)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func decodeOnly() throws {
         let json = Data(#"{"name":"Bob","value":42}"#.utf8)
         let decoded = try NewJSONDecoder().decode(DecodableOnly.self, from: json)
@@ -191,6 +214,7 @@ struct JSONDecodableMacroIntegrationTests {
         #expect(decoded.value == 42)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func missingRequiredFieldErrorIncludesCustomKeyName() {
         let json = Data("{}".utf8)
 
@@ -204,6 +228,7 @@ struct JSONDecodableMacroIntegrationTests {
         #expect(error.debugDescription.contains("Missing required field 'date_published'"))
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func emptyDecodable() throws {
         let json = Data("{}".utf8)
         let decoded = try NewJSONDecoder().decode(EmptyDecodable.self, from: json)
@@ -211,30 +236,35 @@ struct JSONDecodableMacroIntegrationTests {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 enum SimpleStatus: Equatable {
     case active
     case inactive
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 enum TaskStatus: Equatable {
     @CodingKey("in_progress") case inProgress
     case done
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 enum FlexibleStatus: Equatable {
     @DecodableAlias("in-progress") @CodingKey("in_progress") case inProgress
     case done
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 enum Shape: Equatable {
     case circle(radius: Double)
     case point
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 enum Wrapper: Equatable {
     case single(Int)
@@ -244,6 +274,7 @@ enum Wrapper: Equatable {
 @Suite("@JSONCodable Macro Integration")
 struct JSONCodableMacroIntegrationTests {
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTrip() throws {
         let original = CodablePerson(name: "Alice", age: 30)
         let data = try NewJSONEncoder().encode(original)
@@ -254,6 +285,7 @@ struct JSONCodableMacroIntegrationTests {
         #expect(decoded.age == 30)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTripWithCustomKey() throws {
         let original = CodablePost(title: "Hello", publishDate: "2026-01-01", rating: 4.5)
         let data = try NewJSONEncoder().encode(original)
@@ -265,6 +297,7 @@ struct JSONCodableMacroIntegrationTests {
         #expect(decoded.rating == 4.5)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTripOptionalNil() throws {
         let original = CodablePost(title: "Test", publishDate: "2026-03-10", rating: nil)
         let data = try NewJSONEncoder().encode(original)
@@ -273,6 +306,7 @@ struct JSONCodableMacroIntegrationTests {
         #expect(decoded.rating == nil)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func publicTypeRoundTrip() throws {
         let original = PublicCodablePerson(name: "Alice", age: 30)
         let data = try NewJSONEncoder().encode(original)
@@ -281,6 +315,7 @@ struct JSONCodableMacroIntegrationTests {
         #expect(decoded.age == 30)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func enumWithoutAssociatedValues() throws {
         let original = SimpleStatus.active
         let data = try NewJSONEncoder().encode(original)
@@ -297,6 +332,7 @@ struct JSONCodableMacroIntegrationTests {
         #expect(decoded2 == inactive)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func enumWithCodingKey() throws {
         let original = TaskStatus.inProgress
         let data = try NewJSONEncoder().encode(original)
@@ -306,6 +342,7 @@ struct JSONCodableMacroIntegrationTests {
         #expect(decoded == original)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func enumWithDecodableAlias() throws {
         let original = FlexibleStatus.inProgress
         let data = try NewJSONEncoder().encode(original)
@@ -318,6 +355,7 @@ struct JSONCodableMacroIntegrationTests {
         #expect(decoded == .inProgress)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func enumWithLabeledAssociatedValues() throws {
         let circle = Shape.circle(radius: 3.14)
         let data = try NewJSONEncoder().encode(circle)
@@ -334,6 +372,7 @@ struct JSONCodableMacroIntegrationTests {
         #expect(decoded2 == point)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func enumWithUnlabeledAssociatedValues() throws {
         let single = Wrapper.single(42)
         let data = try NewJSONEncoder().encode(single)
@@ -355,6 +394,7 @@ struct JSONCodableMacroIntegrationTests {
 
 /// A type annotated with both @JSONCodable and @CommonCodable to verify
 /// that both conformances are generated correctly when macros are stacked.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable @CommonCodable
 struct DualCodableStruct: Equatable {
     let name: String
@@ -375,8 +415,10 @@ struct DualCodableStruct: Equatable {
 @Suite("Combined @JSONCodable + @CommonCodable Integration")
 struct CombinedMacroIntegrationTests {
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     static let expectedJSON = #"{"name":"Widget","count":42,"active":true,"nickname":"W","created_at":"2026-01-01","source":"api","color":"red"}"#
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     static func makeSample() -> DualCodableStruct {
         DualCodableStruct(
             name: "Widget",
@@ -389,6 +431,7 @@ struct CombinedMacroIntegrationTests {
         )
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func jsonRoundTrip() throws {
         let original = Self.makeSample()
         let data = try NewJSONEncoder().encode(original)
@@ -398,6 +441,7 @@ struct CombinedMacroIntegrationTests {
         #expect(decoded == original)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func commonRoundTrip() throws {
         let original = Self.makeSample()
         let data = try encodeViaCommon(original)
@@ -407,14 +451,17 @@ struct CombinedMacroIntegrationTests {
         #expect(decoded == original)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     private func encodeViaCommon(_ value: borrowing some CommonEncodable) throws -> Data {
         try NewJSONEncoder().encode(value)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     private func decodeViaCommon<T: CommonDecodable>(from data: Data) throws -> T {
         try NewJSONDecoder().decode(T.self, from: data)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func optionalNilRoundTrip() throws {
         let original = DualCodableStruct(
             name: "X", count: 0, active: false,
@@ -427,18 +474,21 @@ struct CombinedMacroIntegrationTests {
         #expect(decoded.nickname == nil)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func defaultValueWhenKeyAbsent() throws {
         let json = Data(#"{"name":"X","count":0,"active":false,"nickname":null,"created_at":"2026-01-01","color":"blue"}"#.utf8)
         let decoded = try NewJSONDecoder().decode(DualCodableStruct.self, from: json)
         #expect(decoded.source == "unknown")
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func aliasDecoding() throws {
         let json = Data(#"{"name":"X","count":0,"active":false,"nickname":null,"created_at":"2026-01-01","source":"web","colour":"green"}"#.utf8)
         let decoded = try NewJSONDecoder().decode(DualCodableStruct.self, from: json)
         #expect(decoded.color == "green")
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func reversedAttributeOrder() throws {
         // Verifying the same type works — DualCodableStruct has @JSONCodable @CommonCodable.
         // This test confirms both paths produce the same JSON regardless of which path encodes.
@@ -453,6 +503,7 @@ struct CombinedMacroIntegrationTests {
 
 // MARK: - @CodableBy Integration Tests
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodableByISO8601Type: Equatable {
     @CodableBy(.dateFormat(.iso8601))
@@ -462,12 +513,14 @@ struct CodableByISO8601Type: Equatable {
     let createdAtComponents: DateComponents
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodableByISO8601WithOptionsType: Equatable {
     @CodableBy(.format(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
     let createdAt: Date
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodableByBase64Type: Equatable {
     @CodableBy(.base64)
@@ -476,6 +529,7 @@ struct CodableByBase64Type: Equatable {
 
 /// A JSON-specific decoding strategy that extracts the JSONPrimtivie.Number
 /// of a JSON number using `decodeNumber()` on `JSONDecoderProtocol`.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 struct JSONNumberDecodingStrategy: JSONDecodingStrategy {
     typealias Value = JSONPrimitive.Number
 
@@ -484,6 +538,7 @@ struct JSONNumberDecodingStrategy: JSONDecodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONDecodable
 struct DecodableByJSONNumberAsString {
     @DecodableBy(JSONNumberDecodingStrategy())
@@ -491,30 +546,35 @@ struct DecodableByJSONNumberAsString {
     let name: String
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodableByArrayOfDates: Equatable {
     @CodableBy([.dateFormat(.iso8601)])
     let timestamps: [Date]
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodableByArrayOfBase64: Equatable {
     @CodableBy([.base64])
     let attachments: [Data]
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodableByDictionaryWithLosslessKey {
     @CodableBy([.losslessStringConversion : .pass])
     let scores: [(Int, String)]
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodableByDictionaryTuplesWithNestedValueStrategy {
     @CodableBy([.pass : [.dateFormat(.iso8601)]])
     let events: [(String, [Date])]
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONCodable
 struct CodableByDictionaryWithLosslessKeyAndNestedValueStrategy {
     @CodableBy([.losslessStringConversion : [.dateFormat(.iso8601)]])
@@ -524,6 +584,7 @@ struct CodableByDictionaryWithLosslessKeyAndNestedValueStrategy {
 @Suite("@CodableBy Strategy Tests")
 struct JSONCodableByStrategyTests {
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func iso8601RoundTrip() throws {
         let date = try Date.ISO8601FormatStyle().parse("2026-01-15T10:30:00Z")
         let components = try DateComponents.ISO8601FormatStyle().parse("2026-01-15T10:30:00Z")
@@ -535,6 +596,7 @@ struct JSONCodableByStrategyTests {
         #expect(decoded == original)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func iso8601WithFractionalSeconds() throws {
         let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         let date = try style.parse("2026-01-15T10:30:00.500Z")
@@ -546,6 +608,7 @@ struct JSONCodableByStrategyTests {
         #expect(decoded.createdAt == date)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func base64RoundTrip() throws {
         let bytes = Data([0xDE, 0xAD, 0xBE, 0xEF])
         let original = CodableByBase64Type(payload: bytes)
@@ -556,6 +619,7 @@ struct JSONCodableByStrategyTests {
         #expect(decoded.payload == bytes)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func numberAsStringViaJSONDecodingStrategy() throws {
         let json = Data(#"{"price":49.99,"name":"Widget"}"#.utf8)
         let decoded = try NewJSONDecoder().decode(DecodableByJSONNumberAsString.self, from: json)
@@ -565,6 +629,7 @@ struct JSONCodableByStrategyTests {
 
     // MARK: - Array strategy tests
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func arrayOfISO8601Dates() throws {
         let date1 = try Date.ISO8601FormatStyle().parse("2026-01-15T10:30:00Z")
         let date2 = try Date.ISO8601FormatStyle().parse("2026-06-01T12:00:00Z")
@@ -576,6 +641,7 @@ struct JSONCodableByStrategyTests {
         #expect(decoded == original)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func arrayOfISO8601DatesEmpty() throws {
         let original = CodableByArrayOfDates(timestamps: [])
         let data = try NewJSONEncoder().encode(original)
@@ -585,6 +651,7 @@ struct JSONCodableByStrategyTests {
         #expect(decoded == original)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func arrayOfBase64() throws {
         let a1 = Data([0xCA, 0xFE])
         let a2 = Data([0xDE, 0xAD, 0xBE, 0xEF])
@@ -598,6 +665,7 @@ struct JSONCodableByStrategyTests {
 
     // MARK: - Dictionary strategy tests
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func dictionaryWithLosslessStringKey() throws {
         let original = CodableByDictionaryWithLosslessKey(scores: [(1, "Alice"), (2, "Bob")])
         let data = try NewJSONEncoder().encode(original)
@@ -609,6 +677,7 @@ struct JSONCodableByStrategyTests {
         #expect(decoded.scores[1] == (2, "Bob"))
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func dictionaryWithLosslessStringKeyEmpty() throws {
         let original = CodableByDictionaryWithLosslessKey(scores: [])
         let data = try NewJSONEncoder().encode(original)
@@ -618,6 +687,7 @@ struct JSONCodableByStrategyTests {
         #expect(decoded.scores.isEmpty)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func dictionaryTuplesWithNestedValueStrategy() throws {
         let date1 = try Date.ISO8601FormatStyle().parse("2026-03-01T09:00:00Z")
         let date2 = try Date.ISO8601FormatStyle().parse("2026-07-04T18:30:00Z")
@@ -634,6 +704,7 @@ struct JSONCodableByStrategyTests {
         #expect(decoded.events[1].1 == [date3])
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func dictionaryWithNestedValueStrategy() throws {
         let date1 = try Date.ISO8601FormatStyle().parse("2026-02-14T10:00:00Z")
         let date2 = try Date.ISO8601FormatStyle().parse("2026-08-20T15:00:00Z")

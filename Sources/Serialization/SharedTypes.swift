@@ -24,17 +24,22 @@ import ucrt
 import WASILibc
 #endif
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public typealias CommonCodable = CommonEncodable & CommonDecodable
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public typealias JSONCodable = JSONEncodable & JSONDecodable
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public typealias CommonCodableWithContext = CommonEncodableWithContext & CommonDecodableWithContext
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public typealias JSONCodableWithContext = JSONEncodableWithContext & JSONDecodableWithContext
 
 /// Unsafely discard any lifetime dependency on the `dependent` argument. Return
 /// a value identical to `dependent` with a lifetime dependency on the caller's
 /// borrow scope of the `source` argument.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @unsafe
 @_unsafeNonescapableResult
 @_alwaysEmitIntoClient
@@ -53,6 +58,7 @@ internal func _overrideLifetime<
 /// Unsafely discard any lifetime dependency on the `dependent` argument.
 /// Return a value identical to `dependent` with a lifetime dependency
 /// on the caller's exclusive borrow scope of the `source` argument.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @unsafe
 @_unsafeNonescapableResult
 @_alwaysEmitIntoClient
@@ -67,6 +73,7 @@ internal func _overrideLifetime<
   dependent
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension RawSpan {
     @inlinable
     @inline(__always)
@@ -75,6 +82,7 @@ extension RawSpan {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension String {
     @usableFromInline
     static func _tryFromUTF8(_ span: borrowing RawSpan) -> String? {
@@ -85,18 +93,21 @@ extension String {
 }
 
 /// The base protocol for all decoding visitors.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol BaseDecodingVisitor: ~Copyable & ~Escapable {
     /// The type of value being decoded.
     associatedtype DecodedValue: ~Copyable
 }
 
 /// A type that will visit a boolean value from a decoder to produce a decoded value.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol DecodingBoolVisitor: BaseDecodingVisitor & ~Copyable & ~Escapable {
     /// Produces a `DecodedValue` from the boolean encountered by the decoder
     /// or throws an error if the value is invalid.
     func visit(_ bool: Bool) throws(CodingError.Decoding) -> DecodedValue
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol DecodingNumberVisitor: BaseDecodingVisitor & ~Copyable & ~Escapable {
     /// Produces a `DecodedValue` from the integer encountered by the decoder
     /// or throws an error if the value is invalid.
@@ -156,6 +167,7 @@ public protocol DecodingNumberVisitor: BaseDecodingVisitor & ~Copyable & ~Escapa
 }
 
 /// A type that will visit a numerical value from a decoder to produce a decoded value.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension DecodingNumberVisitor where Self: ~Copyable & ~Escapable {
     func visit(_ integer: Int) throws(CodingError.Decoding) -> DecodedValue { try visit(Int64(integer)) }
     func visit(_ integer: Int8) throws(CodingError.Decoding) -> DecodedValue { try visit(Int64(integer)) }
@@ -175,6 +187,7 @@ public extension DecodingNumberVisitor where Self: ~Copyable & ~Escapable {
 
 
 /// A type that will visit a string value from a decoder to produce a decoded value.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol DecodingStringVisitor: BaseDecodingVisitor & ~Copyable & ~Escapable {
     /// Produces a `DecodedValue` from the `UTF8Span` encountered by the decoder
     /// or throws an error if the value is invalid. This method must be implemented.
@@ -185,6 +198,7 @@ public protocol DecodingStringVisitor: BaseDecodingVisitor & ~Copyable & ~Escapa
     func visitString(_ string: String) throws(CodingError.Decoding) -> DecodedValue
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension DecodingStringVisitor where Self: ~Copyable & ~Escapable {
     func visitString(_ string: String) throws(CodingError.Decoding) -> DecodedValue {
         // TODO: watchOS/32-bit.
@@ -193,6 +207,7 @@ public extension DecodingStringVisitor where Self: ~Copyable & ~Escapable {
 }
 
 /// A type that will visit a collection of encoded bytes from a decoder to produce a decoded value.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol DecodingBytesVisitor: BaseDecodingVisitor & ~Copyable & ~Escapable {
     /// Produces a `DecodedValue` from the `RawSpan` encountered by the decoder
     /// or throws an error if the bytes are invalid.
@@ -228,6 +243,7 @@ public protocol DecodingBytesVisitor: BaseDecodingVisitor & ~Copyable & ~Escapab
     func visitBytes(_ array: [UInt8]) throws(CodingError.Decoding) -> DecodedValue
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension DecodingBytesVisitor where Self: ~Copyable & ~Escapable {
     func visitBytes(_ span: RawSpan) throws(CodingError.Decoding) -> DecodedValue {
         try span.withUnsafeBytes { bytes throws(CodingError.Decoding) in
@@ -247,12 +263,14 @@ public extension DecodingBytesVisitor where Self: ~Copyable & ~Escapable {
 
 
 /// A non-escapable iterator of bytes originating from a decoder.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol DecodingBytesIterator: ~Copyable & ~Escapable {
     /// Advances to the next byte and returns it, or nil if no next byte exists.
     /// - throws: An error if decoding the next byte fails.
     mutating func next() throws(CodingError.Decoding) -> UInt8?
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol DecodingFieldUTF8SpanComparator: ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -268,6 +286,7 @@ public protocol DecodingFieldUTF8SpanComparator: ~Escapable {
     static func ~= (lhs: StaticString, rhs: Self) -> Bool
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension DecodingFieldUTF8SpanComparator where Self: ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -288,6 +307,7 @@ public extension DecodingFieldUTF8SpanComparator where Self: ~Escapable {
  
 // TODO: This comparator needs testing.
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 public struct DecodingFieldUTF8SpanCanonicalEquivalenceComparator: DecodingFieldUTF8SpanComparator, ~Escapable {
     public let span: UTF8Span
@@ -306,6 +326,7 @@ public struct DecodingFieldUTF8SpanCanonicalEquivalenceComparator: DecodingField
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 public struct DecodingFieldUTF8SpanRawByteEquivalanceComparator: DecodingFieldUTF8SpanComparator, ~Escapable {
 //    public let span: UTF8Span
@@ -345,6 +366,7 @@ public struct DecodingFieldUTF8SpanRawByteEquivalanceComparator: DecodingFieldUT
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol DecodingField: ~Escapable {
     associatedtype UTF8SpanComparator: DecodingFieldUTF8SpanComparator & ~Escapable = DecodingFieldUTF8SpanCanonicalEquivalenceComparator
     
@@ -380,6 +402,7 @@ public protocol DecodingField: ~Escapable {
     func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension DecodingField where Self: ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -407,13 +430,16 @@ public extension DecodingField where Self: ~Escapable {
     var exactUTF8BCodeUnitCount: Int? { nil }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CodingField: EncodingField, DecodingField, ~Escapable { }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol StaticStringDecodingField: DecodingField & ~Escapable {
     @inline(__always)
     var staticString: StaticString { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension DecodingField where Self: ~Escapable, Self: StaticStringDecodingField {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -429,6 +455,7 @@ public extension DecodingField where Self: ~Escapable, Self: StaticStringDecodin
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension EncodingField where Self: ~Escapable, Self: StaticStringEncodingField {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -437,13 +464,16 @@ public extension EncodingField where Self: ~Escapable, Self: StaticStringEncodin
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol RawByteEquivalenceDecodingField: DecodingField & ~Escapable where UTF8SpanComparator == DecodingFieldUTF8SpanRawByteEquivalanceComparator {
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension RawByteEquivalenceDecodingField where Self: ~Escapable & StaticStringDecodingField {
     var exactUTF8BCodeUnitCount: Int? { self.staticString.utf8CodeUnitCount }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol EncodingField: ~Escapable {
     
     @_alwaysEmitIntoClient
@@ -454,13 +484,16 @@ public protocol EncodingField: ~Escapable {
 
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol StaticStringEncodingField: EncodingField, ~Escapable {
     @inline(__always)
     var staticString: StaticString { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol StaticStringCodingField: StaticStringDecodingField, StaticStringEncodingField, ~Escapable { }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension StaticStringCodingField where Self: ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -471,6 +504,7 @@ public extension StaticStringCodingField where Self: ~Escapable {
 }
 
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension StaticString {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -489,6 +523,7 @@ extension StaticString {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CodingStringKeyRepresentable: ~Copyable {
     associatedtype KeyDecodingVisitor: DecodingStringVisitor & ~Copyable where KeyDecodingVisitor.DecodedValue == Self
     static var codingStringKeyVisitor: KeyDecodingVisitor { get }
@@ -496,6 +531,7 @@ public protocol CodingStringKeyRepresentable: ~Copyable {
     func withCodingStringUTF8Span<R, E>(_ body: (UTF8Span) throws(E) -> R) throws(E) -> R
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension String: CodingStringKeyRepresentable {
     public static var codingStringKeyVisitor: String.Visitor {
         String.Visitor()
@@ -506,6 +542,7 @@ extension String: CodingStringKeyRepresentable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int: CodingStringKeyRepresentable {
     public struct KeyDecodingVisitor: DecodingStringVisitor {
         public typealias DecodedValue = Int
@@ -579,6 +616,7 @@ extension Int: CodingStringKeyRepresentable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension String {
     public struct Visitor: DecodingStringVisitor {
         public typealias DecodedValue = String
@@ -593,6 +631,7 @@ extension String {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Bool {
     @frozen
     @usableFromInline
@@ -610,6 +649,7 @@ extension Bool {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 struct IntegerVisitor<DecodedValue: FixedWidthInteger>: DecodingNumberVisitor {
     @inline(__always) func visit(_ integer: DecodedValue) throws(CodingError.Decoding) -> DecodedValue { integer }
     @inline(__always) func visit(_ integer: Int64) throws(CodingError.Decoding) -> DecodedValue {
@@ -650,6 +690,7 @@ struct IntegerVisitor<DecodedValue: FixedWidthInteger>: DecodingNumberVisitor {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 struct FloatingPointVisitor<DecodedValue: BinaryFloatingPoint>: DecodingNumberVisitor {
     @inline(__always) func visit(_ fp: DecodedValue) throws(CodingError.Decoding) -> DecodedValue { fp }
     @inline(__always) func visit(_ integer: Int64) throws(CodingError.Decoding) -> DecodedValue {
@@ -694,6 +735,7 @@ struct FloatingPointVisitor<DecodedValue: BinaryFloatingPoint>: DecodingNumberVi
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension BinaryInteger {
     
     // Copied from EmbeddedSwift's version of `.description` and simplified down for Base 10 only.
@@ -740,6 +782,7 @@ extension BinaryInteger {
 }
 
 // TODO: Adopt UniqueArray publicly.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct CodingPath: Sendable {
     public var components: [Component]
     
@@ -748,6 +791,7 @@ public struct CodingPath: Sendable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath: CustomStringConvertible, CustomDebugStringConvertible {
     public var description: String {
         components.reduce(into: "") {
@@ -760,6 +804,7 @@ extension CodingPath: CustomStringConvertible, CustomDebugStringConvertible {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath {
     public enum Component: Sendable {
         case stringKey(String)
@@ -768,6 +813,7 @@ extension CodingPath {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath {
     public func appending(_ key: String) -> CodingPath {
         .init(self.components + [.stringKey(key)])
@@ -792,6 +838,7 @@ extension CodingPath {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath.Component: CustomStringConvertible, CustomDebugStringConvertible {
     public var description: String {
         switch self {
@@ -806,6 +853,7 @@ extension CodingPath.Component: CustomStringConvertible, CustomDebugStringConver
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath.Component {
     internal func pathDescription(asFirst: Bool) -> String {
         switch self {
@@ -816,6 +864,7 @@ extension CodingPath.Component {
     }
 }
 #if !hasFeature(Embedded)
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath {
     /// Converts the coding path components to an array of `CodingKey` values
     /// for use with traditional `Decoder` APIs.
@@ -834,6 +883,7 @@ extension CodingPath {
 }
 
 /// A simple `CodingKey` implementation for string keys.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 private struct _StringCodingKey: CodingKey {
     let stringValue: String
     var intValue: Int? { nil }
@@ -848,6 +898,7 @@ private struct _StringCodingKey: CodingKey {
 }
 
 /// A simple `CodingKey` implementation for integer keys/indices.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 private struct _IntCodingKey: CodingKey {
     let _intValue: Int
     var stringValue: String { "\(_intValue)" }
@@ -866,6 +917,7 @@ private struct _IntCodingKey: CodingKey {
 }
 #endif
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 protocol JSONByteIterator: ~Copyable, ~Escapable {
     mutating func nextByte() throws(JSONError) -> UInt8?
     mutating func finish() throws(JSONError)
@@ -874,12 +926,14 @@ protocol JSONByteIterator: ~Copyable, ~Escapable {
 /**
  Padding character used when the number of bytes to encode is not divisible by 3
  */
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 private let base64Padding : UInt8 = 61 // =
 
 // This table maps byte values 0-127, input bytes >127 are always invalid.
 // Map the ASCII characters "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" -> 0...63
 // Map '=' (ASCII 61) to 0x40.
 // All other values map to 0x7f. This allows '=' and invalid bytes to be checked together by testing bit 6 (0x40).
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 private let base64Decode: StaticString = """
 \u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\
 \u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\
@@ -891,8 +945,8 @@ private let base64Decode: StaticString = """
 \u{29}\u{2a}\u{2b}\u{2c}\u{2d}\u{2e}\u{2f}\u{30}\u{31}\u{32}\u{33}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}
 """
 
-internal
-struct JSONBase64ByteIterator<B64ByteIterator: JSONByteIterator & ~Copyable & ~Escapable>: DecodingBytesIterator, ~Copyable, ~Escapable {
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+internal struct JSONBase64ByteIterator<B64ByteIterator: JSONByteIterator & ~Copyable & ~Escapable>: DecodingBytesIterator, ~Copyable, ~Escapable {
     var iterator: B64ByteIterator
 
     var currentByte: UInt8 = 0

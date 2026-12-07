@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 /// An internal enum representing all the types that `CommonDecoder` supports.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 internal enum CommonCodablePrimitive {
     case bool(Bool)
     case int64(Int64)
@@ -26,6 +27,7 @@ internal enum CommonCodablePrimitive {
 }
 
 /// This visitor captures raw values from `decodeAny` as `CommonCodablePrimitive` values
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 internal struct CommonPrimitiveVisitor: CommonDecodingVisitor {
     typealias DecodedValue = CommonCodablePrimitive
     
@@ -136,6 +138,7 @@ internal struct CommonPrimitiveVisitor: CommonDecodingVisitor {
 
 #if !hasFeature(Embedded)
 /// Conformance that allows decoding Decodable types in a CommonDecoder.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonCodablePrimitive: AdaptableDecodableValue {
     typealias ArrayIterator = Array<CommonCodablePrimitive>.Iterator
     

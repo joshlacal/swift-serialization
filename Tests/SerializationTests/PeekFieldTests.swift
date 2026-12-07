@@ -18,6 +18,7 @@ import Foundation
 #endif
 import NewCodable
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 private struct PeekAlpha: Equatable, JSONDecodable {
     let name: String
     let count: Int
@@ -65,6 +66,7 @@ private struct PeekAlpha: Equatable, JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 private enum PeekUnion: Equatable, JSONDecodable {
     case alpha(PeekAlpha)
     case unknown(String, Int)
@@ -109,6 +111,7 @@ private enum PeekUnion: Equatable, JSONDecodable {
 
 @Suite("JSONDictionaryDecoder.peekField")
 struct PeekFieldTests {
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("Matches $type first, middle, and last")
     func typePositions() throws {
         let payloads = [
@@ -123,6 +126,7 @@ struct PeekFieldTests {
         }
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("Ignores prefix collisions, nested $type keys, and braces/quotes inside strings")
     func nestedTrapsAndPrefixCollisions() throws {
         let json = """
@@ -140,6 +144,7 @@ struct PeekFieldTests {
         #expect(decoded == .alpha(PeekAlpha(name: "real", count: 42)))
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("Supports escaped key name \\u0024type")
     func escapedTypeKey() throws {
         let json = #"{"name":"escaped","count":7,"\u0024type":"example.alpha"}"#
@@ -147,6 +152,7 @@ struct PeekFieldTests {
         #expect(decoded == .alpha(PeekAlpha(name: "escaped", count: 7)))
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("Unknown $type preserves all keys including $type")
     func unknownPreservesAllKeys() throws {
         let json = #"{"a":1,"b":"two","$type":"example.other"}"#
@@ -154,6 +160,7 @@ struct PeekFieldTests {
         #expect(decoded == .unknown("example.other", 3))
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("Missing $type and empty object fail cleanly")
     func missingTypeFails() {
         #expect(throws: CodingError.Decoding.self) {
@@ -164,6 +171,7 @@ struct PeekFieldTests {
         }
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("Rejects mismatched nested brackets during lookahead")
     func malformedNestedContainerRejected() {
         #expect(throws: CodingError.Decoding.self) {
@@ -171,6 +179,7 @@ struct PeekFieldTests {
         }
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("JSONPrimitiveDecoder parity")
     func primitiveDecoderParity() throws {
         let json = #"{"name":"prim","count":9,"$type":"example.alpha"}"#

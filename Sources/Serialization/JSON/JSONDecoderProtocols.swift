@@ -13,11 +13,13 @@
 // MARK: - JSON Decoding Context Design
 
 /// Types that can be decoded from JSON.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONDecodable: ~Copyable {
     static func decode<D: JSONDecoderProtocol & ~Escapable>(from decoder: inout D) throws(CodingError.Decoding) -> Self
 }
 
 /// Types that can be decoded from JSON with a context.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONDecodableWithContext: ~Copyable {
     associatedtype JSONDecodingContext: ~Copyable & ~Escapable
     @_lifetime(decoder: copy decoder)
@@ -25,6 +27,7 @@ public protocol JSONDecodableWithContext: ~Copyable {
 }
 
 // Convenience for Copyable contexts - allows static member syntax
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDecodableWithContext where Self: ~Copyable, JSONDecodingContext: Copyable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -36,6 +39,7 @@ extension JSONDecodableWithContext where Self: ~Copyable, JSONDecodingContext: C
 }
 
 // TODO: Generalize for non-JSON?
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONFieldDecoder: CommonFieldDecoder & ~Escapable {
     @inlinable
     func decode<T: DecodingField>(_: T.Type) throws(CodingError.Decoding) -> T
@@ -47,6 +51,7 @@ public protocol JSONFieldDecoder: CommonFieldDecoder & ~Escapable {
     func matches(_ key: StaticString) -> Bool
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONDictionaryDecoder: CommonStructDecoder, CommonDictionaryDecoder & ~Escapable where
     FieldDecoder: JSONFieldDecoder & ~Escapable,
     KeyDecoder: CommonDecoder & ~Escapable,
@@ -91,6 +96,7 @@ public protocol JSONDictionaryDecoder: CommonStructDecoder, CommonDictionaryDeco
     var codingPath: CodingPath { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension JSONDictionaryDecoder where Self: ~Escapable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -117,10 +123,12 @@ public extension JSONDictionaryDecoder where Self: ~Escapable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDictionaryDecoder where Self: ~Escapable {
     public var sizeHint: Int? { nil }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONArrayDecoder: CommonArrayDecoder & ~Escapable where ElementDecoder: JSONDecoderProtocol & ~Escapable {    
     @_lifetime(self: copy self)
     mutating func decodeNext<T: ~Copyable>(_ closure: (inout ElementDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T?
@@ -133,6 +141,7 @@ public protocol JSONArrayDecoder: CommonArrayDecoder & ~Escapable where ElementD
     var codingPath: CodingPath { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONArrayDecoder where Self: ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -165,6 +174,7 @@ extension JSONArrayDecoder where Self: ~Escapable {
     public var sizeHint: Int? { nil }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONDecoderProtocol: CommonDecoder & ~Escapable where
     StructDecoder: JSONDictionaryDecoder & ~Escapable,
     ArrayDecoder: JSONArrayDecoder & ~Escapable,
@@ -289,6 +299,7 @@ public protocol JSONDecoderProtocol: CommonDecoder & ~Escapable where
 
 // MARK: - Convenience Extensions
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDecoderProtocol where Self: ~Escapable {
     /// Convenience: decode a value using the provided context.
     @_lifetime(self: copy self)
@@ -332,6 +343,7 @@ extension JSONDecoderProtocol where Self: ~Escapable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONDecodingVisitor: DecodingBoolVisitor, DecodingNumberVisitor, DecodingStringVisitor, ~Copyable, ~Escapable {
     @_lifetime(decoder: copy decoder)
     func visit(decoder: inout some JSONDictionaryDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue
@@ -346,12 +358,14 @@ public protocol JSONDecodingVisitor: DecodingBoolVisitor, DecodingNumberVisitor,
     func visitNone() throws(CodingError.Decoding) -> DecodedValue
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDecodingVisitor where Self: ~Copyable & ~Escapable {
     var prefersArbitraryPrecisionNumbers: Bool { false }
 }
 
 // MARK: Primitive type adoptions:
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Bool: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -360,6 +374,7 @@ extension Bool: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension String: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -368,6 +383,7 @@ extension String: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -376,6 +392,7 @@ extension Int: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int8: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -384,6 +401,7 @@ extension Int8: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int16: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -392,6 +410,7 @@ extension Int16: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int32: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -400,6 +419,7 @@ extension Int32: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int64: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -408,6 +428,7 @@ extension Int64: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int128: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -416,6 +437,7 @@ extension Int128: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -424,6 +446,7 @@ extension UInt: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt8: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -432,6 +455,7 @@ extension UInt8: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt16: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -440,6 +464,7 @@ extension UInt16: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt32: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -448,6 +473,7 @@ extension UInt32: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt64: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -456,6 +482,7 @@ extension UInt64: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt128: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -464,6 +491,7 @@ extension UInt128: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Float: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -472,6 +500,7 @@ extension Float: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Double: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -480,6 +509,7 @@ extension Double: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Optional: JSONDecodable where Wrapped: JSONDecodable & ~Copyable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -492,6 +522,7 @@ extension Optional: JSONDecodable where Wrapped: JSONDecodable & ~Copyable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Array: JSONDecodable where Element: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -500,6 +531,7 @@ extension Array: JSONDecodable where Element: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Dictionary: JSONDecodable where Key: CodingStringKeyRepresentable, Value: JSONDecodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -510,6 +542,7 @@ extension Dictionary: JSONDecodable where Key: CodingStringKeyRepresentable, Val
 
 // MARK: RawRepresentable extension
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension RawRepresentable where Self: JSONDecodable, RawValue: JSONDecodable {
     @_alwaysEmitIntoClient
     @inlinable
@@ -524,6 +557,7 @@ extension RawRepresentable where Self: JSONDecodable, RawValue: JSONDecodable {
 
 // MARK: stdlib adoptions
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension InlineArray: JSONDecodable where Element: JSONDecodable & ~Copyable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -547,6 +581,7 @@ extension InlineArray: JSONDecodable where Element: JSONDecodable & ~Copyable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Range: JSONDecodable where Bound: JSONDecodable {
     public static func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> Range {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
@@ -563,6 +598,7 @@ extension Range: JSONDecodable where Bound: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension PartialRangeUpTo: JSONDecodable where Bound: JSONDecodable {
     public static func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> PartialRangeUpTo {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
@@ -574,6 +610,7 @@ extension PartialRangeUpTo: JSONDecodable where Bound: JSONDecodable {
 
 // TODO: Etc.
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 public struct JSONSafeStringKey {
     public let string: StaticString
@@ -621,10 +658,12 @@ public struct JSONSafeStringKey {
 //    }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONOptimizedDecodingField: StaticStringDecodingField, ~Escapable where Self.UTF8SpanComparator == DecodingFieldUTF8SpanRawByteEquivalanceComparator {
     var safeStringKey: JSONSafeStringKey { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension JSONOptimizedDecodingField where Self: ~Escapable {
     @inline(__always)
     @_alwaysEmitIntoClient

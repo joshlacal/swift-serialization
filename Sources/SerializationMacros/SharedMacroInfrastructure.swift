@@ -263,12 +263,22 @@ enum CodableTypeDeclaration {
         }
     }
 
+    private static func applyingAvailability(_ extensions: [ExtensionDeclSyntax]) -> [ExtensionDeclSyntax] {
+        extensions.map { ext in
+            var updated = ext
+            let avail = AttributeSyntax("@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)")
+                .with(\.trailingTrivia, .newline)
+            updated.attributes = AttributeListSyntax([.attribute(avail)] + Array(updated.attributes))
+            return updated
+        }
+    }
+
     func makeCodingFieldsExtension(expansion: some CodableExpansion, peers: PeerMacroInfo) -> [ExtensionDeclSyntax] {
         switch self {
         case .structDecl(let typeName, let properties):
-            return NewCodableMacros.makeCodingFieldsExtension(for: typeName, from: properties, expansion: expansion, peers: peers)
+            return Self.applyingAvailability(NewCodableMacros.makeCodingFieldsExtension(for: typeName, from: properties, expansion: expansion, peers: peers))
         case .enumDecl(let typeName, let cases):
-            return makeEnumCodingFieldsExtension(for: typeName, from: cases, expansion: expansion, peers: peers)
+            return Self.applyingAvailability(makeEnumCodingFieldsExtension(for: typeName, from: cases, expansion: expansion, peers: peers))
         }
     }
 
@@ -280,18 +290,18 @@ enum CodableTypeDeclaration {
         case .enumDecl(let typeName, let cases):
             ext = makeEnumEncodableExtension(for: typeName, with: cases, expansion: expansion, peerInfo: peers)
         }
-        return [ext].compactMap { $0 }
+        return Self.applyingAvailability([ext].compactMap { $0 })
     }
 
     func makeDecodableExtension(expansion: some CodableExpansion, peers: PeerMacroInfo) -> [ExtensionDeclSyntax] {
         switch self {
         case .structDecl(let typeName, let properties):
             if let ext = NewCodableMacros.makeDecodableExtension(for: typeName, with: properties, expansion: expansion, peerInfo: peers) {
-                return [ext]
+                return Self.applyingAvailability([ext])
             }
             return []
         case .enumDecl(let typeName, let cases):
-            return makeEnumDecodableExtension(for: typeName, with: cases, expansion: expansion, peerInfo: peers)
+            return Self.applyingAvailability(makeEnumDecodableExtension(for: typeName, with: cases, expansion: expansion, peerInfo: peers))
         }
     }
 }

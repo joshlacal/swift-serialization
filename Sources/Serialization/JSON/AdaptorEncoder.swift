@@ -13,6 +13,7 @@
 
 #if !hasFeature(Embedded)
 // TBD?
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct AdaptorEncodableValueContext<Value: AdaptorEncodableValue> {
     
     /// The decoder-specific context info, including the `userInfo`.
@@ -47,6 +48,7 @@ public struct AdaptorEncodableValueContext<Value: AdaptorEncodableValue> {
 /// Encoder-specific contextual information that can be used to modify or inform about
 /// a specific instance of encoding. This must include at minimum a `userInfo` dictionary
 /// that gets vended to `Encodable` types via a `Encoder`.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol AdaptorEncoderContext {
     
     /// The user info that gets vended to `Encodable` types via a `Encoder` or its
@@ -58,6 +60,7 @@ public protocol AdaptorEncoderContext {
 /// An abstract data type that can be used to implement a generic `Encoder`, and is often
 /// employed to facilitate compatibility between a serialization format-specific encoder protocol
 /// and traditional `Encodable` types.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol AdaptorEncodableValue {
     associatedtype EncoderContext: AdaptorEncoderContext
     
@@ -88,6 +91,7 @@ public protocol AdaptorEncodableValue {
     var dictionary: [String:Self]? { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
     typealias Future = AdaptorEncoderFuture<Value>
     
@@ -205,6 +209,7 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension AdaptorEncoder {
     func wrap(_ dict: [String : Encodable], for additionalKey: (some CodingKey)? = _CodingKey?.none) throws -> Value? {
         var result = [String: Value]()
@@ -268,6 +273,7 @@ extension AdaptorEncoder {
 
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension AdaptorEncoder {
     struct KeyedContainer<Key: CodingKey>: KeyedEncodingContainerProtocol {
         private let encoder: AdaptorEncoder<Value>
@@ -322,7 +328,6 @@ extension AdaptorEncoder {
         public mutating func encode(_ value: Int64, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
         public mutating func encode(_ value: Int128, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
@@ -341,7 +346,6 @@ extension AdaptorEncoder {
         public mutating func encode(_ value: UInt64, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
         public mutating func encode(_ value: UInt128, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
@@ -426,6 +430,7 @@ extension AdaptorEncoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension AdaptorEncoder {
     struct UnkeyedContainer: UnkeyedEncodingContainer {
         /// A reference to the encoder we're writing to.
@@ -466,14 +471,12 @@ extension AdaptorEncoder {
         public mutating func encode(_ value: Int16)  throws { self.reference.append(try .init(value, context: context)) }
         public mutating func encode(_ value: Int32)  throws { self.reference.append(try .init(value, context: context)) }
         public mutating func encode(_ value: Int64)  throws { self.reference.append(try .init(value, context: context)) }
-        @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
         public mutating func encode(_ value: Int128)  throws { self.reference.append(try .init(value, context: context)) }
         public mutating func encode(_ value: UInt)   throws { self.reference.append(try .init(value, context: context)) }
         public mutating func encode(_ value: UInt8)  throws { self.reference.append(try .init(value, context: context)) }
         public mutating func encode(_ value: UInt16) throws { self.reference.append(try .init(value, context: context)) }
         public mutating func encode(_ value: UInt32) throws { self.reference.append(try .init(value, context: context)) }
         public mutating func encode(_ value: UInt64) throws { self.reference.append(try .init(value, context: context)) }
-        @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
         public mutating func encode(_ value: UInt128)  throws { self.reference.append(try .init(value, context: context)) }
         public mutating func encode(_ value: String) throws { self.reference.append(try .init(value, context: context)) }
 
@@ -512,6 +515,7 @@ extension AdaptorEncoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension AdaptorEncoder: SingleValueEncodingContainer {
     // MARK: - SingleValueEncodingContainer Methods
 
@@ -558,7 +562,6 @@ extension AdaptorEncoder: SingleValueEncodingContainer {
         self.singleValue = try .init(value, context: context)
     }
     
-    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
     public func encode(_ value: Int128) throws {
         assertCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
@@ -589,7 +592,6 @@ extension AdaptorEncoder: SingleValueEncodingContainer {
         self.singleValue = try .init(value, context: context)
     }
     
-    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
     public func encode(_ value: UInt128) throws {
         assertCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
@@ -618,6 +620,7 @@ extension AdaptorEncoder: SingleValueEncodingContainer {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 private class AdaptorReferencingEncoder<Value: AdaptorEncodableValue> : AdaptorEncoder<Value> {
     // MARK: Reference types.
 
@@ -669,6 +672,7 @@ private class AdaptorReferencingEncoder<Value: AdaptorEncodableValue> : AdaptorE
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
     case value(Value)
     case nestedArray(RefArray)
@@ -789,6 +793,7 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension AdaptorEncodableValue {
     func convertedToObjectRef() -> AdaptorEncoderFuture<Self>.RefDictionary? {
         guard let dict = self.dictionary else {

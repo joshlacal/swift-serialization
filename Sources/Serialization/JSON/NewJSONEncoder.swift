@@ -13,6 +13,7 @@
 // TODO: Sorting
 // TODO: Pretty
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct NewJSONEncoder {
     public struct Options {
         /// The strategy to use for non-JSON-conforming floating-point values (IEEE 754 infinity and NaN).
@@ -137,6 +138,7 @@ public struct NewJSONEncoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UnsafeMutablePointer<JSONDirectEncoder.CodingPathNode> {
     mutating func unwindToParent() {
         switch self.pointee {
@@ -147,6 +149,7 @@ extension UnsafeMutablePointer<JSONDirectEncoder.CodingPathNode> {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     enum CodingPathNode {
         case root
@@ -539,6 +542,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
     struct State: ~Copyable, ~Escapable {
         let options: Options
@@ -556,6 +560,7 @@ extension JSONDirectEncoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
     public struct DictionaryEncoder: CommonDictionaryEncoder, CommonStructEncoder, ~Copyable, ~Escapable {
         public typealias KeyEncoder = DictionaryKeyEncoder
@@ -655,6 +660,7 @@ extension JSONDirectEncoder {
 
 // MARK: - Convenience Extensions for DictionaryEncoder
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder.DictionaryEncoder {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -732,6 +738,7 @@ extension JSONDirectEncoder.DictionaryEncoder {
 #endif
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
     public struct ArrayEncoder: CommonArrayEncoder, ~Copyable, ~Escapable {
         var innerEncoder: JSONDirectEncoder
@@ -771,6 +778,7 @@ extension JSONDirectEncoder {
 
 // MARK: - Convenience Extensions for ArrayEncoder
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder.ArrayEncoder {
     /// Convenience: encode a JSONEncodable value.
     @inline(__always)
@@ -792,6 +800,7 @@ extension JSONDirectEncoder.ArrayEncoder {
 #endif
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
     @_lifetime(self: copy self)
     public mutating func encodeStructFields(count: Int?, _ closure: (inout StructEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
@@ -821,6 +830,7 @@ extension JSONDirectEncoder {
 
 // MARK: - Convenience Extensions for Context-based Encoding
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
     /// Convenience: encode a JSONEncodable value using its default implementation.
     @inline(__always)
@@ -876,6 +886,7 @@ extension JSONDirectEncoder {
 #if !hasFeature(Embedded)
 // MARK: - Convenience Extension for Encodable support
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
     @_disfavoredOverload
     @_lifetime(self: copy self)

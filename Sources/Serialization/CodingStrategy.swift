@@ -21,6 +21,7 @@
 ///
 ///     @CodableBy(.losslessStringConversion)
 ///     let port: UInt16  // decoded from "8080" instead of 8080
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonDecodingStrategy {
     associatedtype Value: ~Copyable
     func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> Value
@@ -34,6 +35,7 @@ public protocol CommonDecodingStrategy {
 ///
 /// Conforming types receive the encoder directly and can call any of its
 /// methods — encode primitives, strings, bytes, structs, etc.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonEncodingStrategy {
     associatedtype Value: ~Copyable
     func encode(_ value: borrowing Value, to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding)
@@ -44,6 +46,7 @@ public protocol CommonEncodingStrategy {
 /// Most strategies used with `@CodableBy` conform to this protocol since they
 /// handle both directions. It is a convenience composition of
 /// ``CommonEncodingStrategy`` and ``CommonDecodingStrategy``.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonCodingStrategy: CommonEncodingStrategy & CommonDecodingStrategy {}
 
 // MARK: - JSON-specific strategy specializations
@@ -57,6 +60,7 @@ public protocol CommonCodingStrategy: CommonEncodingStrategy & CommonDecodingStr
 /// `CommonDecoder` implementation to satisfy this requirement, since
 /// `JSONDecoderProtocol` refines `CommonDecoder`. Provide a separate
 /// implementation here only when you need JSON-specific behavior.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONDecodingStrategy {
     associatedtype Value: ~Copyable
     func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> Value
@@ -71,16 +75,19 @@ public protocol JSONDecodingStrategy {
 /// `CommonEncoder` implementation to satisfy this requirement, since
 /// `JSONDirectEncoder` conforms to `CommonEncoder`. Provide a separate
 /// implementation here only when you need JSON-specific behavior.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONEncodingStrategy {
     associatedtype Value: ~Copyable
     func encode(_ value: borrowing Value, to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding)
 }
 
 /// A JSON-specialized strategy that can both encode and decode.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONCodingStrategy: JSONEncodingStrategy & JSONDecodingStrategy {}
 
 // MARK: - Extension methods for macro-generated code
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonDecoder where Self: ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -97,6 +104,7 @@ extension CommonDecoder where Self: ~Escapable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonEncoder where Self: ~Copyable & ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -118,6 +126,7 @@ extension CommonEncoder where Self: ~Copyable & ~Escapable {
 // When it doesn't, the CommonDecoder/CommonEncoder overloads above match
 // (since JSONDecoderProtocol refines CommonDecoder).
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDecoderProtocol where Self: ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -134,6 +143,7 @@ extension JSONDecoderProtocol where Self: ~Escapable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
     @_alwaysEmitIntoClient
     @inline(__always)

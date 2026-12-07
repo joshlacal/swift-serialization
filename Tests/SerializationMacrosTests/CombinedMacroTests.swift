@@ -42,6 +42,7 @@ struct CombinedMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum CodingFields {
                     case name
@@ -74,6 +75,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 struct JSONCodingFields: JSONOptimizedCodingField {
                     var base: CodingFields
@@ -93,6 +95,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -102,6 +105,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -131,6 +135,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 struct CommonCodingFields: StaticStringCodingField {
                     var base: CodingFields
@@ -150,6 +155,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -159,6 +165,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -209,6 +216,7 @@ struct CombinedMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum CodingFields {
                     case name
@@ -241,6 +249,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 struct CommonCodingFields: StaticStringCodingField {
                     var base: CodingFields
@@ -260,6 +269,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -269,6 +279,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -298,6 +309,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 struct JSONCodingFields: JSONOptimizedCodingField {
                     var base: CodingFields
@@ -317,6 +329,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -326,6 +339,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -376,6 +390,7 @@ struct CombinedMacroTests {
                 let value: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
                 enum CodingFields {
                     case name
@@ -408,6 +423,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
                 struct JSONCodingFields: JSONOptimizedEncodingField {
                     var base: CodingFields
@@ -422,6 +438,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -431,6 +448,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
                 struct CommonCodingFields: StaticStringDecodingField {
                     var base: CodingFields
@@ -450,6 +468,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Item {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -498,6 +517,7 @@ struct CombinedMacroTests {
                 let value: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
                 enum CodingFields {
                     case name
@@ -530,6 +550,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
                 struct CommonCodingFields: StaticStringEncodingField {
                     var base: CodingFields
@@ -544,6 +565,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -553,6 +575,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
                 struct JSONCodingFields: JSONOptimizedDecodingField {
                     var base: CodingFields
@@ -572,6 +595,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Item {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -618,6 +642,7 @@ struct CombinedMacroTests {
             struct Empty {
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Empty: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 0) { _ throws(CodingError.Encoding) in
@@ -625,6 +650,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Empty: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Empty {
                     try decoder.decodeStruct { _ throws(CodingError.Decoding) in
@@ -633,6 +659,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Empty: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 0) { _ throws(CodingError.Encoding) in
@@ -640,6 +667,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Empty: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Empty {
                     try decoder.decodeStruct { _ throws(CodingError.Decoding) in
@@ -669,6 +697,7 @@ struct CombinedMacroTests {
                 let title: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post {
                 enum CodingFields {
                     case publishDate
@@ -701,6 +730,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post {
                 struct JSONCodingFields: JSONOptimizedCodingField {
                     var base: CodingFields
@@ -720,6 +750,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -729,6 +760,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Post {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -758,6 +790,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post {
                 struct CommonCodingFields: StaticStringCodingField {
                     var base: CodingFields
@@ -777,6 +810,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -786,6 +820,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Post {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -836,6 +871,7 @@ struct CombinedMacroTests {
                 case south
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction {
                 enum CodingFields {
                     case north
@@ -865,6 +901,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction {
                 struct JSONCodingFields: JSONOptimizedCodingField {
                     var base: CodingFields
@@ -884,6 +921,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
@@ -895,6 +933,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Direction {
                     var _codingField: JSONCodingFields?
@@ -911,6 +950,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction {
                 struct CommonCodingFields: StaticStringCodingField {
                     var base: CodingFields
@@ -930,6 +970,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     switch self {
@@ -941,6 +982,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Direction {
                     var _codingField: CommonCodingFields?
@@ -978,6 +1020,7 @@ struct CombinedMacroTests {
                 case point
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape {
                 enum CodingFields {
                     case circle
@@ -1029,6 +1072,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape {
                 struct JSONCodingFields: JSONOptimizedCodingField {
                     var base: CodingFields
@@ -1082,6 +1126,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
@@ -1095,6 +1140,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Shape {
                     var _codingField: JSONCodingFields?
@@ -1111,6 +1157,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape {
                 struct CommonCodingFields: StaticStringCodingField {
                     var base: CodingFields
@@ -1164,6 +1211,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     switch self {
@@ -1177,6 +1225,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Shape {
                     var _codingField: CommonCodingFields?
@@ -1215,6 +1264,7 @@ struct CombinedMacroTests {
                 let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Event {
                 enum CodingFields {
                     case timestamp
@@ -1247,6 +1297,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Event {
                 struct JSONCodingFields: JSONOptimizedCodingField {
                     var base: CodingFields
@@ -1266,6 +1317,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Event: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -1277,6 +1329,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Event: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Event {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1306,6 +1359,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Event {
                 struct CommonCodingFields: StaticStringCodingField {
                     var base: CodingFields
@@ -1325,6 +1379,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Event: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -1336,6 +1391,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Event: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Event {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1383,6 +1439,7 @@ struct CombinedMacroTests {
                 let events: [(Int, [Date])]
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Schedule {
                 enum CodingFields {
                     case events
@@ -1410,6 +1467,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Schedule {
                 struct JSONCodingFields: JSONOptimizedCodingField {
                     var base: CodingFields
@@ -1429,6 +1487,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Schedule: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
@@ -1439,6 +1498,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Schedule: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Schedule {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1462,6 +1522,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Schedule {
                 struct CommonCodingFields: StaticStringCodingField {
                     var base: CodingFields
@@ -1481,6 +1542,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Schedule: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
@@ -1491,6 +1553,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Schedule: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Schedule {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1535,6 +1598,7 @@ struct CombinedMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum JSONCodingFields: JSONOptimizedCodingField {
                     case name
@@ -1566,6 +1630,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -1575,6 +1640,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1623,6 +1689,7 @@ struct CombinedMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum CommonCodingFields: StaticStringCodingField {
                     case name
@@ -1654,6 +1721,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -1663,6 +1731,7 @@ struct CombinedMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in

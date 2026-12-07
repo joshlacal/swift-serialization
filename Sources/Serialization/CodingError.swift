@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public enum CodingError {
     public struct Underlying: Error, Equatable, Sendable {
         public let description: String
@@ -115,18 +116,21 @@ public enum CodingError {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Decoding {
     public func addingIfNecessary(codingPath: CodingPath) -> Self {
         .init(kind: self.kind, codingPath: self.codingPath ?? codingPath, debugDescription: self.userDebugDescription, underlyingError: self.underlyingError, sourceLocation: self.sourceLocation)
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Encoding {
     public func addingIfNecessary(codingPath: CodingPath) -> Self {
         .init(kind: self.kind, codingPath: self.codingPath ?? codingPath, debugDescription: self.userDebugDescription, underlyingError: self.underlyingError)
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError {
     // TODO: Should we be throw errors describing decoded values?
     public static func typeMismatch<Expected, Value>(
@@ -272,18 +276,21 @@ extension CodingError {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Encoding {
     static func unsupportedType(_ description: String) -> CodingError._Encoding {
         return .init(kind: .unsupportedType(expectedTypeDescription: description))
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Decoding {
     static func unsupportedType(_ description: String) -> CodingError._Decoding {
         return .init(kind: .unsupportedType(expectedTypeDescription: description))
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Decoding.SourceLocation {
     public static func countingLinesAndColumns(
       upTo location: Int, in fullSource: borrowing RawSpan
@@ -314,6 +321,7 @@ extension CodingError._Decoding.SourceLocation {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Decoding.SourceLocation: CustomDebugStringConvertible {
     public var debugDescription: String {
         var result = ""
@@ -333,6 +341,7 @@ extension CodingError._Decoding.SourceLocation: CustomDebugStringConvertible {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Decoding: CustomDebugStringConvertible {
     public var debugDescription: String {
         var components: [String] = []
@@ -379,6 +388,7 @@ extension CodingError._Decoding: CustomDebugStringConvertible {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Encoding: CustomDebugStringConvertible {
     public var debugDescription: String {
         var components: [String] = []

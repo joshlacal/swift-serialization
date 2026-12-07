@@ -46,7 +46,6 @@ let macroSwiftSettings: [SwiftSetting] = [
 
 let package = Package(
     name: "swift-serialization",
-    platforms: [.macOS("27"), .iOS("27"), .tvOS("27"), .watchOS("27"), .visionOS("27")],
     products: [
         .library(name: "NewCodable", targets: ["NewCodable"]),
     ],

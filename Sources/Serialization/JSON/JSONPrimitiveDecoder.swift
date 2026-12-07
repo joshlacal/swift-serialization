@@ -16,6 +16,7 @@ internal import CollectionsInternal
 internal import OrderedCollections
 #endif
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
     public typealias Options = NewJSONDecoder.Options
     
@@ -379,6 +380,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitiveDecoder {
     public func decode(_: Bool.Type) throws(CodingError.Decoding) -> Bool {
         guard case let .bool(bool) = value else {
@@ -628,6 +630,7 @@ extension JSONPrimitiveDecoder {
 #endif
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitiveDecoder: CommonDecoder {
     // TODO: Default implementation?
     public mutating func decodeDictionary<T: ~Copyable>(_ closure: (inout StructDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
@@ -750,6 +753,7 @@ extension JSONPrimitiveDecoder: CommonDecoder {
     public typealias DictionaryDecoder = StructDecoder
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct JSONIntermediateKeyValueStorage {
     var storage: [(key: String, value: JSONPrimitive)] = .init()
     let options: NewJSONDecoder.Options
@@ -765,6 +769,7 @@ public struct JSONIntermediateKeyValueStorage {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive {
     @usableFromInline
     func typeMismatchError<T>(expectedType: T.Type, at path: CodingPath) -> CodingError.Decoding {

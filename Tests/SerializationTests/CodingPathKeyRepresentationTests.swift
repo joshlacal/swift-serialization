@@ -37,12 +37,14 @@ struct CodingPathKeyRepresentationTests {
         .init(json: #"{"\uD83D\uDE80": 1}"#, expected: "🚀"),
     ]
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     enum PathComponent: Equatable {
         case string(String)
         case integer(Int)
         case index(Int)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     static func pathComponents(of path: CodingPath) -> [PathComponent] {
         path.components.map { component in
             switch component {
@@ -53,6 +55,7 @@ struct CodingPathKeyRepresentationTests {
         }
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     struct Capture: JSONDecodable {
         var keys: [String] = []
         var pathKeys: [String] = []
@@ -77,6 +80,7 @@ struct CodingPathKeyRepresentationTests {
         }
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test(arguments: cases)
     func parserUsesSemanticKeys(testCase: KeyCase) throws {
         let result = try NewJSONDecoder().decode(Capture.self, from: Data(testCase.json.utf8))
@@ -84,6 +88,7 @@ struct CodingPathKeyRepresentationTests {
         #expect(result.pathKeys == [testCase.expected])
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test(arguments: cases)
     func primitiveUsesSemanticKeys(testCase: KeyCase) throws {
         let value = try NewJSONDecoder().decode(JSONPrimitive.self, from: Data(testCase.json.utf8))
@@ -93,6 +98,7 @@ struct CodingPathKeyRepresentationTests {
         #expect(result.pathKeys == [testCase.expected])
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test
     func decodeEachFieldUsesSemanticKeyAfterFieldCallbackReturns() throws {
         struct FieldCapture: JSONDecodable {
@@ -120,6 +126,7 @@ struct CodingPathKeyRepresentationTests {
         #expect(result.path == [.string(Self.combinedEscapedKey)])
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test
     func decodeEnumCaseReportsSemanticCaseKeyBeforeAssociatedFields() throws {
         struct EnumCapture: JSONDecodable {
@@ -144,6 +151,7 @@ struct CodingPathKeyRepresentationTests {
         #expect(result.path == [.string(Self.combinedEscapedKey)])
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test
     func nestedObjectArrayErrorReportsSemanticPathComponents() throws {
         struct NestedFailure: JSONDecodable {
@@ -189,6 +197,7 @@ struct CodingPathKeyRepresentationTests {
         }
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test
     func optimizedExpectedOrderFieldReportsPlainKey() throws {
         struct OrderedCapture: JSONDecodable {

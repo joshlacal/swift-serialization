@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @usableFromInline
 enum JSONError: Swift.Error, Equatable {
     @usableFromInline
@@ -104,6 +105,7 @@ enum JSONError: Swift.Error, Equatable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONError {
     @usableFromInline
     func at(_ path: CodingPath) -> CodingError.Decoding {
@@ -164,6 +166,7 @@ extension JSONError {
 
 // A typed union of the two error types that can be thrown during JSON decoding.
 // This avoids the need for `any Error` existential catch blocks.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen @usableFromInline
 enum _JSONDecodingError: Error {
     case json(JSONError)
@@ -186,6 +189,7 @@ infix operator ^^: CastingPrecedence
 
 // Lifts a `JSONError`-throwing expression into `_JSONDecodingError`.
 // Usage: `try expr ^^ .jsonError`
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @inlinable @inline(__always)
 func ^^ <T: ~Copyable>(
     _ body: @autoclosure () throws(JSONError) -> T,
@@ -200,6 +204,7 @@ func ^^ <T: ~Copyable>(
 
 // Lifts a `CodingError.Decoding`-throwing expression into `_JSONDecodingError`.
 // Usage: `try expr ^^ .decodingError`
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @inlinable @inline(__always)
 func ^^ <T: ~Copyable>(
     _ body: @autoclosure () throws(CodingError.Decoding) -> T,

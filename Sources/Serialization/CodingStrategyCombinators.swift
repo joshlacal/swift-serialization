@@ -17,6 +17,7 @@
 ///     @CodableBy([.losslessStringConversion : .pass])
 ///     let scores: [(Int, MyStruct)]
 ///
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct PassthroughCodingStrategy<Value: CommonEncodable & CommonDecodable>: CommonCodingStrategy, JSONCodingStrategy {
     public init() {}
 
@@ -40,6 +41,7 @@ public struct PassthroughCodingStrategy<Value: CommonEncodable & CommonDecodable
 ///     @CodableBy(.array(.base64))
 ///     let attachments: [Data]
 ///
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct ArrayElementCodingStrategy<Element: CommonCodingStrategy>: CommonCodingStrategy, JSONCodingStrategy where Element.Value: Copyable {
     public typealias Value = [Element.Value]
 
@@ -84,6 +86,7 @@ public struct ArrayElementCodingStrategy<Element: CommonCodingStrategy>: CommonC
 ///     @CodableBy([.losslessStringConversion : .pass])
 ///     let scores: [(Int, String)]
 ///     // Encodes as: {"1": "Alice", "2": "Bob"}
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct DictionaryPairsCodingStrategy<KeyStrategy: CommonCodingStrategy, ValueStrategy: CommonCodingStrategy>: CommonCodingStrategy, JSONCodingStrategy where KeyStrategy.Value: Hashable & Copyable, ValueStrategy.Value: Copyable {
     public typealias Value = [(KeyStrategy.Value, ValueStrategy.Value)]
 
@@ -143,6 +146,7 @@ public struct DictionaryPairsCodingStrategy<KeyStrategy: CommonCodingStrategy, V
 ///     let schedule: [UInt8: [Date]]
 ///     // Encodes as: {"1": ["2026-02-14T10:00:00Z"], "42": ["2026-11-11T11:11:00Z"]}
 ///
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct DictionaryCodingStrategy<KeyStrategy: CommonCodingStrategy, ValueStrategy: CommonCodingStrategy>: CommonCodingStrategy, JSONCodingStrategy where KeyStrategy.Value: Hashable & Copyable, ValueStrategy.Value: Copyable {
     public typealias Value = [KeyStrategy.Value: ValueStrategy.Value]
 
@@ -201,6 +205,7 @@ public struct DictionaryCodingStrategy<KeyStrategy: CommonCodingStrategy, ValueS
 ///     let lookup: [Int:String]
 ///     // Encodes as: {"42": "answer", "7": "lucky"}
 ///
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct LosslessStringCodingStrategy<Value: LosslessStringConvertible>: CommonCodingStrategy, JSONCodingStrategy {
     public init() {}
 
@@ -219,6 +224,7 @@ public struct LosslessStringCodingStrategy<Value: LosslessStringConvertible>: Co
 
 // MARK: - Convenience static members
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonCodingStrategy {
     /// Apply an inner strategy element-wise to an array.
     /// The `@CodableBy` macro expands `[]` array literal syntax to this strategy.
@@ -251,6 +257,7 @@ extension CommonCodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonEncodingStrategy {
     /// Apply an inner strategy element-wise to an array.
     /// The `@EncodableBy` macro expands `[]` array literal syntax to this strategy.
@@ -283,6 +290,7 @@ extension CommonEncodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonDecodingStrategy {
     /// Apply an inner strategy element-wise to an array.
     /// The `@DecodableBy` macro expands `[]` array literal syntax to this strategy.
@@ -317,6 +325,7 @@ extension CommonDecodingStrategy {
 
 // MARK: - JSON Strategy Convenience (mirrors Common* extensions)
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONCodingStrategy {
     /// Apply an inner strategy element-wise to an array.
     public static func array<S: CommonCodingStrategy>(_ elementStrategy: S) -> ArrayElementCodingStrategy<S> where Self == ArrayElementCodingStrategy<S> {
@@ -344,6 +353,7 @@ extension JSONCodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONEncodingStrategy {
     /// Apply an inner strategy element-wise to an array.
     public static func array<S: CommonCodingStrategy>(_ elementStrategy: S) -> ArrayElementCodingStrategy<S> where Self == ArrayElementCodingStrategy<S> {
@@ -371,6 +381,7 @@ extension JSONEncodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDecodingStrategy {
     /// Apply an inner strategy element-wise to an array.
     public static func array<S: CommonCodingStrategy>(_ elementStrategy: S) -> ArrayElementCodingStrategy<S> where Self == ArrayElementCodingStrategy<S> {

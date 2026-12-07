@@ -34,6 +34,7 @@ struct JSONDecodableMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case name
@@ -65,6 +66,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -113,6 +115,7 @@ struct JSONDecodableMacroTests {
                 let rating: Double?
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case name
@@ -144,6 +147,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Item {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -189,6 +193,7 @@ struct JSONDecodableMacroTests {
                 let fontSize: Int?
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Preferences {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case theme
@@ -220,6 +225,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Preferences: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Preferences {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -262,6 +268,7 @@ struct JSONDecodableMacroTests {
                 let title: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case publishDate
@@ -293,6 +300,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Post {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -345,6 +353,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Thing {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case name
@@ -371,6 +380,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Thing: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Thing {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -413,6 +423,7 @@ struct JSONDecodableMacroTests {
                 let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case name
@@ -439,6 +450,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Config {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -481,6 +493,7 @@ struct JSONDecodableMacroTests {
                 lazy var uppercasedName: String = name.uppercased()
             }
             
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Cached {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case name
@@ -507,6 +520,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Cached: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Cached {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -545,6 +559,7 @@ struct JSONDecodableMacroTests {
             struct Empty {
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Empty: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Empty {
                     try decoder.decodeStruct { _ throws(CodingError.Decoding) in
@@ -614,6 +629,7 @@ struct JSONDecodableMacroTests {
                 let retryCount: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case name
@@ -650,6 +666,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Config {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -698,6 +715,7 @@ struct JSONDecodableMacroTests {
                 let verbose: Bool
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Defaults {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case greeting
@@ -729,6 +747,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Defaults: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Defaults {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -769,6 +788,7 @@ struct JSONDecodableMacroTests {
                 let maxRetries: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Setting {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case maxRetries
@@ -795,6 +815,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Setting: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Setting {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -832,6 +853,7 @@ struct JSONDecodableMacroTests {
                 let locale: String?
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Prefs {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case locale
@@ -858,6 +880,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Prefs: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Prefs {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -895,6 +918,7 @@ struct JSONDecodableMacroTests {
                 let tags: [String]
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension WithExpr {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case tags
@@ -921,6 +945,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension WithExpr: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> WithExpr {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -960,6 +985,7 @@ struct JSONDecodableMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case userName
@@ -993,6 +1019,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> User {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1039,6 +1066,7 @@ struct JSONDecodableMacroTests {
                 let userName: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case userName
@@ -1067,6 +1095,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> User {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1107,6 +1136,7 @@ struct JSONDecodableMacroTests {
                 let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case name
@@ -1139,6 +1169,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> User {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1179,6 +1210,7 @@ struct JSONDecodableMacroTests {
                 public let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case name
@@ -1205,6 +1237,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONDecodable {
                 public static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1253,6 +1286,7 @@ struct JSONDecodableMacroTests {
                 case west
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case north
@@ -1291,6 +1325,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Direction {
                     var _codingField: JSONCodingFields?
@@ -1330,6 +1365,7 @@ struct JSONDecodableMacroTests {
                 case rectangle(width: Int, height: Int)
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case circle
@@ -1442,6 +1478,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Shape {
                     var _codingField: JSONCodingFields?
@@ -1477,6 +1514,7 @@ struct JSONDecodableMacroTests {
                 case failure
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Result {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case success
@@ -1543,6 +1581,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Result: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Result {
                     var _codingField: JSONCodingFields?
@@ -1578,6 +1617,7 @@ struct JSONDecodableMacroTests {
                 case pair(String, Int)
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Wrapper {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case single
@@ -1690,6 +1730,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Wrapper: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Wrapper {
                     var _codingField: JSONCodingFields?
@@ -1725,6 +1766,7 @@ struct JSONDecodableMacroTests {
                 case done
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case inProgress
@@ -1753,6 +1795,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Status {
                     var _codingField: JSONCodingFields?
@@ -1788,6 +1831,7 @@ struct JSONDecodableMacroTests {
                 case done
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status {
                 enum JSONCodingFields: JSONOptimizedDecodingField {
                     case inProgress
@@ -1818,6 +1862,7 @@ struct JSONDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status: JSONDecodable {
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Status {
                     var _codingField: JSONCodingFields?

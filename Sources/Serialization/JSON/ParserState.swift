@@ -30,6 +30,7 @@ internal import CollectionsInternal
 internal import BasicContainers
 #endif
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder {
     
     @usableFromInline
@@ -1753,6 +1754,7 @@ extension JSONParserDecoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder.ParserState.DocumentReader {
     @inline(__always)
     func expectBeginningOfObject(_ ascii: UInt8) throws(JSONError) {
@@ -1800,6 +1802,7 @@ extension JSONParserDecoder.ParserState.DocumentReader {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder.ParserState {
     func typeDescription(primitive: JSONPrimitive) -> String {
         switch primitive {

@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public enum JSONPrimitive {
     case string(String)
     case number(Number)
@@ -99,6 +100,7 @@ public enum JSONPrimitive {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive: JSONDecodable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -107,6 +109,7 @@ extension JSONPrimitive: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive: JSONEncodable {
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         switch self {
@@ -136,10 +139,12 @@ extension JSONPrimitive: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive.Number: Equatable {
     
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive: Equatable {
     public static func == (lhs: JSONPrimitive, rhs: JSONPrimitive) -> Bool {
         switch (lhs, rhs) {
@@ -163,6 +168,7 @@ extension JSONPrimitive: Equatable {
 
 // Traditional Codable support
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive {
     func decodeNil() -> Bool {
         guard case .null = self else {
@@ -308,6 +314,7 @@ extension JSONPrimitive {
 #endif
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 internal class _JSONValueDecoder {
     let value: JSONPrimitive
     init(_ value: JSONPrimitive) {
@@ -316,6 +323,7 @@ internal class _JSONValueDecoder {
 }
 
 #if !hasFeature(Embedded)
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension _JSONValueDecoder: Decoder {
     // TODO: Need to pass down decoding strategies.
     // TODO: Coding Paths
@@ -361,6 +369,7 @@ extension _JSONValueDecoder: Decoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension _JSONValueDecoder {
     struct KeyedContainer<Key: CodingKey>: KeyedDecodingContainerProtocol {
         let dict: [String:JSONPrimitive]
@@ -459,6 +468,7 @@ extension _JSONValueDecoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension _JSONValueDecoder {
     struct UnkeyedContainer: UnkeyedDecodingContainer {
         var valueIterator: [JSONPrimitive].Iterator
@@ -690,6 +700,7 @@ extension _JSONValueDecoder {
 
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension _JSONValueDecoder: SingleValueDecodingContainer {
     func decodeNil() -> Bool { value.decodeNil() }
     func decode(_ type: Bool.Type) throws -> Bool { try value.decode(type) }
@@ -714,6 +725,7 @@ extension _JSONValueDecoder: SingleValueDecodingContainer {
 
 // Adaptor Coding
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive: AdaptableDecodableValue {
     public struct DecoderContext: AdaptorDecoderContext {
         public let userInfo: [CodingUserInfoKey : Any]
@@ -956,6 +968,7 @@ extension JSONPrimitive: AdaptableDecodableValue {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive: AdaptorEncodableValue {
     public struct EncoderContext: AdaptorEncoderContext {
         public let userInfo: [CodingUserInfoKey : Any]

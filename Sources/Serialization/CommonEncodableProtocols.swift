@@ -12,6 +12,7 @@
 
 
 /// A type that can encode itself into an external representation based on "common" data types.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonEncodable: ~Copyable {
     /// Encodes this value into the given encoder.
     ///
@@ -26,6 +27,7 @@ public protocol CommonEncodable: ~Copyable {
     func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding)
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonEncodableWithContext: ~Copyable {
     associatedtype CommonEncodingContext: ~Copyable & ~Escapable
     @_lifetime(encoder: copy encoder)
@@ -33,6 +35,7 @@ public protocol CommonEncodableWithContext: ~Copyable {
 }
 
 // Convenience for Copyable contexts - allows static member syntax
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonEncodableWithContext where Self: ~Copyable, CommonEncodingContext: Copyable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -45,6 +48,7 @@ extension CommonEncodableWithContext where Self: ~Copyable, CommonEncodingContex
 
 /// A type that can encode values based on "common" data types into a native format
 /// for external representation.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonEncoder: ~Copyable, ~Escapable {
     
     /// The concrete type used by this encoder to encode array values.
@@ -302,6 +306,7 @@ public protocol CommonEncoder: ~Copyable, ~Escapable {
     var codingPath: CodingPath { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonEncoder where Self: ~Copyable & ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -409,6 +414,7 @@ public extension CommonEncoder where Self: ~Copyable & ~Escapable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonEncoder where Self: ~Copyable & ~Escapable {
     /// Convenience: encode a JSONEncodable value using its default implementation.
     @inline(__always)
@@ -446,6 +452,7 @@ extension CommonEncoder where Self: ~Copyable & ~Escapable {
 
 /// A type that can encode a string-based dictionary based on "common"
 /// data types into a native format for external representation.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonDictionaryEncoder: ~Copyable, ~Escapable {
     associatedtype KeyEncoder: CommonEncoder & ~Copyable & ~Escapable
     associatedtype ValueEncoder: CommonEncoder & ~Copyable & ~Escapable
@@ -462,6 +469,7 @@ public protocol CommonDictionaryEncoder: ~Copyable, ~Escapable {
     var codingPath: CodingPath { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonDictionaryEncoder where Self: ~Copyable & ~Escapable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -513,6 +521,7 @@ public extension CommonDictionaryEncoder where Self: ~Copyable & ~Escapable {
 
 /// A type that can encode a struct type based on "common" data types into a native format for
 /// external representation.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonStructEncoder: ~Copyable, ~Escapable {
     associatedtype ValueEncoder: CommonEncoder & ~Copyable & ~Escapable
     
@@ -528,6 +537,7 @@ public protocol CommonStructEncoder: ~Copyable, ~Escapable {
     var codingPath: CodingPath { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonStructEncoder where Self: ~Copyable & ~Escapable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -590,6 +600,7 @@ public extension CommonStructEncoder where Self: ~Copyable & ~Escapable {
 }
 
 // To avoid duplicate implementations for types that conform to both.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonStructEncoder where Self: CommonDictionaryEncoder & ~Copyable & ~Escapable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -635,6 +646,7 @@ public extension CommonStructEncoder where Self: CommonDictionaryEncoder & ~Copy
 
 /// A type that can encode an array based on "common" data types into
 /// a native format for external representation.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonArrayEncoder: ~Copyable, ~Escapable {
     associatedtype ElementEncoder: CommonEncoder & ~Copyable & ~Escapable
     
@@ -648,6 +660,7 @@ public protocol CommonArrayEncoder: ~Copyable, ~Escapable {
     var codingPath: CodingPath { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonArrayEncoder where Self: ~Copyable & ~Escapable {
     /// Convenience: encode a CommonEncodable value.
     @inline(__always)
@@ -671,6 +684,7 @@ extension CommonArrayEncoder where Self: ~Copyable & ~Escapable {
 
 
 // Fall back error implementations:
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonEncoder where Self: ~Copyable & ~Escapable {
     @_lifetime(self: copy self)
     mutating func encodeNil() throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("nil") }

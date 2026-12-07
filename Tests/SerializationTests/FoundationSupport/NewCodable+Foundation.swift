@@ -20,6 +20,7 @@ import NewCodable
 // NOTE: Copied from swift-foundation's FoundationEssentials/NewCodable. These Foundation conformances for
 // NewCodable will live in swift-foundation once the dependency is reversed; until then the tests carry their own copy.
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 internal extension Data {
     init(_copying span: RawSpan) {
         self = span.withUnsafeBytes {
@@ -30,6 +31,7 @@ internal extension Data {
 
 // TODO: Move to Foundation + JSON cross-module import.
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension NewJSONDecoder {
     @_alwaysEmitIntoClient
     public func decode<T: JSONDecodable & ~Copyable>(_ type: T.Type, from data: Data) throws(CodingError.Decoding) -> T {
@@ -43,6 +45,7 @@ extension NewJSONDecoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension NewJSONEncoder {
     public func encode(_ value: borrowing some JSONEncodable & ~Copyable) throws(CodingError.Encoding) -> Data {
         let bytes: GrowableEncodingBytes = try self.encode(value)
@@ -68,12 +71,14 @@ extension NewJSONEncoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Data: JSONDecodable {
     public static func decode<D: JSONDecoderProtocol & ~Escapable>(from decoder: inout D) throws(CodingError.Decoding) -> Self {
         try decoder.decodeBytes(visitor: Visitor())
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Date: JSONDecodable {
     public static func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> Self {
         let interval = try decoder.decode(TimeInterval.self)
@@ -81,12 +86,14 @@ extension Date: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Data: JSONEncodable {
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         try encoder.encodeBytes(self.bytes)
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Date: JSONEncodable {
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         try encoder.encode(self.timeIntervalSinceReferenceDate)
@@ -95,6 +102,7 @@ extension Date: JSONEncodable {
 
 // MARK: CommonCodable Adoption
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Date: CommonDecodable {
     public static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> Self {
         let interval = try decoder.decode(TimeInterval.self)
@@ -102,6 +110,7 @@ extension Date: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Data: CommonDecodable {
     struct Visitor: DecodingBytesVisitor {
         typealias DecodedValue = Data
@@ -121,12 +130,14 @@ extension Data: CommonDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Date: CommonEncodable {
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self.timeIntervalSinceReferenceDate)
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Data: CommonEncodable {
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encodeBytes(self.bytes)

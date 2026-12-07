@@ -34,6 +34,7 @@ struct CommonDecodableMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case name
@@ -65,6 +66,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -113,6 +115,7 @@ struct CommonDecodableMacroTests {
                 let rating: Double?
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case name
@@ -144,6 +147,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Item {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -189,6 +193,7 @@ struct CommonDecodableMacroTests {
                 let fontSize: Int?
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Preferences {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case theme
@@ -220,6 +225,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Preferences: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Preferences {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -262,6 +268,7 @@ struct CommonDecodableMacroTests {
                 let title: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case publishDate
@@ -293,6 +300,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Post {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -345,6 +353,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Thing {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case name
@@ -371,6 +380,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Thing: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Thing {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -413,6 +423,7 @@ struct CommonDecodableMacroTests {
                 let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case name
@@ -439,6 +450,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Config {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -481,6 +493,7 @@ struct CommonDecodableMacroTests {
                 lazy var uppercasedName: String = name.uppercased()
             }
             
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Cached {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case name
@@ -507,6 +520,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Cached: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Cached {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -545,6 +559,7 @@ struct CommonDecodableMacroTests {
             struct Empty {
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Empty: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Empty {
                     try decoder.decodeStruct { _ throws(CodingError.Decoding) in
@@ -614,6 +629,7 @@ struct CommonDecodableMacroTests {
                 let retryCount: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case name
@@ -650,6 +666,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Config {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -698,6 +715,7 @@ struct CommonDecodableMacroTests {
                 let verbose: Bool
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Defaults {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case greeting
@@ -729,6 +747,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Defaults: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Defaults {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -769,6 +788,7 @@ struct CommonDecodableMacroTests {
                 let maxRetries: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Setting {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case maxRetries
@@ -795,6 +815,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Setting: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Setting {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -832,6 +853,7 @@ struct CommonDecodableMacroTests {
                 let locale: String?
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Prefs {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case locale
@@ -858,6 +880,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Prefs: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Prefs {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -895,6 +918,7 @@ struct CommonDecodableMacroTests {
                 let tags: [String]
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension WithExpr {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case tags
@@ -921,6 +945,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension WithExpr: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> WithExpr {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -960,6 +985,7 @@ struct CommonDecodableMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case userName
@@ -993,6 +1019,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> User {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1039,6 +1066,7 @@ struct CommonDecodableMacroTests {
                 let userName: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case userName
@@ -1067,6 +1095,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> User {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1107,6 +1136,7 @@ struct CommonDecodableMacroTests {
                 let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case name
@@ -1139,6 +1169,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> User {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1179,6 +1210,7 @@ struct CommonDecodableMacroTests {
                 public let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case name
@@ -1205,6 +1237,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: CommonDecodable {
                 public static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
@@ -1249,6 +1282,7 @@ struct CommonDecodableMacroTests {
                 case south
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case north
@@ -1277,6 +1311,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Direction {
                     var _codingField: CommonCodingFields?
@@ -1312,6 +1347,7 @@ struct CommonDecodableMacroTests {
                 case point
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case circle
@@ -1378,6 +1414,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Shape {
                     var _codingField: CommonCodingFields?
@@ -1413,6 +1450,7 @@ struct CommonDecodableMacroTests {
                 case pair(String, Int)
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Wrapper {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case single
@@ -1525,6 +1563,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Wrapper: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Wrapper {
                     var _codingField: CommonCodingFields?
@@ -1560,6 +1599,7 @@ struct CommonDecodableMacroTests {
                 case done
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case inProgress
@@ -1588,6 +1628,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Status {
                     var _codingField: CommonCodingFields?
@@ -1623,6 +1664,7 @@ struct CommonDecodableMacroTests {
                 case done
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status {
                 enum CommonCodingFields: StaticStringDecodingField {
                     case inProgress
@@ -1653,6 +1695,7 @@ struct CommonDecodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status: CommonDecodable {
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Status {
                     var _codingField: CommonCodingFields?

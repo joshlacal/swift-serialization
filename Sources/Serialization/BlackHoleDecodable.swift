@@ -11,12 +11,14 @@
 //===----------------------------------------------------------------------===//
 
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 @usableFromInline
 enum BlackHoleDecodable {
     case blackhole
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension BlackHoleDecodable: JSONDecodable {
     @usableFromInline
     static func decode<D>(from decoder: inout D) throws(CodingError.Decoding) -> BlackHoleDecodable where D : JSONDecoderProtocol, D : ~Escapable {
@@ -24,6 +26,7 @@ extension BlackHoleDecodable: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 @usableFromInline
 struct BlackHoleVisitor: JSONDecodingVisitor {

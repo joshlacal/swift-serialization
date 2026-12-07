@@ -45,6 +45,7 @@ import NewCodable
 /// @CodableBy(.dateFormat(.iso8601))
 /// var createdAt: Date
 /// ```
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CodingFormatStyle {
     /// The type of value this format style accepts as input.
     associatedtype FormatInput
@@ -103,6 +104,7 @@ public protocol CodingFormatStyle {
 ///     }
 /// }
 /// ```
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CodingFormatParseStrategy : Codable, Hashable {
     /// The type of formatted representation this strategy accepts as input.
     associatedtype ParseInput
@@ -154,6 +156,7 @@ public protocol CodingFormatParseStrategy : Codable, Hashable {
 /// @CodableBy(.dateFormat(.http))
 /// var lastModified: Date
 /// ```
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CodingParseableFormatStyle: CodingFormatStyle {
     /// The parse strategy type that can convert this style's output back into
     /// its input.

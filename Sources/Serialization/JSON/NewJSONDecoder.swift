@@ -24,6 +24,7 @@ import ucrt
 import WASILibc
 #endif
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct NewJSONDecoder {
     @usableFromInline
     internal var options: Options
@@ -136,11 +137,13 @@ public struct NewJSONDecoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @usableFromInline
 protocol PrevalidatedJSONNumberBufferConvertible {
     init?(prevalidatedBuffer buffer: borrowing RawSpan)
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Double : PrevalidatedJSONNumberBufferConvertible {
     @usableFromInline
     init?(prevalidatedBuffer buffer: borrowing RawSpan) {
@@ -170,6 +173,7 @@ extension Double : PrevalidatedJSONNumberBufferConvertible {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Float : PrevalidatedJSONNumberBufferConvertible {
     @usableFromInline
     init?(prevalidatedBuffer buffer: RawSpan) {

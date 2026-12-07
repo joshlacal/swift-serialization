@@ -19,29 +19,38 @@ import Foundation
 #endif
 import NewCodable
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 protocol CommonTopLevelEncoder: ~Copyable {
     func encode(_ value: borrowing some CommonEncodable & ~Copyable) throws(CodingError.Encoding) -> Data
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 protocol JSONTopLevelEncoder: ~Copyable {
     func encode(_ value: borrowing some JSONEncodable & ~Copyable) throws(CodingError.Encoding) -> Data
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 protocol CommonTopLevelDecoder: ~Copyable {
     func decode<T: CommonDecodable>(_ type: T.Type, from data: Data) throws(CodingError.Decoding) -> T
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 protocol JSONTopLevelDecoder: ~Copyable {
     func decode<T: JSONDecodable>(_ type: T.Type, from data: Data) throws(CodingError.Decoding) -> T
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension NewJSONEncoder: CommonTopLevelEncoder { }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension NewJSONEncoder: JSONTopLevelEncoder { }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension NewJSONDecoder: CommonTopLevelDecoder { }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension NewJSONDecoder: JSONTopLevelDecoder { }
 
 
 struct NewCodableTests {
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func arbitraryPrecisionNumbers() throws {
         let data = Data("1234567890.000000000000000001e9999999999999999".utf8)
         struct Test: JSONDecodable {
@@ -58,6 +67,7 @@ struct NewCodableTests {
         #expect(result.numberStr == "1234567890.000000000000000001e9999999999999999")
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func dataDecoding() throws {
         let json = Data("[0, 1, 2, 3]".utf8)
         let decoder = NewJSONDecoder()
@@ -65,6 +75,7 @@ struct NewCodableTests {
         #expect(data == Data([0, 1, 2, 3]))
     }
      
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func embeddedCodable() throws {
         let json = Data("""
             {
@@ -138,6 +149,7 @@ struct NewCodableTests {
         #expect(person == expected)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func standardDecodableInteroperability() throws {
         let json = Data("""
             {
@@ -224,6 +236,7 @@ struct NewCodableTests {
         #expect(blogPost == expectedPost)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func standardDecodableWithPrimitives() throws {
         let json = Data("""
             {
@@ -289,6 +302,7 @@ struct NewCodableTests {
         #expect(report == expectedReport)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testFlatten() throws {
         /*
          @Codable
@@ -385,6 +399,7 @@ struct NewCodableTests {
     }
     
     // TODO: Update with New CommonDecodable conformance.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testEnums() throws {
         enum Tests: Codable, JSONDecodable/*, CommonDecodable*/, Equatable {
             case allUntagged(Int, Int, Int)
@@ -681,6 +696,7 @@ struct NewCodableTests {
         #expect(String(data: result4, encoding: .utf8)! == #"[1]"#)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testInternallyTaggedEnum() throws {
         /*
          @Codable
@@ -781,6 +797,7 @@ struct NewCodableTests {
         #expect(outOfOrder == expected)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testDefaultValue() throws {
         let emptyJSON = Data("{}".utf8)
         let decoder = NewJSONDecoder()
@@ -788,6 +805,7 @@ struct NewCodableTests {
         #expect(result.bar == "hello")
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testAliases() throws {
         let qux = Data("{ \"qux\" : \"hello\" }".utf8)
         let decoder = NewJSONDecoder()
@@ -807,6 +825,7 @@ struct NewCodableTests {
             }
         }
         
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testEmbeddedEncodableForJSON() throws {
         let testValue = Person(
             name: "John",
@@ -818,6 +837,7 @@ struct NewCodableTests {
         #expect(testValue == redecoded)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testEmbeddedEncodableForCommon() throws {
         struct PersonCommon: CommonCodable, Equatable {
             let name: String
@@ -871,6 +891,7 @@ struct NewCodableTests {
         #expect(testValue == redecoded)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testEncodeEnums() throws {
         enum Tests: JSONEncodable, Decodable, Equatable {
             enum CaseDecodingFields: Int, JSONOptimizedEncodingField {
@@ -979,6 +1000,7 @@ struct NewCodableTests {
         #expect(decoded == tests)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testIntegerKeyDictionary() throws {
         let dict = [42:42]
         let expected = """
@@ -992,6 +1014,7 @@ struct NewCodableTests {
         #expect(dict == decoded)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testCodingStringKeyRepresentableDictionary() throws {
         enum Foo: CodingStringKeyRepresentable, Equatable {
             case foo
@@ -1023,6 +1046,7 @@ struct NewCodableTests {
         #expect(dict == decoded)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testJSONPrimitiveNumber() throws {
         let decoder = NewJSONDecoder()
         
@@ -1169,6 +1193,7 @@ struct NewCodableTests {
         #expect(largeScientificNumber.extendedPrecisionRepresentation == "1.23e10")
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testNumberVisitor() throws {
         // Test visitor that tracks which number type was visited
         struct NumberTypeVisitor: JSONDecodingVisitor {
@@ -1366,6 +1391,7 @@ struct NewCodableTests {
         #expect(massiveResult.representation == "1.23456789e308")
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testContext() throws {
         struct Aggregate: JSONDecodable, Equatable {
             let count: Int
@@ -1449,6 +1475,7 @@ struct NewCodableTests {
         #expect(decoded == expected)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func jsonNonConformingFloat() throws {
         // TODO: Restore CommonE/D implementations.
         struct Test: JSONEncodable, JSONDecodable, Equatable {
@@ -1514,6 +1541,7 @@ struct NewCodableTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testPrettyEncoding() throws {
         // TODO: More extensive testing.
         struct Test: JSONEncodable {
@@ -1541,6 +1569,7 @@ struct NewCodableTests {
     
     // TODO: Increased coverage of coding paths over all the variations of methods.
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testBasicCodingPaths() throws {
         struct CodingPathCapture: JSONDecodable {
             let capturedPaths: [String]
@@ -1593,6 +1622,7 @@ struct NewCodableTests {
         #expect(valueResult.capturedPaths == expectedPaths)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testNestedStructCodingPaths() throws {
         struct CodingPathCapture: JSONDecodable {
             let capturedPaths: [String]
@@ -1686,6 +1716,7 @@ struct NewCodableTests {
         #expect(valueResult.capturedPaths == expectedPaths)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testArrayCodingPaths() throws {
         struct CodingPathCapture: JSONDecodable {
             let capturedPaths: [String]
@@ -1771,6 +1802,7 @@ struct NewCodableTests {
         #expect(valueResult.capturedPaths == expectedPaths)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testMixedNestedCodingPaths() throws {
         struct CodingPathCapture: JSONDecodable {
             let capturedPaths: [String]
@@ -1887,6 +1919,7 @@ struct NewCodableTests {
         #expect(valueResult.capturedPaths == expectedPaths)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testCodingPathOfEmbeddedDecodable() throws {
         struct ArrayContainer: CommonDecodable {
             let items: [DecodableItem]
@@ -1955,6 +1988,7 @@ struct NewCodableTests {
         #expect(result.items[2].id == 300)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func testDecodeEachElementEmptyArray() throws {
         struct DoubleList: JSONDecodable, Equatable {
             var values: [Double]
@@ -1981,6 +2015,7 @@ struct NewCodableTests {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Array where Element: BinaryFloatingPoint {
     static func nanAllowableEqual(lhs: Element, rhs: Element) -> Bool {
         if lhs.isNaN && rhs.isNaN { return true }

@@ -13,6 +13,7 @@
 
 import Builtin
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 public struct Exclusive<T: ~Copyable>: ~Copyable {
     @usableFromInline
@@ -25,6 +26,7 @@ public struct Exclusive<T: ~Copyable>: ~Copyable {
   }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Exclusive where T: ~Copyable {
     // TODO: Tried @_transparent, but it crashes the compiler?
     @_alwaysEmitIntoClient
@@ -33,6 +35,7 @@ extension Exclusive where T: ~Copyable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Exclusive where T: Copyable {
     @_alwaysEmitIntoClient
     @_transparent
@@ -41,6 +44,7 @@ extension Exclusive where T: Copyable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Optional where Wrapped: ~Copyable {
     @_alwaysEmitIntoClient
     public consuming func exclusive() -> Exclusive<Wrapped>? {

@@ -10,11 +10,13 @@
 //
 //===----------------------------------------------------------------------===//
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONEncodable: ~Copyable {
     func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding)
 }
 
 /// Types that can be encoded to JSON with a context.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONEncodableWithContext: ~Copyable {
     associatedtype JSONEncodingContext: ~Copyable & ~Escapable
     @_lifetime(encoder: copy encoder)
@@ -22,6 +24,7 @@ public protocol JSONEncodableWithContext: ~Copyable {
 }
 
 // Convenience for Copyable contexts - allows static member syntax
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONEncodableWithContext where Self: ~Copyable, JSONEncodingContext: Copyable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -32,12 +35,15 @@ extension JSONEncodableWithContext where Self: ~Copyable, JSONEncodingContext: C
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONOptimizedEncodingField: StaticStringEncodingField, ~Escapable {
     // TODO: Ideally we'd only allow this to be created for keys that don't require escapes, but it'd need to be constant-folded.
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONOptimizedCodingField: JSONOptimizedDecodingField, JSONOptimizedEncodingField, ~Escapable { }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension JSONOptimizedCodingField where Self: ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -49,6 +55,7 @@ public extension JSONOptimizedCodingField where Self: ~Escapable {
 
 // Adoptions:
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension String: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -56,6 +63,7 @@ extension String: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -63,6 +71,7 @@ extension Int: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int8: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -70,6 +79,7 @@ extension Int8: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int16: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -77,6 +87,7 @@ extension Int16: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int32: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -84,6 +95,7 @@ extension Int32: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int64: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -91,6 +103,7 @@ extension Int64: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int128: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -98,6 +111,7 @@ extension Int128: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -105,6 +119,7 @@ extension UInt: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt8: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -112,6 +127,7 @@ extension UInt8: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt16: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -119,6 +135,7 @@ extension UInt16: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt32: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -126,6 +143,7 @@ extension UInt32: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt64: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -133,6 +151,7 @@ extension UInt64: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt128: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -140,6 +159,7 @@ extension UInt128: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Float: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -147,6 +167,7 @@ extension Float: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Double: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -154,6 +175,7 @@ extension Double: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Bool: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -161,6 +183,7 @@ extension Bool: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Optional: JSONEncodable where Wrapped: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -171,6 +194,7 @@ extension Optional: JSONEncodable where Wrapped: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Array: JSONEncodable where Element: JSONEncodable {
     @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -182,6 +206,7 @@ extension Array: JSONEncodable where Element: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Dictionary: JSONEncodable where Key: CodingStringKeyRepresentable, Value: JSONEncodable {
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         try encoder.encode(self)
@@ -190,6 +215,7 @@ extension Dictionary: JSONEncodable where Key: CodingStringKeyRepresentable, Val
 
 // MARK: RawRepresentable extension
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension RawRepresentable where Self: JSONEncodable, RawValue: JSONEncodable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -200,6 +226,7 @@ extension RawRepresentable where Self: JSONEncodable, RawValue: JSONEncodable {
 
 // MARK: stdlib adoptions
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension InlineArray: JSONEncodable where Element: JSONEncodable & ~Copyable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -212,6 +239,7 @@ extension InlineArray: JSONEncodable where Element: JSONEncodable & ~Copyable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Range: JSONEncodable where Bound: JSONEncodable {
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         try encoder.encodeArray(elementCount: 2) { arrayEncoder throws(CodingError.Encoding) in
@@ -221,6 +249,7 @@ extension Range: JSONEncodable where Bound: JSONEncodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension PartialRangeUpTo: JSONEncodable where Bound: JSONEncodable {
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         try encoder.encodeArray(elementCount: 1) { arrayEncoder throws(CodingError.Encoding) in

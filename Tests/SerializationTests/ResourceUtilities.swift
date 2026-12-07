@@ -19,6 +19,7 @@ import Foundation
 import class Foundation.Bundle
 
 /// Loads a test resource that SwiftPM copied into this test target's resource bundle.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 func testData(forResource resource: String, withExtension ext: String, subdirectory: String? = nil) -> Data? {
     guard let url = Bundle.module.url(forResource: resource, withExtension: ext, subdirectory: subdirectory) else {
         return nil

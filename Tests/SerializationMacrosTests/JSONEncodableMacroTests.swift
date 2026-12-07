@@ -40,6 +40,7 @@ struct JSONEncodableMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
@@ -57,6 +58,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -85,6 +87,7 @@ struct JSONEncodableMacroTests {
                 let title: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case publishDate
@@ -102,6 +105,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -130,6 +134,7 @@ struct JSONEncodableMacroTests {
                 let rating: Double?
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
@@ -147,6 +152,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -179,6 +185,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Thing {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
@@ -193,6 +200,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Thing: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
@@ -220,6 +228,7 @@ struct JSONEncodableMacroTests {
                 let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
@@ -234,6 +243,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
@@ -277,6 +287,7 @@ struct JSONEncodableMacroTests {
             struct Empty {
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Empty: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 0) { _ throws(CodingError.Encoding) in
@@ -303,6 +314,7 @@ struct JSONEncodableMacroTests {
                 lazy var uppercasedName: String = name.uppercased()
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Cached {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
@@ -317,6 +329,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Cached: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
@@ -344,6 +357,7 @@ struct JSONEncodableMacroTests {
                 let age: Int
             }
             
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension WithDefault {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
@@ -361,6 +375,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension WithDefault: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -389,6 +404,7 @@ struct JSONEncodableMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case userName
@@ -406,6 +422,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -438,6 +455,7 @@ struct JSONEncodableMacroTests {
                 let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Observed {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case count
@@ -455,6 +473,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Observed: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -481,6 +500,7 @@ struct JSONEncodableMacroTests {
                 public let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
@@ -495,6 +515,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONEncodable {
                 public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
@@ -528,6 +549,7 @@ struct JSONEncodableMacroTests {
                 case west
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case north
@@ -551,6 +573,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
@@ -585,6 +608,7 @@ struct JSONEncodableMacroTests {
                 case rectangle(width: Int, height: Int)
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case circle
@@ -629,6 +653,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
@@ -664,6 +689,7 @@ struct JSONEncodableMacroTests {
                 case failure
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Result {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case success
@@ -693,6 +719,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Result: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
@@ -725,6 +752,7 @@ struct JSONEncodableMacroTests {
                 case pair(String, Int)
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Wrapper {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case single
@@ -769,6 +797,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Wrapper: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
@@ -804,6 +833,7 @@ struct JSONEncodableMacroTests {
                 case done
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case inProgress
@@ -821,6 +851,7 @@ struct JSONEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {

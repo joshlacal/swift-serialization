@@ -40,6 +40,7 @@ struct CommonEncodableMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case name
@@ -57,6 +58,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -85,6 +87,7 @@ struct CommonEncodableMacroTests {
                 let title: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case publishDate
@@ -102,6 +105,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -130,6 +134,7 @@ struct CommonEncodableMacroTests {
                 let rating: Double?
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case name
@@ -147,6 +152,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -179,6 +185,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Thing {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case name
@@ -193,6 +200,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Thing: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
@@ -220,6 +228,7 @@ struct CommonEncodableMacroTests {
                 let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case name
@@ -234,6 +243,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
@@ -277,6 +287,7 @@ struct CommonEncodableMacroTests {
             struct Empty {
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Empty: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 0) { _ throws(CodingError.Encoding) in
@@ -303,6 +314,7 @@ struct CommonEncodableMacroTests {
                 lazy var uppercasedName: String = name.uppercased()
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Cached {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case name
@@ -317,6 +329,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Cached: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
@@ -344,6 +357,7 @@ struct CommonEncodableMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension WithDefault {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case name
@@ -361,6 +375,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension WithDefault: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -389,6 +404,7 @@ struct CommonEncodableMacroTests {
                 let age: Int
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case userName
@@ -406,6 +422,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -438,6 +455,7 @@ struct CommonEncodableMacroTests {
                 let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Observed {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case count
@@ -455,6 +473,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Observed: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
@@ -481,6 +500,7 @@ struct CommonEncodableMacroTests {
                 public let name: String
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case name
@@ -495,6 +515,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: CommonEncodable {
                 public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
@@ -524,6 +545,7 @@ struct CommonEncodableMacroTests {
                 case south
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case north
@@ -541,6 +563,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     switch self {
@@ -571,6 +594,7 @@ struct CommonEncodableMacroTests {
                 case point
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case circle
@@ -600,6 +624,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     switch self {
@@ -632,6 +657,7 @@ struct CommonEncodableMacroTests {
                 case pair(String, Int)
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Wrapper {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case single
@@ -676,6 +702,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Wrapper: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     switch self {
@@ -711,6 +738,7 @@ struct CommonEncodableMacroTests {
                 case done
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case inProgress
@@ -728,6 +756,7 @@ struct CommonEncodableMacroTests {
                 }
             }
 
+            @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status: CommonEncodable {
                 func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
                     switch self {

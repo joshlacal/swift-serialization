@@ -13,6 +13,7 @@
 #if !hasFeature(Embedded)
 /// A type that provides context relevant for both the overall decoding operation, as well as the
 /// decoding of a specific value.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct AdaptorDecodableValueContext<Value: AdaptableDecodableValue> {
     
     /// The decoder-specific context info, including the `userInfo`.
@@ -66,6 +67,7 @@ public struct AdaptorDecodableValueContext<Value: AdaptableDecodableValue> {
 /// An abstract data type that can be used to implement a generic `Decoder`, and is often
 /// employed to facilitate compatibility between a serialization format-specific decoding protocol
 /// and traditional `Decodable` types.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol AdaptableDecodableValue {
     
     /// The decoder-global context type used during decoding of this value.
@@ -114,6 +116,7 @@ public protocol AdaptableDecodableValue {
 /// Decoder-specific contextual information that can be used to modify or inform about
 /// a specific instance of decoding. This must include at minimum a `userInfo` dictionary
 /// that gets vended to `Decodable` types via a `Decoder`.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol AdaptorDecoderContext {
     
     /// The user info that gets vended to `Decodable` types via a `Decoder` or its
@@ -123,6 +126,7 @@ public protocol AdaptorDecoderContext {
 }
 
 // TODO: Put this somewhere better? Can't split up the conformances redclaring the same requirement.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension [CodingUserInfoKey:Any]: AdaptorDecoderContext, AdaptorEncoderContext {
     public var userInfo: [CodingUserInfoKey : Any] { self }
 }
@@ -130,6 +134,7 @@ extension [CodingUserInfoKey:Any]: AdaptorDecoderContext, AdaptorEncoderContext 
 /// A generic `Decoder` that can be used with any specific `AdaptableDecodableValue` to provide
 /// basic `Decodable` functionality. This is often used to facilitate compatibility between a
 /// format-specialized decoding protocol and tranditional `Decodable` types.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public class AdaptorDecoder<Value: AdaptableDecodableValue>: Decoder {
     var value: Value
     let decoderContext: Value.DecoderContext
@@ -199,6 +204,7 @@ public class AdaptorDecoder<Value: AdaptableDecodableValue>: Decoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension AdaptorDecoder {
     struct KeyedContainer<Key: CodingKey>: KeyedDecodingContainerProtocol {
         let dict: [String:Value]
@@ -312,6 +318,7 @@ extension AdaptorDecoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension AdaptorDecoder {
     struct UnkeyedContainer: UnkeyedDecodingContainer {
         var valueIterator: Value.ArrayIterator
@@ -421,7 +428,6 @@ extension AdaptorDecoder {
             return value
         }
       
-        @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
         mutating func decode(_ type: Int128.Type) throws -> Int128 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
@@ -458,7 +464,6 @@ extension AdaptorDecoder {
             return value
         }
       
-        @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
         mutating func decode(_ type: UInt128.Type) throws -> UInt128 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
@@ -528,6 +533,7 @@ extension AdaptorDecoder {
 
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension AdaptorDecoder: SingleValueDecodingContainer {
     var context: AdaptorDecodableValueContext<Value> {
         .init(_decoder: self, partialCodingPath: [], currentCodingKey: nil)

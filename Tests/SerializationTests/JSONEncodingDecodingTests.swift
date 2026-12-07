@@ -42,6 +42,7 @@ struct JSONEncodingDecodingTests {
     // MARK: - Test Infrastructure
     
     /// Test round-trip encoding and decoding
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     func _testRoundTrip<T>(
         of value: T,
         expectedJSON: Data? = nil,
@@ -75,6 +76,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// Test encoding only
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     func _testEncoding<T>(
         _ value: T,
         expectedJSON: Data,
@@ -87,6 +89,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// Test decoding only
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     func _testDecoding<T>(
         _ type: T.Type,
         from json: Data,
@@ -100,6 +103,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// Test that encoding/decoding throws expected errors
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     func _testEncodeFailure<T>(
         of value: T,
         encoderOptions: NewJSONEncoder.Options = .init(),
@@ -111,6 +115,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     func _testDecodingFailure<T>(
         _ type: T.Type,
         from json: Data,
@@ -123,6 +128,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     func _testRoundTripTypeCoercionFailure<T,U>(of value: T, as type: U.Type, sourceLocation: SourceLocation = #_sourceLocation) where T : JSONCodable, U : JSONCodable {
         let error = #expect(throws: CodingError.Decoding.self, "Coercion from \(T.self) to \(U.self) was expected to fail.", sourceLocation: sourceLocation) {
             let data = try NewJSONEncoder().encode(value)
@@ -137,6 +143,7 @@ struct JSONEncodingDecodingTests {
     
     // MARK: - Test Structures
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     struct SimpleStruct: JSONEncodable, JSONDecodable, Equatable {
         let name: String
         let age: Int
@@ -170,6 +177,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     struct NestedStruct: JSONEncodable, JSONDecodable, Equatable {
         let person: SimpleStruct
         let metadata: [String: String]
@@ -203,6 +211,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     struct EmptyStruct: JSONEncodable, JSONDecodable, Equatable {
         func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
             try encoder.encodeDictionary(elementCount: 0) { _ in
@@ -225,6 +234,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     final class EmptyClass: JSONEncodable, JSONDecodable, Equatable {
         func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
             try encoder.encodeDictionary(elementCount: 0) { _ in
@@ -248,6 +258,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// A simple on-off switch type that encodes as a single Bool value.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     enum Switch: JSONEncodable, JSONDecodable, Equatable {
         case off
         case on
@@ -266,6 +277,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// A simple timestamp type that encodes as a single Double value.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     struct Timestamp: JSONEncodable, JSONDecodable, Equatable {
         let value: Double
         
@@ -288,6 +300,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// A simple referential counter type that encodes as a single Int value.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     final class Counter: JSONEncodable, JSONDecodable, Equatable {
         var count: Int = 0
         
@@ -312,6 +325,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// A simple address type that encodes as a dictionary of values.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     struct Address: JSONEncodable, JSONDecodable, Equatable {
         let street: String
         let city: String
@@ -382,6 +396,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// A simple person class that encodes as a dictionary of values.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     final class Person: JSONEncodable, JSONDecodable, Equatable {
         let name: String
         let email: String
@@ -441,6 +456,7 @@ struct JSONEncodingDecodingTests {
     
     /// A standalone employee type (flattened from inheritance).
     // Note: This was originally a subclass of Person.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     final class Employee: JSONEncodable, JSONDecodable, Equatable {
         let name: String
         let email: String
@@ -505,6 +521,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// A simple company struct which encodes as a dictionary of nested values.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     struct Company: JSONEncodable, JSONDecodable, Equatable {
         let address: Address
         var employees: [Employee]
@@ -552,6 +569,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// An enum type which decodes from Bool?.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     enum EnhancedBool: JSONEncodable, JSONDecodable, Equatable {
         case `true`
         case `false`
@@ -576,6 +594,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// A type which encodes as an array directly through a single value.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     struct Numbers: JSONEncodable, JSONDecodable, Equatable {
         let values = [4, 8, 15, 16, 23, 42]
         
@@ -604,6 +623,7 @@ struct JSONEncodingDecodingTests {
     }
     
     /// A type which encodes as a dictionary directly through a single value.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     final class Mapping: JSONEncodable, JSONDecodable, Equatable {
         let values: [String: Int]
         
@@ -631,10 +651,12 @@ struct JSONEncodingDecodingTests {
     }
     
     // MARK: - Helper Functions
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     private var _jsonEmptyDictionary: Data {
         return "{}".data(using: .utf8)!
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     fileprivate struct FloatNaNPlaceholder : JSONEncodable, JSONDecodable, Equatable {
         init() {}
         
@@ -655,6 +677,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     fileprivate struct DoubleNaNPlaceholder : JSONEncodable, JSONDecodable, Equatable {
         init() {}
         
@@ -676,61 +699,72 @@ struct JSONEncodingDecodingTests {
     }
     
     // MARK: - Encoding Top-Level Empty Types
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingTopLevelEmptyStruct() {
         let empty = EmptyStruct()
         _testRoundTrip(of: empty, expectedJSON: _jsonEmptyDictionary)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingTopLevelEmptyClass() {
         let empty = EmptyClass()
         _testRoundTrip(of: empty, expectedJSON: _jsonEmptyDictionary)
     }
     
     // MARK: - Encoding Top-Level Single-Value Types
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingTopLevelSingleValueEnum() {
         _testRoundTrip(of: Switch.off)
         _testRoundTrip(of: Switch.on)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingTopLevelSingleValueStruct() {
         _testRoundTrip(of: Timestamp(3141592653))
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingTopLevelSingleValueClass() {
         _testRoundTrip(of: Counter())
     }
     
     // MARK: - Encoding Top-Level Structured Types
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingTopLevelStructuredStruct() {
         // Address is a struct type with multiple fields.
         let address = Address.testValue
         _testRoundTrip(of: address)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingTopLevelStructuredSingleStruct() {
         // Numbers is a struct which encodes as an array through a single value container.
         let numbers = Numbers.testValue
         _testRoundTrip(of: numbers)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingTopLevelStructuredSingleClass() {
         // Mapping is a class which encodes as a dictionary through a single value container.
         let mapping = Mapping.testValue
         _testRoundTrip(of: mapping)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingTopLevelDeepStructuredType() {
         // Company is a type with fields which are Codable themselves.
         let company = Company.testValue
         _testRoundTrip(of: company)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingClassWhichSharesEncoderWithSuper() {
         // Employee is a type which shares its encoder & decoder with its superclass, Person.
         let employee = Employee.testValue
         _testRoundTrip(of: employee)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingTopLevelNullableType() {
         // EnhancedBool is a type which encodes either as a Bool or as nil.
         _testRoundTrip(of: EnhancedBool.true, expectedJSON: "true".data(using: .utf8)!)
@@ -738,6 +772,7 @@ struct JSONEncodingDecodingTests {
         _testRoundTrip(of: EnhancedBool.fileNotFound, expectedJSON: "null".data(using: .utf8)!)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingTopLevelArrayOfInt() throws {
         let a = [1,2,3]
         let result1 = String(data: try NewJSONEncoder().encode(a), encoding: .utf8)
@@ -762,6 +797,7 @@ struct JSONEncodingDecodingTests {
     //    }
         
     // MARK: - Non-Conforming Floating Point Strategy Tests
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingNonConformingFloats() {
         _testEncodeFailure(of: Float.infinity)
         _testEncodeFailure(of: Float.infinity)
@@ -782,6 +818,7 @@ struct JSONEncodingDecodingTests {
         _testEncodeFailure(of: Optional(Double.nan))
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingNonConformingFloatStrings() {
         let encodingStrategy: NewJSONEncoder.Options.NonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "INF", negativeInfinity: "-INF", nan: "NaN")
         let decodingStrategy: NewJSONDecoder.Options.NonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "INF", negativeInfinity: "-INF", nan: "NaN")
@@ -837,6 +874,7 @@ struct JSONEncodingDecodingTests {
     
     // MARK: - Directly Encoded Array Tests
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func directlyEncodedArrays() {
         let encodingStrategy: NewJSONEncoder.Options.NonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "INF", negativeInfinity: "-INF", nan: "NaN")
         let decodingStrategy: NewJSONDecoder.Options.NonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "INF", negativeInfinity: "-INF", nan: "NaN")
@@ -894,6 +932,7 @@ struct JSONEncodingDecodingTests {
     }
     
     // MARK: - Type coercion
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func typeCoercion() {
         _testRoundTripTypeCoercionFailure(of: [false, true], as: [Int].self)
         _testRoundTripTypeCoercionFailure(of: [false, true], as: [Int8].self)
@@ -925,6 +964,7 @@ struct JSONEncodingDecodingTests {
         _testRoundTripTypeCoercionFailure(of: [0.0, 1.0] as [Double], as: [Bool].self)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     private func _test<T : Equatable & JSONDecodable>(JSONString: String, to object: T, sourceLocation: SourceLocation = #_sourceLocation) {
         // TODO: Support all encodings.
         //        let encs : [String.Encoding] = [.utf8, .utf16BigEndian, .utf16LittleEndian, .utf32BigEndian, .utf32LittleEndian]
@@ -944,11 +984,13 @@ struct JSONEncodingDecodingTests {
         //        }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func jsonEscapedSlashes() {
         _test(JSONString: "\"\\/test\\/path\"", to: "/test/path")
         _test(JSONString: "\"\\\\/test\\\\/path\"", to: "\\/test\\/path")
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func jsonEscapedForwardSlashes() {
         _testRoundTrip(of: ["/":1], expectedJSON:
 """
@@ -956,6 +998,7 @@ struct JSONEncodingDecodingTests {
 """.data(using: .utf8)!)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func jsonNonEscapedForwardSlashes() {
         _testRoundTrip(of: ["/":1], expectedJSON:
 """
@@ -963,6 +1006,7 @@ struct JSONEncodingDecodingTests {
 """.data(using: .utf8)!, encoderOptions: .init(withoutEscapingSlashes: true))
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func jsonUnicodeCharacters() {
         // UTF8:
         // E9 96 86 E5 B4 AC EB B0 BA EB 80 AB E9 A2 92
@@ -971,6 +1015,7 @@ struct JSONEncodingDecodingTests {
         _test(JSONString: "[\"本日\"]", to: ["本日"])
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func jsonUnicodeEscapes() throws {
         let testCases = [
             // e-acute and greater-than-or-equal-to
@@ -990,6 +1035,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func encodingJSONHexUnicodeEscapes() throws {
         let testCases = [
             "\u{0001}\u{0002}\u{0003}": "\"\\u0001\\u0002\\u0003\"",
@@ -1000,9 +1046,11 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test(arguments: [
         "\\uD834", "\\uD834hello", "hello\\uD834", "\\uD834\\u1221", "\\uD8", "\\uD834x\\uDD1E"
     ])
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     func jsonBadUnicodeEscapes(str: String) {
         let data = str.data(using: .utf8)!
         #expect(throws: (any Error).self) {
@@ -1010,6 +1058,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func nullByte() throws {
         let string = "abc\u{0000}def"
         let encoder = NewJSONEncoder()
@@ -1052,6 +1101,7 @@ struct JSONEncodingDecodingTests {
         #expect(decoded3.s == string)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func superfluouslyEscapedCharacters() {
         let json = "[\"\\h\\e\\l\\l\\o\"]"
         #expect(throws: (any Error).self) {
@@ -1059,6 +1109,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func equivalentUTF8Sequences() throws {
         let json =
 """
@@ -1072,6 +1123,7 @@ struct JSONEncodingDecodingTests {
         #expect(dict.count == 1)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func jsonControlCharacters() {
         let array = [
             "\\u0000", "\\u0001", "\\u0002", "\\u0003", "\\u0004",
@@ -1089,6 +1141,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func jsonNumberFragments() {
         let array = ["0 ", "1.0 ", "0.1 ", "1e3 ", "-2.01e-3 ", "0", "1.0", "1e3", "-2.01e-3", "0e-10"]
         let expected = [0, 1.0, 0.1, 1000, -0.00201, 0, 1.0, 1000, -0.00201, 0]
@@ -1097,6 +1150,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func integerZeroAtEndOfArray() {
         _testRoundTrip(of: [0] as [Int])
         _testRoundTrip(of: [1, 0] as [UInt8])
@@ -1104,6 +1158,7 @@ struct JSONEncodingDecodingTests {
     
     // TODO: This is a bit of a mess. 0x42 is a value accepted by strtof. However, the parser currently considers 'x' *not* a number character (because it's not in JSON). So we attempt to pass into into strtof just address of the single "0" byte. It actually parses the "0x42", though it gives an end ptr after the "0" and we reject the result. But then "validateNumber" is confused because the sole "0" looks like a valid JSON number, so it asserts. I wonder if we'll need to consume all input that looks like it could be something that's parsable by strtof.
     // TODO: But the "2s" example is concerning as well.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test(arguments: ["0.", "1e ", "-2.01e- ", "+", "2.01e-1234", "+2.0q", "2s", "NaN", "nan", "Infinity", "inf", "-", /*"0x42",*/ "1.e2"])
     func invalidJSONNumbersFailAsExpected(json: String) {
         let data = json.data(using: .utf8)!
@@ -1112,6 +1167,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     func _checkExpectedThrownDataCorruptionUnderlyingError(contains substring: String, sourceLocation: SourceLocation = #_sourceLocation, closure: () throws -> Void) {
         do {
             try closure()
@@ -1127,6 +1183,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func topLevelFragmentsWithGarbage() {
         _checkExpectedThrownDataCorruptionUnderlyingError(contains: "Unexpected character") {
             let _ = try NewJSONDecoder().decode(Bool.self, from: "tru_".data(using: .utf8)!)
@@ -1142,6 +1199,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func topLevelNumberFragmentsWithJunkDigitCharacters() throws {
         let fullData = "3.141596".data(using: .utf8)!
         let partialData = fullData[0..<4]
@@ -1150,6 +1208,7 @@ struct JSONEncodingDecodingTests {
     }
     
 #if !os(Windows)
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test(.disabled("Overflows the stack on FreeBSD and Android; needs a thread with a larger stack"))
     @MainActor // Deeply recursive tests which requires running on the main thread which has a higher stack size limit
     func depthTraversal() {
@@ -1183,6 +1242,7 @@ struct JSONEncodingDecodingTests {
     // most parsers for ease of use. Each test below exercises a distinct code path in JSONParserDecoder.
 
     // Tests prepareForArrayElement (JSONDecodable path) and prepareForDictKey (CommonDecodable [String:V] path)
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func trailingComma_dictionaryOfArrays() throws {
         let json = "{\"key\" : [ true, ],}"
         let data = Data(json.utf8)
@@ -1192,6 +1252,7 @@ struct JSONEncodingDecodingTests {
     }
 
     // Tests prepareForArrayElement via decode([Element].Type) with JSONDecodable elements
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func trailingComma_topLevelArray() throws {
         let json = "[1, 2, 3,]"
         let data = Data(json.utf8)
@@ -1201,6 +1262,7 @@ struct JSONEncodingDecodingTests {
     }
 
     // Tests prepareForArrayElement via ArrayDecoder.decodeEachElement
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func trailingComma_arrayDecoder() throws {
         struct Counter: JSONDecodable, Equatable {
             let count: Int
@@ -1224,6 +1286,7 @@ struct JSONEncodingDecodingTests {
     }
 
     // Tests StructDecoder.decodeEachKeyAndValue (the most common struct decoding path)
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func trailingComma_structDecodeEachKeyAndValue() throws {
         let json = "{\"name\" : \"Alice\", \"age\" : 30,}"
         let data = Data(json.utf8)
@@ -1233,6 +1296,7 @@ struct JSONEncodingDecodingTests {
     }
 
     // Tests StructDecoder.decodeExpectedOrderField comma handling
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func trailingComma_structDecodeExpectedOrderField() throws {
         struct Ordered: JSONDecodable, Equatable {
             let x: Int
@@ -1286,6 +1350,7 @@ struct JSONEncodingDecodingTests {
     }
 
     // Tests StructDecoder.decodeEachField (FieldDecoder path, used by macro-generated code)
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func trailingComma_structDecodeEachField() throws {
         struct FieldBased: JSONDecodable, Equatable {
             let a: Int
@@ -1342,6 +1407,7 @@ struct JSONEncodingDecodingTests {
     }
 
     // Tests Data decoded via deferredToData (which uses decode([UInt8].self) -> prepareForArrayElement)
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func trailingComma_dataByteArray() throws {
         let json = "[72, 101, 108, 108, 111,]"
         let data = Data(json.utf8)
@@ -1352,6 +1418,7 @@ struct JSONEncodingDecodingTests {
     }
 
     // Tests prepareForDictKey (used by [Key:Value] dictionary decoding for CommonDecodable values)
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func trailingComma_topLevelDictionary() throws {
         let json = "{\"a\": 1, \"b\": 2,}"
         let data = Data(json.utf8)
@@ -1361,6 +1428,7 @@ struct JSONEncodingDecodingTests {
     }
 
     // Tests nested trailing commas at multiple levels simultaneously
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func trailingComma_nestedContainers() throws {
         let json = "{\"person\": {\"name\": \"Bob\", \"age\": 25,}, \"metadata\": {\"role\": \"dev\",},}"
         let data = Data(json.utf8)
@@ -1373,6 +1441,7 @@ struct JSONEncodingDecodingTests {
     }
 
     // Tests that a trailing comma in an empty container is rejected (not a trailing comma — it's a leading comma)
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func trailingComma_emptyArrayRejects() throws {
         let json = "[,]"
         let data = Data(json.utf8)
@@ -1383,6 +1452,7 @@ struct JSONEncodingDecodingTests {
     }
 
     // Tests that a trailing comma in an empty object is rejected
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func trailingComma_emptyObjectRejects() throws {
         let json = "{,}"
         let data = Data(json.utf8)
@@ -1392,6 +1462,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func whitespaceOnlyData() {
         let data = " ".data(using: .utf8)!
         #expect(throws: (any Error).self) {
@@ -1399,10 +1470,12 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func smallFloatNumber() {
         _testRoundTrip(of: [["magic_number" : 7.45673334164903e-115]])
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func largeIntegerNumber() throws {
         let num : UInt64 = 6032314514195021674
         let json = "{\"a\":\(num)}"
@@ -1413,6 +1486,7 @@ struct JSONEncodingDecodingTests {
         #expect(number == num)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func largeIntegerNumberIsNotRoundedToNearestDoubleWhenDecodingAsAnInteger() {
         #expect(Double(sign: .plus, exponent: 63, significand: 1).ulp == 2048)
         #expect(Double(sign: .plus, exponent: 64, significand: 1).ulp == 4096)
@@ -1458,6 +1532,7 @@ struct JSONEncodingDecodingTests {
         //        }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTrippingExtremeValues() {
         struct Numbers : JSONEncodable, JSONDecodable, Equatable {
             let floats : [Float]
@@ -1496,6 +1571,7 @@ struct JSONEncodingDecodingTests {
         _testRoundTrip(of: testValue)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTrippingInt128() {
         for i128 in [Int128.min,
                         Int128.min + 1,
@@ -1512,6 +1588,7 @@ struct JSONEncodingDecodingTests {
         }
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func int128SlowPath() throws {
         let decoder = NewJSONDecoder()
         let work: [Int128] = [0, 1, -1, 256, -256, 65536, -65536]
@@ -1536,6 +1613,7 @@ struct JSONEncodingDecodingTests {
         }
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTrippingUInt128() {
         for u128 in [UInt128.zero,
                      1,
@@ -1550,6 +1628,7 @@ struct JSONEncodingDecodingTests {
         }
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func uint128SlowPath() throws {
         let decoder = NewJSONDecoder()
         let work: [UInt128] = [0, 1, 256, 65536]
@@ -1574,6 +1653,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func roundTrippingDoubleValues() {
         struct Numbers : JSONEncodable, JSONDecodable, Equatable {
             let doubles : [String:Double]
@@ -1637,6 +1717,7 @@ struct JSONEncodingDecodingTests {
         _testRoundTrip(of: testValue)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func decodeLargeDoubleAsInteger() throws {
         let data = try NewJSONEncoder().encode(Double.greatestFiniteMagnitude)
         #expect(throws: (any Error).self) {
@@ -1647,6 +1728,7 @@ struct JSONEncodingDecodingTests {
     // Windows doesn't have thread-specific newlocale/uselocale which are important for running these tests in parallel.
 #if !os(Windows)
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     static func hasLocales() -> Bool {
         // The system must have a non-English, non-POSIX locale to test this behavior.
         guard let frLocale = newlocale(LC_ALL, "fr_FR", nil) else { return false }
@@ -1661,6 +1743,7 @@ struct JSONEncodingDecodingTests {
         return true
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test(.enabled(if: hasLocales()))
     func localeDecimalPolicyIndependence() throws {
         guard let frLocale = newlocale(LC_ALL, "fr_FR", nil) else {
@@ -1692,6 +1775,7 @@ struct JSONEncodingDecodingTests {
     }
 #endif
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func whitespace() {
         let tests : [(json: String, expected: [String:Bool])] = [
             ("{\"v\"\n : true}",   ["v":true]),
@@ -1772,6 +1856,7 @@ struct JSONEncodingDecodingTests {
     //        }
     //    }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func invalidKeyUTF8() {
         // {"key[255]":"value"}
         // The invalid UTF-8 byte sequence in the key should trigger a thrown error, not a crash.
@@ -1804,6 +1889,7 @@ struct JSONEncodingDecodingTests {
     }
     
     // TODO: This test does not exemplify desired client behavior and it differs from traditional JSONEncoder behavior. It's unclear whether we will want to tolerate this kind of behavior from clients, or what we should do to prevent it.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func typeEncodesNothing() {
         struct EncodesNothing : JSONEncodable {
             func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
@@ -1828,6 +1914,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func redundantKeys() throws {
         // NOTE: This API is different than Encodable. Redundant keys are ALL recorded in the output, unless the given encoder specifically states that it does the additional work to unique keys.
         struct RedundantEncoding : JSONEncodable {
@@ -1843,6 +1930,7 @@ struct JSONEncodingDecodingTests {
     }
     
     // TODO: This is taken from the existing test suite, but seems very regression-test-y and not likely something I think we'd test for out the gate.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func codingEmptyDictionaryWithNonstringKeyDoesRoundtrip() throws {
         struct Something: JSONCodable {
             struct Key: Hashable, CodingStringKeyRepresentable {
@@ -1894,6 +1982,7 @@ struct JSONEncodingDecodingTests {
         #expect(result.dict.count == 0)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func decodingStringExpectedType() {
         struct Test : JSONDecodable {
             var key : String
@@ -1935,6 +2024,7 @@ struct JSONEncodingDecodingTests {
     //        #expect(try 7 == decoder.decode(Int.self, from: json.data(using: .utf16LittleEndian)!))
     //    }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     private func _run_passTest<T:Codable & JSONCodable & Equatable>(name: String, json5: Bool = false, type: T.Type, sourceLocation: SourceLocation = #_sourceLocation) {
         let jsonData = testData(forResource: name, withExtension: json5 ? "json5" : "json" , subdirectory: json5 ? "JSON5/pass" : "JSON/pass")!
         
@@ -1968,6 +2058,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func jsonPassTests() {
         _run_passTest(name: "pass1-utf8", type: JSONPass.Test1.self)
         // TODO: Other encodings.
@@ -1991,6 +2082,7 @@ struct JSONEncodingDecodingTests {
         _run_passTest(name: "pass15", type: JSONPass.Test15.self)
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     private func _run_failTest<T:JSONDecodable>(name: String, type: T.Type, sourceLocation: SourceLocation = #_sourceLocation) {
         let jsonData = testData(forResource: name, withExtension: "json", subdirectory: "JSON/fail")!
         
@@ -2001,6 +2093,7 @@ struct JSONEncodingDecodingTests {
         }
     }
     
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func jsonFailTests() {
         enum JSONFail {
             typealias Test1 = String
@@ -2091,6 +2184,7 @@ struct JSONEncodingDecodingTests {
     }
 
     /// A simple type that only decodes the "name" field and skips all unknown keys.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     struct SkipValueOuter: JSONDecodable, Equatable {
         var name: String
 
@@ -2109,21 +2203,25 @@ struct JSONEncodingDecodingTests {
         }
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func skipUnknownScalarValue() throws {
         let decoded = try NewJSONDecoder().decode(SkipValueOuter.self, from: Data(#"{"name":"hello","extra":42}"#.utf8))
         #expect(decoded == SkipValueOuter(name: "hello"))
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func skipUnknownArrayValue() throws {
         let decoded = try NewJSONDecoder().decode(SkipValueOuter.self, from: Data(#"{"name":"hello","tags":["a","b"]}"#.utf8))
         #expect(decoded == SkipValueOuter(name: "hello"))
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func skipUnknownObjectValue() throws {
         let decoded = try NewJSONDecoder().decode(SkipValueOuter.self, from: Data(#"{"name":"hello","meta":{"k":"v"}}"#.utf8))
         #expect(decoded == SkipValueOuter(name: "hello"))
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func skipUnknownNestedArrayValue() throws {
         let decoded = try NewJSONDecoder().decode(SkipValueOuter.self, from: Data(#"{"name":"hello","items":[{"id":1},{"id":2}]}"#.utf8))
         #expect(decoded == SkipValueOuter(name: "hello"))

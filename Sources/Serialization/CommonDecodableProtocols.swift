@@ -12,6 +12,7 @@
 
 
 /// A type that can decode itself from an external representation based on "common" data types.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonDecodable: ~Copyable {
     /// Creates a new instance by decoding from the given decoder.
     ///
@@ -22,6 +23,7 @@ public protocol CommonDecodable: ~Copyable {
     static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> Self
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonDecodableWithContext: ~Copyable {
     associatedtype CommonDecodingContext: ~Copyable & ~Escapable
     @_lifetime(decoder: copy decoder)
@@ -29,6 +31,7 @@ public protocol CommonDecodableWithContext: ~Copyable {
 }
 
 // Convenience for Copyable contexts - allows static member syntax
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonDecodableWithContext where Self: ~Copyable, CommonDecodingContext: Copyable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -39,6 +42,7 @@ extension CommonDecodableWithContext where Self: ~Copyable, CommonDecodingContex
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonFieldDecoder: ~Escapable {
     @inlinable
     func decode<T: DecodingField>(_: T.Type) throws(CodingError.Decoding) -> T
@@ -50,6 +54,7 @@ public protocol CommonFieldDecoder: ~Escapable {
     func matches(_ key: StaticString) -> Bool
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonDecodingVisitor: DecodingBoolVisitor, DecodingNumberVisitor, DecodingStringVisitor, DecodingBytesVisitor, ~Copyable, ~Escapable {
     @_lifetime(decoder: copy decoder)
     func visit(decoder: inout some CommonStructDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue
@@ -63,6 +68,7 @@ public protocol CommonDecodingVisitor: DecodingBoolVisitor, DecodingNumberVisito
 
 /// A type that can decode values based on "common" data types from a native format
 ///  into in-memory representations.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonDecoder: ~Escapable {
     associatedtype StructDecoder: CommonStructDecoder & ~Escapable
     associatedtype DictionaryDecoder: CommonDictionaryDecoder & ~Escapable
@@ -189,6 +195,7 @@ public protocol CommonDecoder: ~Escapable {
     var codingPath: CodingPath { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonDecoder where Self: ~Escapable {
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -239,6 +246,7 @@ extension CommonDecoder where Self: ~Escapable {
 
 /// A decoder that allows a dictionary visitor to decode string-based keys and values
 /// one at a time from an encoded dictionary.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonStructDecoder: ~Escapable {
     associatedtype FieldDecoder: CommonFieldDecoder & ~Escapable
     associatedtype ValueDecoder: CommonDecoder & ~Escapable
@@ -256,6 +264,7 @@ public protocol CommonStructDecoder: ~Escapable {
     var codingPath: CodingPath { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonStructDecoder where Self: ~Escapable {
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
@@ -272,10 +281,12 @@ public extension CommonStructDecoder where Self: ~Escapable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonStructDecoder where Self: ~Escapable {
     var sizeHint: Int? { nil }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonDictionaryDecoder: ~Escapable {
     associatedtype KeyDecoder: CommonDecoder & ~Escapable
     associatedtype ValueDecoder: CommonDecoder & ~Escapable
@@ -289,6 +300,7 @@ public protocol CommonDictionaryDecoder: ~Escapable {
     var codingPath: CodingPath { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol CommonArrayDecoder: ~Escapable {
     associatedtype ElementDecoder: CommonDecoder & ~Escapable
     
@@ -302,6 +314,7 @@ public protocol CommonArrayDecoder: ~Escapable {
     var codingPath: CodingPath { get }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonArrayDecoder where Self: ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
@@ -356,6 +369,7 @@ public extension CommonArrayDecoder where Self: ~Escapable {
     var sizeHint: Int? { nil }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonDecoder where Self: ~Escapable {
     @_lifetime(self: copy self)
     mutating func decode<Key: CodingStringKeyRepresentable, Value: CommonDecodable>(_: [Key:Value].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Key:Value] {
@@ -390,6 +404,7 @@ public extension CommonDecoder where Self: ~Escapable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonDecoder where Self: ~Escapable {
     @_lifetime(self: copy self)
     mutating func decodeStruct<T: ~Copyable>(_ closure: (inout StructDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
@@ -492,6 +507,7 @@ public extension CommonDecoder where Self: ~Escapable {
     mutating func decodeBytes<V: DecodingBytesVisitor>(visitor: V) throws(CodingError.Decoding) -> V.DecodedValue  { throw CodingError.unsupportedDecodingType("bytes") }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonDecodingVisitor where Self: ~Copyable & ~Escapable {
     @_lifetime(decoder: copy decoder)
     func visit(decoder: inout some CommonStructDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue {
@@ -519,6 +535,7 @@ public extension CommonDecodingVisitor where Self: ~Copyable & ~Escapable {
 }
 
 #if !hasFeature(Embedded)
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonDecoder where Self: ~Escapable {
     /// Default implementation for decoding standard `Decodable` types using `decodeAny` and `AdaptorDecoder`.
     ///

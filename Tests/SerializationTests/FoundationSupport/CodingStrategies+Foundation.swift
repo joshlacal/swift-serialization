@@ -37,6 +37,7 @@ import NewCodable
 ///     let dateOnly: Date
 ///
 // TODO: Can we eventually reimplement decoding using a visitor? Or encode to an OutputStream?
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct StringFormattedCodingStrategy<F: CodingParseableFormatStyle>: CommonCodingStrategy, JSONCodingStrategy where F.FormatOutput == String {
     public typealias Value = F.FormatInput
 
@@ -63,6 +64,7 @@ public struct StringFormattedCodingStrategy<F: CodingParseableFormatStyle>: Comm
 
 // MARK: Format Style Convenience
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonCodingStrategy {
     /// Encode/decode a value as a string using a `CodingParseableFormatStyle`.
     public static func format<F: CodingParseableFormatStyle, Input>(_ style: F, type: Input.Type) -> StringFormattedCodingStrategy<F> where Self == StringFormattedCodingStrategy<F>, F.FormatOutput == String {
@@ -80,6 +82,7 @@ extension CommonCodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonEncodingStrategy {
     /// Encode/decode a value as a string using a `CodingParseableFormatStyle`.
     public static func format<F: CodingParseableFormatStyle, Input>(_ style: F, type: Input.Type) -> StringFormattedCodingStrategy<F> where Self == StringFormattedCodingStrategy<F>, F.FormatOutput == String {
@@ -97,6 +100,7 @@ extension CommonEncodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonDecodingStrategy {
     /// Encode/decode a value as a string using a `CodingParseableFormatStyle`.
     public static func format<F: CodingParseableFormatStyle, Input>(_ style: F, type: Input.Type) -> StringFormattedCodingStrategy<F> where Self == StringFormattedCodingStrategy<F>, F.FormatOutput == String {
@@ -116,6 +120,7 @@ extension CommonDecodingStrategy {
 
 // MARK: JSON Format Style Convenience
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONCodingStrategy {
     /// Encode/decode a value as a string using a `CodingParseableFormatStyle`.
     public static func format<F: CodingParseableFormatStyle, Input>(_ style: F, type: Input.Type) -> StringFormattedCodingStrategy<F> where Self == StringFormattedCodingStrategy<F>, F.FormatOutput == String {
@@ -133,6 +138,7 @@ extension JSONCodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONEncodingStrategy {
     /// Encode/decode a value as a string using a `CodingParseableFormatStyle`.
     public static func format<F: CodingParseableFormatStyle, Input>(_ style: F, type: Input.Type) -> StringFormattedCodingStrategy<F> where Self == StringFormattedCodingStrategy<F>, F.FormatOutput == String {
@@ -150,6 +156,7 @@ extension JSONEncodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDecodingStrategy {
     /// Encode/decode a value as a string using a `CodingParseableFormatStyle`.
     public static func format<F: CodingParseableFormatStyle, Input>(_ style: F, type: Input.Type) -> StringFormattedCodingStrategy<F> where Self == StringFormattedCodingStrategy<F>, F.FormatOutput == String {
@@ -167,6 +174,7 @@ extension JSONDecodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingFormatParseStrategy where Self: ParseStrategy {
     public func parse(_ value: ParseInput) throws(CodingError.Decoding) -> ParseOutput {
         do throws(any Error) {
@@ -182,69 +190,85 @@ extension CodingFormatParseStrategy where Self: ParseStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Date.ISO8601FormatStyle: CodingFormatStyle, CodingFormatParseStrategy, CodingParseableFormatStyle { }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Date.HTTPFormatStyle: CodingFormatStyle, CodingFormatParseStrategy, CodingParseableFormatStyle { }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension DateComponents.ISO8601FormatStyle: CodingFormatStyle, CodingFormatParseStrategy, CodingParseableFormatStyle { }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension DateComponents.HTTPFormatStyle: CodingFormatStyle, CodingFormatParseStrategy, CodingParseableFormatStyle { }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingParseableFormatStyle where Self == Date.ISO8601FormatStyle {
     /// An ISO 8601 format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
     public static var iso8601: Self { return Date.ISO8601FormatStyle() }
 }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingFormatStyle where Self == Date.ISO8601FormatStyle {
     /// An ISO 8601 format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
     public static var iso8601: Self { return Date.ISO8601FormatStyle() }
 }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingFormatParseStrategy where Self == Date.ISO8601FormatStyle {
     /// An ISO 8601 format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
     public static var iso8601: Self { return Date.ISO8601FormatStyle() }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingParseableFormatStyle where Self == Date.HTTPFormatStyle {
     /// An HTTP date format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
     public static var http: Self { return Date.HTTPFormatStyle() }
 }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingFormatStyle where Self == Date.HTTPFormatStyle {
     /// An HTTP date format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
     public static var http: Self { return Date.HTTPFormatStyle() }
 }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingFormatParseStrategy where Self == Date.HTTPFormatStyle {
     /// An HTTP date format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
     public static var http: Self { return Date.HTTPFormatStyle() }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingParseableFormatStyle where Self == DateComponents.ISO8601FormatStyle {
     /// An ISO 8601 format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
     public static var iso8601: Self { return DateComponents.ISO8601FormatStyle() }
 }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingFormatStyle where Self == DateComponents.ISO8601FormatStyle {
     /// An ISO 8601 format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
     public static var iso8601: Self { return DateComponents.ISO8601FormatStyle() }
 }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingFormatParseStrategy where Self == DateComponents.ISO8601FormatStyle {
     /// An ISO 8601 format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
     public static var iso8601: Self { return DateComponents.ISO8601FormatStyle() }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingParseableFormatStyle where Self == DateComponents.HTTPFormatStyle {
     /// An HTTP date components format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
     public static var http: Self { return DateComponents.HTTPFormatStyle() }
 }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingFormatStyle where Self == DateComponents.HTTPFormatStyle {
     /// An HTTP date components format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
     public static var http: Self { return DateComponents.HTTPFormatStyle() }
 }
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingFormatParseStrategy where Self == DateComponents.HTTPFormatStyle {
     /// An HTTP date components format style for use with ``StringFormattedCodingStrategy``.
     @_disfavoredOverload
@@ -261,6 +285,7 @@ extension CodingFormatParseStrategy where Self == DateComponents.HTTPFormatStyle
 ///     let payload: Data
 ///
 // TODO: Can we eventually reimplement decoding using a visitor? Or encode to an OutputStream?
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct StringBase64DataCodingStrategy: CommonCodingStrategy {
     public typealias Value = Data
 
@@ -289,10 +314,12 @@ public struct StringBase64DataCodingStrategy: CommonCodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension StringBase64DataCodingStrategy: JSONCodingStrategy {
     // TODO: Implement a JSON-specific version of this that doesn't require instantiating a String.
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonCodingStrategy where Self == StringBase64DataCodingStrategy {
     public static var base64: Self { .init() }
 
@@ -304,6 +331,7 @@ extension CommonCodingStrategy where Self == StringBase64DataCodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonEncodingStrategy where Self == StringBase64DataCodingStrategy {
     public static var base64: Self { .init() }
 
@@ -314,6 +342,7 @@ extension CommonEncodingStrategy where Self == StringBase64DataCodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CommonDecodingStrategy where Self == StringBase64DataCodingStrategy {
     public static var base64: Self { .init() }
 
@@ -327,6 +356,7 @@ extension CommonDecodingStrategy where Self == StringBase64DataCodingStrategy {
 
 // MARK: JSON Base64 Convenience
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONCodingStrategy where Self == StringBase64DataCodingStrategy {
     public static var base64: Self { .init() }
 
@@ -338,6 +368,7 @@ extension JSONCodingStrategy where Self == StringBase64DataCodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONEncodingStrategy where Self == StringBase64DataCodingStrategy {
     public static var base64: Self { .init() }
 
@@ -348,6 +379,7 @@ extension JSONEncodingStrategy where Self == StringBase64DataCodingStrategy {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDecodingStrategy where Self == StringBase64DataCodingStrategy {
     public static var base64: Self { .init() }
 
@@ -360,6 +392,7 @@ extension JSONDecodingStrategy where Self == StringBase64DataCodingStrategy {
 
 // MARK: - CodingStrategySyntax extensions
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingStrategySyntax {
     /// Encode/decode a value as a string using a `CodingParseableFormatStyle`.
     public static func format<F: CodingParseableFormatStyle, Input>(_ style: F, type: Input.Type) -> CodingStrategySyntax where F.FormatOutput == String, F.FormatInput == Input {

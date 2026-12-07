@@ -18,8 +18,10 @@ import FoundationEssentials
 import Foundation
 #endif
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 enum JSONPass { }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     struct Test1: Codable, JSONCodable, Equatable {
         let glossary: Glossary
@@ -298,6 +300,7 @@ extension JSONPass {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     struct Test2: Codable, JSONCodable, Equatable {
         let menu: Menu
@@ -450,6 +453,7 @@ extension JSONPass {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     struct Test3: Codable, JSONCodable, Equatable {
         let widget: Widget
@@ -699,6 +703,7 @@ extension JSONPass {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     struct Test4: Codable, JSONCodable, Equatable {
         let webApp: WebApp
@@ -1379,6 +1384,7 @@ extension JSONPass {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     struct Test5: Codable, JSONCodable, Equatable {
         let image: Image
@@ -1526,6 +1532,7 @@ extension JSONPass {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     typealias Test6 = [Test6Element]
 
@@ -1622,6 +1629,7 @@ extension JSONPass {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     struct Test7: Codable, JSONCodable, Equatable {
         let menu: Menu
@@ -1729,10 +1737,12 @@ extension JSONPass {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     typealias Test8 = [[[[[[[[[[[[[[[[[[[String]]]]]]]]]]]]]]]]]]]
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     struct Test9: Codable, JSONCodable, Equatable {
         let objects : [AnyHashable]
@@ -2142,11 +2152,13 @@ extension JSONPass {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     typealias Test10 = [String:[String:String]]
     typealias Test11 = [String:String]
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     struct Test12: Codable, JSONCodable, Equatable {
         let query: Query
@@ -2336,11 +2348,13 @@ extension JSONPass {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     typealias Test13 = [String:Int]
     typealias Test14 = [String:[String:[String:String]]]
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPass {
     struct Test15: Codable, JSONCodable, Equatable {
         let attached: Bool

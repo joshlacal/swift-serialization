@@ -14,6 +14,7 @@
 // MARK: - GrowableEncodingBytes
 
 // TODO: Temporarily public
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @safe @frozen
 public struct GrowableEncodingBytes: ~Copyable {
     @usableFromInline
@@ -35,6 +36,7 @@ public struct GrowableEncodingBytes: ~Copyable {
 
 // MARK: - Initializers
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
     public init() {
         unsafe self._pointer = nil
@@ -57,6 +59,7 @@ extension GrowableEncodingBytes {
 
 // MARK: - Deconstruction
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
     public consuming func deconstruct() -> (
@@ -73,6 +76,7 @@ extension GrowableEncodingBytes {
 
 // MARK: - Helpers
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
     @inline(__always)
@@ -129,8 +133,10 @@ extension GrowableEncodingBytes {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes: @unchecked Sendable {}
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
     @inline(__always)
@@ -145,6 +151,7 @@ extension GrowableEncodingBytes {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
     public func copy() -> GrowableEncodingBytes {
@@ -164,6 +171,7 @@ extension GrowableEncodingBytes {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
     public var bytes: RawSpan {
         @_lifetime(borrow self)
@@ -202,6 +210,7 @@ extension GrowableEncodingBytes {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
     @inline(__always)
@@ -218,6 +227,7 @@ extension GrowableEncodingBytes {
 
 
 // MARK: - Reallocation
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
     public mutating func reallocate(capacity newCapacity: Int) {
@@ -250,6 +260,7 @@ extension GrowableEncodingBytes {
 
 // MARK: - Append
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
     public mutating func append(_ byte: UInt8) {

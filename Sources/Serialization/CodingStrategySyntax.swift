@@ -34,6 +34,7 @@
 /// The macro then splices the text `.losslessStringConversion()` into the expansion,
 /// where it resolves as `LosslessStringCodingStrategy<UInt16>` against the
 /// actual strategy protocol — with the type witness providing inference.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct CodingStrategySyntax: Sendable, Hashable {
     /// This initializer is never actually called at runtime; the macro
     /// intercepts the attribute before evaluation. It exists only so that
@@ -92,6 +93,7 @@ public struct CodingStrategySyntax: Sendable, Hashable {
 ///     }
 /// }
 /// ```
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingStrategySyntax {
     /// Use the value's own encodable or decodable conformance (identity/passthrough). Synonym for `.passthrough`.
     // TODO: static var `_` would be preferable, a la serde-with package, but it causes AST generation errors in Swift Syntax.
@@ -102,12 +104,14 @@ extension CodingStrategySyntax {
 }
 
 /// Apply an inner strategy element-wise to an array.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingStrategySyntax: ExpressibleByArrayLiteral {
     public typealias ArrayLiteralElement = CodingStrategySyntax
     
     public init(arrayLiteral elements: CodingStrategySyntax...) {}
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingStrategySyntax: ExpressibleByDictionaryLiteral {
     public typealias Key = CodingStrategySyntax
     public typealias Value = CodingStrategySyntax

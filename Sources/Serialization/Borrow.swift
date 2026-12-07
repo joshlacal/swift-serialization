@@ -17,6 +17,7 @@ import Builtin
 /// In order to get an instance of an `_Borrow`, one must be able to get shared
 /// access to the instance of `Value`. This is achieved through the postfix '&'
 /// operator on a shared value.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 @safe
 public struct _Borrow<Value: ~Copyable>: Copyable, ~Escapable {
@@ -75,6 +76,7 @@ postfix operator &
 /// Returns a reference to 'instance' extending the shared access.
 ///
 /// - Parameter instance: The desired instance to get a reference to.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @_lifetime(borrow instance)
 @_alwaysEmitIntoClient
 @_transparent

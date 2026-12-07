@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 internal struct JSONWriter: ~Copyable, ~Escapable {
     
     // Structures with container nesting deeper than this limit are not valid.

@@ -16,6 +16,7 @@
 //===----------------------------------------------------------------------===//
 
 #if !hasFeature(Embedded)
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @usableFromInline
 internal enum _CodingKey : CodingKey {
     case string(String)
@@ -76,6 +77,7 @@ internal enum _CodingKey : CodingKey {
 // Character reading conveniences
 //===----------------------------------------------------------------------===//
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt8 {
 
     @_alwaysEmitIntoClient @inlinable internal static var _space: UInt8 { UInt8(ascii: " ") }
@@ -138,6 +140,7 @@ extension UInt8 {
 @_alwaysEmitIntoClient @inlinable internal var _allLettersUpper: ClosedRange<UInt8> { UInt8(ascii: "A") ... UInt8(ascii: "Z") }
 @_alwaysEmitIntoClient @inlinable internal var _allLettersLower: ClosedRange<UInt8> { UInt8(ascii: "a") ... UInt8(ascii: "z") }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt8 {
     @inlinable internal var hexDigitValue: UInt8? {
         switch self {

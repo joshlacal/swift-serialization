@@ -32,6 +32,7 @@ internal import BasicContainers
 
 // TODO: EMBEDDED: Don't use the `final class` Internals type for Embedded only. We shouldn't have the same typed-throws overhead there anyway.
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @usableFromInline
     internal typealias Options = NewJSONDecoder.Options
@@ -946,6 +947,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder {
     
     @_lifetime(self: copy self)
@@ -1295,6 +1297,7 @@ extension JSONParserDecoder {
 #endif
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder {
     private struct JSONElementVisitor: JSONDecodingVisitor {
         typealias DecodedValue = JSONPrimitive
@@ -1346,6 +1349,7 @@ extension JSONParserDecoder {
 
 // CodingPathNode
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UnsafeMutablePointer<JSONParserDecoder.CodingPathNode> {
     @usableFromInline
     mutating func unwindToParent() {
@@ -1357,6 +1361,7 @@ extension UnsafeMutablePointer<JSONParserDecoder.CodingPathNode> {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder {
     // Note: This is a distinct type from JSONParserEncoder.CodingPathNode, because we track dictionary strings as, eventually, RawSpans instead of Strings (ideally) or UTF8Spans. The interpretation of the bytes is also different.
     @usableFromInline
@@ -1456,6 +1461,7 @@ extension JSONParserDecoder {
 
 // CommonCodable
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder: CommonDecoder {
     /// Convenience: decode a JSONDecodable & CommonDecodable type using the JSONDecodable implementation.
     @inline(__always)
@@ -1717,14 +1723,17 @@ extension JSONParserDecoder: CommonDecoder {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder.FieldDecoder: CommonFieldDecoder {
     
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder.ArrayDecoder: CommonArrayDecoder {
     public var sizeHint: Int? { nil }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder.StructDecoder: CommonStructDecoder {
     @_lifetime(self: copy self)
     public mutating func decodeExpectedOrderField(required: Bool, matchingClosure: (UTF8Span) -> Bool, andValue valueDecoderClosure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
@@ -1734,6 +1743,7 @@ extension JSONParserDecoder.StructDecoder: CommonStructDecoder {
     public var sizeHint: Int? { nil }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
     // TODO: No wrong. Needs to limit to strings!
     public typealias KeyDecoder = JSONParserDecoder
