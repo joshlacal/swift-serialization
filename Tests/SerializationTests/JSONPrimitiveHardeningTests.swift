@@ -17,6 +17,9 @@ import FoundationEssentials
 import Foundation
 #endif
 import NewCodable
+#if canImport(Foundation)
+import Foundation
+#endif
 
 /// Collects every byte the decoder offers.
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
@@ -357,6 +360,112 @@ struct JSONPrimitiveHardeningTests {
         #expect(location("ab", -5).byteOffset == 0)
         #expect(location("a\r", 2).line == 2)
         #expect(location("a\r\nb", 3).line == 2)
+    }
+
+    // MARK: Nesting depth through key/value iteration
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Key/value iteration keeps the recursion limit for nested values", arguments: DepthIteration.allCases)
+    func iterationKeepsRecursionDepth(_ via: DepthIteration) throws {
+        // Within the limit: decodes to the bottom.
+        var shallow = JSONPrimitiveDecoder(value: nestedDictionary(levels: 100))
+        #expect(try descend(&shallow, via: via) == 101)
+
+        // Deeper than `maximumRecursionDepth` (512): must throw the typed depth error rather than
+        // restart the count at every level.
+        // Debug-build frames for 512 nested decoders overflow a test worker's default stack, so the
+        // deep walk runs on a thread with a large stack.
+        let result = onLargeStack { () -> Result<Int, CodingError.Decoding> in
+            var deep = JSONPrimitiveDecoder(value: nestedDictionary(levels: 600))
+            do throws(CodingError.Decoding) {
+                return .success(try descend(&deep, via: via))
+            } catch {
+                return .failure(error)
+            }
+        }
+        guard case let .failure(error) = result else {
+            Issue.record("600 nested dictionaries decoded via \(via) without hitting the depth limit: \(result)")
+            return
+        }
+        #expect(error.debugDescription.contains("Too many nested"), "\(error)")
+    }
+
+    // MARK: Enum cases
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("decodeEnumCase reports the case value and path when the payload is not a dictionary")
+    func enumCaseNonDictionaryAssociatedValue() throws {
+        var decoder = JSONPrimitiveDecoder(value: try primitive(#"{"c":5}"#))
+        let error = #expect(throws: CodingError.Decoding.self) {
+            _ = try decoder.decodeEnumCase({ _ in }, associatedValues: { _ in 0 })
+        }
+        guard let error else { return }
+        guard case let .typeMismatch(expected, actual) = error.kind else {
+            Issue.record("expected typeMismatch, got \(error.kind)")
+            return
+        }
+        #expect(expected == "dictionary")
+        #expect(actual == "5")
+        guard case let .stringKey(last)? = error.codingPath?.components.last else {
+            Issue.record("expected a trailing string key, got \(String(describing: error.codingPath))")
+            return
+        }
+        #expect(last == "c")
+
+        // Control: a dictionary payload decodes.
+        var ok = JSONPrimitiveDecoder(value: try primitive(#"{"c":{}}"#))
+        #expect(try ok.decodeEnumCase({ _ in }, associatedValues: { _ in 7 }) == 7)
+    }
+}
+
+enum DepthIteration: CaseIterable, Sendable {
+    case eachKey, eachKeyAndValue, eachField
+}
+
+private final class LargeStackResultBox<T>: @unchecked Sendable { var value: T? }
+
+/// Runs `body` synchronously on a fresh thread with a 256 MiB stack and returns its result.
+private func onLargeStack<T>(_ body: @escaping @Sendable () -> T) -> T {
+    let box = LargeStackResultBox<T>()
+    let done = DispatchSemaphore(value: 0)
+    let thread = Thread {
+        box.value = body()
+        done.signal()
+    }
+    thread.stackSize = 256 << 20
+    thread.start()
+    done.wait()
+    // Invariant: the thread assigns `value` before signalling.
+    return box.value!
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private func nestedDictionary(levels: Int) -> JSONPrimitive {
+    var value = JSONPrimitive.dictionary([])
+    for _ in 0..<levels {
+        value = .dictionary([(key: "a", value: value)])
+    }
+    return value
+}
+
+/// Walks a chain of single-key dictionaries through the chosen iteration API and returns how many
+/// dictionaries were entered.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private func descend(_ decoder: inout JSONPrimitiveDecoder, via: DepthIteration) throws(CodingError.Decoding) -> Int {
+    try decoder.decodeStruct { (s) throws(CodingError.Decoding) -> Int in
+        var below = 0
+        switch via {
+        case .eachKey:
+            try s.decodeEachKey({ _ in }, andValue: { (v) throws(CodingError.Decoding) in below = try descend(&v, via: via) })
+        case .eachKeyAndValue:
+            try s.decodeEachKeyAndValue { (_, v) throws(CodingError.Decoding) -> Bool in
+                below = try descend(&v, via: via)
+                return false
+            }
+        case .eachField:
+            try s.decodeEachField({ _ in }, andValue: { (v) throws(CodingError.Decoding) in below = try descend(&v, via: via) })
+        }
+        return below + 1
     }
 }
 
