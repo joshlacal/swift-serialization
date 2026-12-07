@@ -597,6 +597,19 @@ extension JSONPrimitiveDecoder {
         self.value
     }
 
+    public mutating func withRawJSONBytes<T: ~Copyable>(
+        _ body: (Span<UInt8>) throws(CodingError.Decoding) -> T
+    ) throws(CodingError.Decoding) -> T {
+        let encoder = NewJSONEncoder(options: .init(withoutEscapingSlashes: true))
+        let encoded: GrowableEncodingBytes
+        do {
+            encoded = try encoder.encode(self.value)
+        } catch {
+            throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Failed to serialize JSONPrimitive to raw JSON bytes: \(error.debugDescription)")
+        }
+        return try body(encoded.span)
+    }
+
     public mutating func tryDecode<T: ~Copyable>(
         _ closure: (inout Self) throws(CodingError.Decoding) -> T
     ) -> Result<T, CodingError.Decoding> {

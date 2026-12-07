@@ -51,6 +51,7 @@ public struct NewJSONEncoder {
                 }
             }
             
+            @usableFromInline
             @inline(__always)
             internal func handleNonConformingFloat<T: BinaryFloatingPoint>(_ value: T) throws(CodingError.Encoding) -> String? {
                 switch value {
@@ -67,9 +68,13 @@ public struct NewJSONEncoder {
             }
         }
         
+        @usableFromInline
         var assumesTopLevelDictionary = false // TODO: Unimplemented
+        @usableFromInline
         internal var nonConformingFloatEncodingStrategy: NonConformingFloatEncodingStrategy
+        @usableFromInline
         internal var withoutEscapingSlashes: Bool
+        @usableFromInline
         internal var pretty: Bool
         
         // WORKAROUND: Nontrivial (existential container) field to work around
@@ -89,8 +94,10 @@ public struct NewJSONEncoder {
         }
     }
     
+    @usableFromInline
     let options: Options
     
+    @inlinable
     public init(options: Options = .init()) {
         self.options = options
     }
@@ -98,6 +105,7 @@ public struct NewJSONEncoder {
     // TODO: Temporarily public
     
     @_disfavoredOverload
+    @inlinable
     public func encode(_ value: borrowing some JSONEncodable & ~Copyable) throws(CodingError.Encoding) -> GrowableEncodingBytes {
         var rootNodeArray: InlineArray = [JSONDirectEncoder.CodingPathNode.root]
         var nodeSpan = rootNodeArray.mutableSpan
@@ -109,6 +117,7 @@ public struct NewJSONEncoder {
     }
     
     @_disfavoredOverload
+    @inlinable
     public func encode(_ value: borrowing some CommonEncodable & ~Copyable) throws(CodingError.Encoding) -> GrowableEncodingBytes {
         var rootNodeArray: InlineArray = [JSONDirectEncoder.CodingPathNode.root]
         var nodeSpan = rootNodeArray.mutableSpan
@@ -120,11 +129,13 @@ public struct NewJSONEncoder {
     }
     
     // TODO: Replace with a more desirable span-based interface
+    @inlinable
     public func encode<T: ~Copyable>(_ value: borrowing some JSONEncodable & ~Copyable, _ resultSpanClosure: (RawSpan) throws(CodingError.Encoding) -> T) throws(CodingError.Encoding) -> T {
         let bytes: GrowableEncodingBytes = try self.encode(value)
         return try resultSpanClosure(bytes.span.bytes)
     }
     
+    @inlinable
     public func encode<T: ~Copyable>(_ value: borrowing some JSONEncodable & CommonEncodable & ~Copyable, _ resultSpanClosure: (RawSpan) throws(CodingError.Encoding) -> T) throws(CodingError.Encoding) -> T {
         @_transparent func asJSON<TAsJSON: JSONEncodable & ~Copyable>(_ value: borrowing TAsJSON) throws(CodingError.Encoding) -> T {
             try self.encode(value, resultSpanClosure)
@@ -132,6 +143,7 @@ public struct NewJSONEncoder {
         return try asJSON(value)
     }
     
+    @inlinable
     public func encode<T: ~Copyable>(_ value: borrowing some CommonEncodable & ~Copyable, _ resultSpanClosure: (RawSpan) throws(CodingError.Encoding) -> T) throws(CodingError.Encoding) -> T {
         let bytes: GrowableEncodingBytes = try self.encode(value)
         return try resultSpanClosure(bytes.span.bytes)
@@ -140,6 +152,8 @@ public struct NewJSONEncoder {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UnsafeMutablePointer<JSONDirectEncoder.CodingPathNode> {
+    @inlinable
+    @inline(__always)
     mutating func unwindToParent() {
         switch self.pointee {
         case .root: fatalError("Can't unwind coding path past root")
@@ -151,24 +165,26 @@ extension UnsafeMutablePointer<JSONDirectEncoder.CodingPathNode> {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
+    @usableFromInline
     enum CodingPathNode {
         case root
         case array(Int, parent: UnsafeMutablePointer<CodingPathNode>)
         // TODO: If/when we can make CodingPathNode: ~Escapable, I believe we can have `.dictionary` contain a `String` instead of a UTF8Span, which will avoid the cost of BOTH retain/release AND `.utf8Span`.
         case dictionary(UnsafeBufferPointer<UInt8>, parent: UnsafeMutablePointer<CodingPathNode>)
         
-        @usableFromInline
+        @inlinable
         @inline(__always)
         static func newDictionaryNode(withParent parent: UnsafeMutablePointer<CodingPathNode>) -> Self {
             .dictionary(UnsafeBufferPointer(_empty: ()), parent: parent)
         }
         
-        @usableFromInline
+        @inlinable
         @inline(__always)
         static func newArrayNode(withParent parent: UnsafeMutablePointer<CodingPathNode>) -> Self {
             .array(-1, parent: parent)
         }
 
+        @inlinable
         @inline(__always)
         mutating func setDictionaryKey(_ key: UTF8Span) {
             guard case .dictionary(_, let parent) = self else {
@@ -179,6 +195,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             }
         }
 
+        @inlinable
         @inline(__always)
         mutating func incrementArrayIndex() {
             guard case .array(let idx, let parent) = self else {
@@ -219,26 +236,32 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             }
         }
         
+        @usableFromInline
         var path: CodingPath {
             .init(self.pathComponents)
         }
     }
 
+    @usableFromInline
     typealias Options = NewJSONEncoder.Options
 
-    private var state: State
+    @usableFromInline
+    internal var state: State
     
+    @inlinable
     @_lifetime(immortal)
     internal init(options: Options, topCodingPathNode: UnsafeMutablePointer<CodingPathNode>) {
         let writer = JSONWriter(pretty: options.pretty, withoutEscapingSlashes: options.withoutEscapingSlashes)
         self.state = State(writer: writer, options: options, depth: 0, topCodingPathNode: topCodingPathNode)
     }
     
+    @inlinable
     @_lifetime(copy state)
     internal init(state: consuming State) {
         self.state = state
     }
     
+    @inlinable
     public var codingPath: CodingPath {
         state.currentTopCodingPathNode.pointee.path
     }
@@ -247,14 +270,17 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         self.state.currentTopCodingPathNode.pointee.printCodingPathAddrs()
     }
     
+    @inlinable
     consuming func takeBytes() -> GrowableEncodingBytes {
         return self.state.writer.data
     }
     
+    @inlinable
     public mutating func encodeNil() throws(CodingError.Encoding) {
         state.writer.write("null")
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ bool: Bool) throws(CodingError.Encoding) {
         if bool {
@@ -264,58 +290,71 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int8) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int16) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int32) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int64) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int128) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt8) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt16) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt32) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt64) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt128) throws(CodingError.Encoding) {
         value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
     }
     
+    @usableFromInline
     @inline(__always)
     @_lifetime(self: copy self)
-    private mutating func encodeFloat<T: BinaryFloatingPoint & CustomStringConvertible>(_ value: T) throws(CodingError.Encoding) {
+    internal mutating func encodeFloat<T: BinaryFloatingPoint & CustomStringConvertible>(_ value: T) throws(CodingError.Encoding) {
         if let string = try state.options.nonConformingFloatEncodingStrategy.handleNonConformingFloat(value) {
             self.state.writer.serializeString(string, checkForEscapes: false)
         } else {
@@ -327,24 +366,46 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Float) throws(CodingError.Encoding) {
         try encodeFloat(value)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Double) throws(CodingError.Encoding) {
         try encodeFloat(value)
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(arbitraryPrecisionNumber: UTF8Span) throws(CodingError.Encoding) {
         self.state.writer.serializeSimpleStringContentsSpan(arbitraryPrecisionNumber)
     }
+
+    /// Writes pre-validated raw JSON UTF-8 bytes directly to the output stream without quoting or escaping.
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func encodeRawJSON(_ bytes: RawSpan) throws(CodingError.Encoding) {
+        guard !bytes.isEmpty else {
+            throw CodingError.invalidEncodedValue(valueDescription: "empty raw JSON", at: self.codingPath)
+        }
+        self.state.writer.write(buffer: bytes)
+    }
+
+    /// Writes pre-validated raw JSON UTF-8 bytes directly to the output stream without quoting or escaping.
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func encodeRawJSON(_ bytes: Span<UInt8>) throws(CodingError.Encoding) {
+        try self.encodeRawJSON(bytes.bytes)
+    }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encodeString(_ string: String) throws(CodingError.Encoding) {
         state.writer.serializeString(string, checkForEscapes: true)
     }
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encodeString(_ span: UTF8Span) throws(CodingError.Encoding) {
         state.writer.serializeStringSpan(span, checkForEscapes: true)
@@ -388,6 +449,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         try self.encodeBytes(bytes.span.bytes)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encodeDictionary(_ closure: (inout DictionaryEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
         do {
@@ -429,6 +491,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encodeArray(_ closure: (inout ArrayEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
         do {
@@ -513,7 +576,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         state.writer.finishObject()
     }
     
-    // TODO: inlinable?
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode<Key: CodingStringKeyRepresentable, Value: JSONEncodable>(_ dictionary: [Key:Value]) throws(CodingError.Encoding) -> Void {
         try encodeDictionary { dictEncoder throws(CodingError.Encoding) in
@@ -525,6 +588,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encode<Key: CodingStringKeyRepresentable, Value: JSONEncodable & CommonEncodable>(_ dictionary: [Key:Value]) throws(CodingError.Encoding) -> Void {
         try encodeDictionary { dictEncoder throws(CodingError.Encoding) in
@@ -544,12 +608,18 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
+    @usableFromInline
     struct State: ~Copyable, ~Escapable {
+        @usableFromInline
         let options: Options
+        @usableFromInline
         var writer: JSONWriter
+        @usableFromInline
         var depth: Int
+        @usableFromInline
         var currentTopCodingPathNode: UnsafeMutablePointer<CodingPathNode>
         
+        @inlinable
         @_lifetime(copy writer)
         init(writer: consuming JSONWriter, options: Options, depth: Int, topCodingPathNode: UnsafeMutablePointer<CodingPathNode>) {
             self.writer = writer
@@ -566,19 +636,24 @@ extension JSONDirectEncoder {
         public typealias KeyEncoder = DictionaryKeyEncoder
         public typealias ValueEncoder = JSONDirectEncoder
         
+        @usableFromInline
         var innerEncoder: JSONDirectEncoder
+        @usableFromInline
         var encodedFirstKey: Bool = false
         
+        @inlinable
         @_lifetime(copy wrappingEncoder)
         init(wrappingEncoder: consuming JSONDirectEncoder) {
             self.innerEncoder = wrappingEncoder
         }
         
+        @inlinable
         @_lifetime(copy self)
         consuming func takeEncoder() -> JSONDirectEncoder {
             return innerEncoder
         }
         
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func encodeKey(keyEncoder: (inout JSONDirectEncoder.DictionaryKeyEncoder) throws(CodingError.Encoding) -> Void, valueEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
             innerEncoder.state.writer.prepareForObjectKey(first: !encodedFirstKey)
@@ -597,37 +672,44 @@ extension JSONDirectEncoder {
             try self.encode(key: key, checkForEscapes: true, valueEncoder: valueEncoder)
         }
         
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func encode(key: UTF8Span, checkForEscapes: Bool, valueEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
-            innerEncoder.state.writer.prepareForObjectKey(first: !encodedFirstKey)
-            innerEncoder.state.writer.serializeStringSpan(key, checkForEscapes: checkForEscapes)
+            innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes)
             encodedFirstKey = true
-            
-            innerEncoder.state.writer.prepareForObjectValue()
-            
             innerEncoder.state.currentTopCodingPathNode.pointee.setDictionaryKey(key)
             try valueEncoder(&innerEncoder)
         }
         
+        @inlinable
         public var codingPath: CodingPath {
             innerEncoder.codingPath
         }
     }
    
     public struct DictionaryKeyEncoder: CommonEncoder, ~Copyable, ~Escapable {
+        @usableFromInline
         var innerEncoder: JSONDirectEncoder
+        
+        @inlinable
+        @_lifetime(copy innerEncoder)
+        init(innerEncoder: consuming JSONDirectEncoder) {
+            self.innerEncoder = innerEncoder
+        }
         
         // TODO: Would prefer Never
         public typealias ArrayEncoder = JSONDirectEncoder.ArrayEncoder
         public typealias DictionaryEncoder = JSONDirectEncoder.DictionaryEncoder
         public typealias StructEncoder = JSONDirectEncoder.StructEncoder
 
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func encodeString(_ string: String) throws(CodingError.Encoding) {
             try innerEncoder.encodeString(string)
             innerEncoder.state.currentTopCodingPathNode.pointee.setDictionaryKey(string.utf8Span)
         }
         
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func encodeString(_ span: UTF8Span) throws(CodingError.Encoding) {
             try innerEncoder.encodeString(span)
@@ -636,11 +718,12 @@ extension JSONDirectEncoder {
         
         // TODO: Integer implementations.
         
+        @inlinable
         public var codingPath: CodingPath {
             innerEncoder.codingPath
         }
         
-        @_transparent
+        @inlinable
         @inline(__always)
         @_lifetime(encoder: copy encoder)
         static func withWrapper(_ encoder: inout JSONDirectEncoder, closure: (inout DictionaryKeyEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
@@ -741,26 +824,32 @@ extension JSONDirectEncoder.DictionaryEncoder {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
     public struct ArrayEncoder: CommonArrayEncoder, ~Copyable, ~Escapable {
+        @usableFromInline
         var innerEncoder: JSONDirectEncoder
+        @usableFromInline
         var encodedFirstValue: Bool
         
+        @inlinable
         @_lifetime(copy state)
         init(encodedFirstValue: Bool = false, state: consuming State) {
             self.innerEncoder = JSONDirectEncoder(state: state)
             self.encodedFirstValue = encodedFirstValue
         }
         
+        @inlinable
         @_lifetime(copy wrappingEncoder)
         init(encodedFirstValue: Bool = false, wrappingEncoder: consuming JSONDirectEncoder) {
             self.innerEncoder = wrappingEncoder
             self.encodedFirstValue = encodedFirstValue
         }
         
+        @inlinable
         @_lifetime(copy self)
         consuming func takeEncoder() -> JSONDirectEncoder {
             return innerEncoder
         }
         
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func encodeElement(_ elementEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
             innerEncoder.state.writer.prepareForArrayElement(first: !encodedFirstValue)
@@ -770,6 +859,7 @@ extension JSONDirectEncoder {
             try elementEncoder(&innerEncoder)
         }
 
+        @inlinable
         public var codingPath: CodingPath {
             innerEncoder.codingPath
         }
@@ -802,16 +892,19 @@ extension JSONDirectEncoder.ArrayEncoder {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encodeStructFields(count: Int?, _ closure: (inout StructEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
         try self.encodeDictionary(elementCount: count, closure)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encodeDictionary(elementCount _: Int?, _ closure: (inout DictionaryEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
         try self.encodeDictionary(closure)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func encodeArray(elementCount _: Int?, _ closure: (inout ArrayEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
         try self.encodeArray(closure)

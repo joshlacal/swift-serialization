@@ -38,6 +38,7 @@ public struct GrowableEncodingBytes: ~Copyable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
+    @inlinable
     public init() {
         unsafe self._pointer = nil
         self._capacity = 0
@@ -45,6 +46,7 @@ extension GrowableEncodingBytes {
     }
     
 //    @export(implementation)
+    @inlinable
     public init(capacity: Int) {
         precondition(capacity >= 0, "GrowableEncodingBytes capacity must be nonnegative")
         if capacity > 0 {
@@ -62,6 +64,7 @@ extension GrowableEncodingBytes {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
+    @inlinable
     public consuming func deconstruct() -> (
         storage: UnsafeMutableRawBufferPointer, count: Int
     ) {
@@ -79,6 +82,7 @@ extension GrowableEncodingBytes {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
+    @inlinable
     @inline(__always)
     internal func _pointer(at offset: Int) -> UnsafeMutableRawPointer {
         assert(unsafe _pointer != nil && offset < capacity && offset >= 0)
@@ -86,12 +90,14 @@ extension GrowableEncodingBytes {
     }
     
 //    @export(implementation)
+    @inlinable
     @inline(__always)
     internal var _startPointer: UnsafeMutableRawPointer {
         unsafe _pointer(at: 0)
     }
     
 //    @export(implementation)
+    @inlinable
     @inline(__always)
     internal var _freePointer: UnsafeMutableRawPointer {
         unsafe _pointer(at: count)
@@ -127,8 +133,9 @@ extension GrowableEncodingBytes {
     @usableFromInline
     @inline(never)
     internal mutating func _grow(ensuringCapacity capacity: Int) {
-        // TODO: Round/scale up to good value
-        let newCapacity = capacity * 3 / 2
+        // Start at 512 B and double to avoid 20+ tiny reallocations on medium/large payloads.
+        let doubled = self._capacity <= (Int.max >> 1) ? (self._capacity &* 2) : Int.max
+        let newCapacity = max(512, max(doubled, capacity))
         self.reallocate(capacity: newCapacity)
     }
 }
@@ -139,12 +146,14 @@ extension GrowableEncodingBytes: @unchecked Sendable {}
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
+    @inlinable
     @inline(__always)
     internal var capacity: Int {
         _assumeNonNegative(self._capacity)
     }
     
 //    @export(implementation)
+    @inlinable
     @inline(__always)
     internal var freeCapacity: Int {
         _assumeNonNegative(self._capacity &- count)
@@ -176,6 +185,7 @@ extension GrowableEncodingBytes {
     public var bytes: RawSpan {
         @_lifetime(borrow self)
 //        @export(implementation)
+        @inlinable
         @inline(__always)
         get {
             if let pointer = unsafe _pointer {
@@ -190,6 +200,7 @@ extension GrowableEncodingBytes {
     public var span: Span<UInt8> {
         @_lifetime(borrow self)
 //        @export(implementation)
+        @inlinable
         @inline(__always)
         get {
             unsafe bytes._unsafeView(as: UInt8.self)
@@ -213,12 +224,14 @@ extension GrowableEncodingBytes {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
+    @inlinable
     @inline(__always)
     public var count: Int {
         _assumeNonNegative(self._count)
     }
     
 //    @export(implementation)
+    @inlinable
     @inline(__always)
     public var isEmpty: Bool {
         self.count == 0
@@ -251,6 +264,7 @@ extension GrowableEncodingBytes {
     }
     
 //    @export(implementation)
+    @inlinable
     @inline(__always)
     public mutating func reserveCapacity(_ n: Int) {
         guard capacity < n else { return }
@@ -263,25 +277,50 @@ extension GrowableEncodingBytes {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
+    @inlinable
+    @inline(__always)
     public mutating func append(_ byte: UInt8) {
-        self.reserveCapacity(self.count + 1)
-        unsafe _freePointer.storeBytes(of: byte, as: UInt8.self)
-        _count += 1
+        let currentCount = self._count
+        self.reserveCapacity(currentCount &+ 1)
+        unsafe _pointer.unsafelyUnwrapped.storeBytes(of: byte, toByteOffset: currentCount, as: UInt8.self)
+        self._count = currentCount &+ 1
     }
     
 //    @export(implementation)
+    @inlinable
+    @inline(__always)
     public mutating func append(_ bytes: borrowing RawSpan) {
         let newBytes = bytes.byteCount
         guard newBytes > 0 else { return }
         
-        self.reserveCapacity(self.count + bytes.byteCount)
+        let currentCount = self._count
+        self.reserveCapacity(currentCount &+ newBytes)
         
-        unsafe bytes.withUnsafeBytes { buffer in
-            unsafe _freePointer.copyMemory(
+        bytes.withUnsafeBytes { buffer in
+            unsafe _pointer.unsafelyUnwrapped.advanced(by: currentCount).copyMemory(
                 from: buffer.baseAddress.unsafelyUnwrapped,
                 byteCount: newBytes
             )
         }
-        _count += newBytes
+        self._count = currentCount &+ newBytes
+    }
+
+    @inlinable
+    @inline(__always)
+    internal mutating func _appendUnchecked(_ byte: UInt8) {
+        let currentCount = self._count
+        assert(unsafe _pointer != nil && currentCount < _capacity)
+        unsafe _pointer.unsafelyUnwrapped.storeBytes(of: byte, toByteOffset: currentCount, as: UInt8.self)
+        self._count = currentCount &+ 1
+    }
+
+    @inlinable
+    @inline(__always)
+    internal mutating func _appendUnchecked(from source: UnsafeRawPointer, count newBytes: Int) {
+        guard newBytes > 0 else { return }
+        let currentCount = self._count
+        assert(unsafe _pointer != nil && currentCount &+ newBytes <= _capacity)
+        unsafe _pointer.unsafelyUnwrapped.advanced(by: currentCount).copyMemory(from: source, byteCount: newBytes)
+        self._count = currentCount &+ newBytes
     }
 }

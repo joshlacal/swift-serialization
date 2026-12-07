@@ -208,6 +208,7 @@ extension Array: JSONEncodable where Element: JSONEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Dictionary: JSONEncodable where Key: CodingStringKeyRepresentable, Value: JSONEncodable {
+    @inlinable
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }

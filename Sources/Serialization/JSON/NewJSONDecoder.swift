@@ -39,7 +39,9 @@ public struct NewJSONDecoder {
             case convertFromString(positiveInfinity: String, negativeInfinity: String, nan: String)
         }
         
+        @usableFromInline
         var assumesTopLevelDictionary = false // TODO: Unimplemented
+        @usableFromInline
         internal var nonConformingFloatDecodingStrategy: NonConformingFloatDecodingStrategy
         
         public init(assumesTopLevelDictionary: Bool = false,
@@ -54,7 +56,7 @@ public struct NewJSONDecoder {
     }
     
     // TODO: RawSpan-taking functions need to detect Unicode encoding (including BOM) and convert to UTF-8, if necessary.
-    @usableFromInline
+    @inlinable
     internal func _decode<T: JSONDecodable & ~Copyable>(_ type: T.Type, from bytes: RawSpan, closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         var node = JSONParserDecoder.CodingPathNode.root
         return try withUnsafeMutablePointer(to: &node) { ptr throws(CodingError.Decoding) in
@@ -74,7 +76,7 @@ public struct NewJSONDecoder {
         }
     }
 
-    @usableFromInline
+    @inlinable
     internal func _decode<T: CommonDecodable>(_ type: T.Type, from bytes: RawSpan, closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         var node = JSONParserDecoder.CodingPathNode.root
         return try withUnsafeMutablePointer(to: &node) { ptr throws(CodingError.Decoding) in
@@ -95,7 +97,7 @@ public struct NewJSONDecoder {
         }
     }
     
-    @usableFromInline
+    @inlinable
     internal func _decode<T: JSONDecodable & ~Copyable>(_ type: T.Type, from utf8: UTF8Span, closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         var node = JSONParserDecoder.CodingPathNode.root
         return try withUnsafeMutablePointer(to: &node) { ptr throws(CodingError.Decoding) in
@@ -115,7 +117,7 @@ public struct NewJSONDecoder {
         }
     }
 
-    @usableFromInline
+    @inlinable
     internal func _decode<T: CommonDecodable>(_ type: T.Type, from utf8: UTF8Span, closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         var node = JSONParserDecoder.CodingPathNode.root
         return try withUnsafeMutablePointer(to: &node) { ptr throws(CodingError.Decoding) in
@@ -141,10 +143,23 @@ public struct NewJSONDecoder {
 @usableFromInline
 protocol PrevalidatedJSONNumberBufferConvertible {
     init?(prevalidatedBuffer buffer: borrowing RawSpan)
+    static var _fastFloatMaxDecimalExponent: Int { get }
+    static var _fastFloatMinDecimalExponent: Int { get }
+    static func _fastFloatCompute(mantissa: UInt64, exponent: Int, isNegative: Bool, isTruncated: Bool) -> Self?
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Double : PrevalidatedJSONNumberBufferConvertible {
+    @inlinable
+    static var _fastFloatMaxDecimalExponent: Int { 309 }
+    @inlinable
+    static var _fastFloatMinDecimalExponent: Int { -343 }
+
+    @inlinable
+    static func _fastFloatCompute(mantissa: UInt64, exponent: Int, isNegative: Bool, isTruncated: Bool) -> Double? {
+        _FastFloatParser.computeDouble(mantissa: mantissa, exponent: exponent, isNegative: isNegative, isTruncated: isTruncated)
+    }
+
     @usableFromInline
     init?(prevalidatedBuffer buffer: borrowing RawSpan) {
         let decodedValue = buffer.withUnsafeBytes { buff -> Double? in
@@ -154,7 +169,6 @@ extension Double : PrevalidatedJSONNumberBufferConvertible {
 //            }
             
             var endPtr: UnsafeMutablePointer<CChar>? = nil
-            // TODO: strtoX_l everywhere.
             let decodedValue = strtod(buff.baseAddress!, &endPtr)
             if let endPtr {
                 if buff.baseAddress!.advanced(by: buff.count) == endPtr {
@@ -175,6 +189,16 @@ extension Double : PrevalidatedJSONNumberBufferConvertible {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Float : PrevalidatedJSONNumberBufferConvertible {
+    @inlinable
+    static var _fastFloatMaxDecimalExponent: Int { 39 }
+    @inlinable
+    static var _fastFloatMinDecimalExponent: Int { -64 }
+
+    @inlinable
+    static func _fastFloatCompute(mantissa: UInt64, exponent: Int, isNegative: Bool, isTruncated: Bool) -> Float? {
+        _FastFloatParser.computeFloat(mantissa: mantissa, exponent: exponent, isNegative: isNegative, isTruncated: isTruncated)
+    }
+
     @usableFromInline
     init?(prevalidatedBuffer buffer: RawSpan) {
         let decodedValue = buffer.withUnsafeBytes { buff -> Float? in

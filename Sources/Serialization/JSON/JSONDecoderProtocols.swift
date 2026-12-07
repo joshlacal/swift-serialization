@@ -278,6 +278,23 @@ public protocol JSONDecoderProtocol: CommonDecoder & ~Escapable where
     @_lifetime(self: copy self)
     mutating func decodeJSONPrimitive() throws(CodingError.Decoding) -> JSONPrimitive
 
+    /// Validates and captures the next JSON value as a raw UTF-8 byte slice
+    /// (trimmed of surrounding whitespace) without allocating an intermediate AST,
+    /// passing a borrowed `Span<UInt8>` to `body`.
+    ///
+    /// When invoked on a wrapping decoder inside an already-opened object
+    /// (`withWrappingDecoder`), the slice includes the opening `{` and closing `}`
+    /// and leaves the enclosing dictionary decoder positioned at `}`.
+    @_lifetime(self: copy self)
+    mutating func withRawJSONBytes<T: ~Copyable>(
+        _ body: (Span<UInt8>) throws(CodingError.Decoding) -> T
+    ) throws(CodingError.Decoding) -> T
+
+    /// Validates and captures the next JSON value as a raw UTF-8 `[UInt8]` slice
+    /// (trimmed of surrounding whitespace) without allocating an intermediate AST.
+    @_lifetime(self: copy self)
+    mutating func decodeRawJSONBytes() throws(CodingError.Decoding) -> [UInt8]
+
     /// Runs `closure` against this decoder; if `closure` throws, restores the
     /// decoder's cursor and state to where it was before the call and returns
     /// `.failure`, allowing the caller to recover and re-parse or skip the value.
@@ -348,6 +365,16 @@ extension JSONDecoderProtocol where Self: ~Escapable {
     @_alwaysEmitIntoClient
     public mutating func decode<T: JSONDecodableWithContext & ~Copyable>(_ type: T.Type, context: T.JSONDecodingContext) throws(CodingError.Decoding) -> T where T.JSONDecodingContext: Copyable {
         try T.decode(from: &self, context: context)
+    }
+
+    @_lifetime(self: copy self)
+    @inlinable
+    public mutating func decodeRawJSONBytes() throws(CodingError.Decoding) -> [UInt8] {
+        try self.withRawJSONBytes { span throws(CodingError.Decoding) in
+            span.withUnsafeBufferPointer { buf in
+                Array(buf)
+            }
+        }
     }
 }
 

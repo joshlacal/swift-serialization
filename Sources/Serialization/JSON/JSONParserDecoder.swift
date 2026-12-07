@@ -47,13 +47,14 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @usableFromInline
     internal var midContainer: Bool
         
-    @usableFromInline
+    @inlinable
     @_lifetime(copy state)
     init(state: ParserState, midContainer: Bool = false) {
         self.state = state
         self.midContainer = midContainer
     }
     
+    @inlinable
     public var codingPath: CodingPath {
         state.currentTopCodingPathNode.pointee.path
     }
@@ -66,7 +67,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         @usableFromInline
         var parserState: ParserState
                 
-        @usableFromInline
+        @inlinable
         @_lifetime(copy parserState)
         init(parserState: ParserState, midContainer: Bool) throws(JSONError) {
             // Only check depth and increment when creating a new container
@@ -88,10 +89,12 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
         
+        @inlinable
         public var codingPath: CodingPath {
             parserState.currentTopCodingPathNode.pointee.path
         }
         
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeExpectedOrderField(required: Bool, matchingClosure: (UTF8Span) -> Bool, optimizedSafeStringKey: JSONSafeStringKey?, andValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
             do throws(_JSONDecodingError) {
@@ -164,6 +167,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
         
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeEachField(_ fieldDecoderClosure: (inout FieldDecoder) throws(CodingError.Decoding) -> Void, andValue valueDecoderClosure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
             
@@ -184,15 +188,20 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                     }
                     parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
                     
-                    let key = try parserState.reader.parsedStringContentAndTrailingQuote()
-                    var fieldDecoder = FieldDecoder(string: key)
-                    try fieldDecoderClosure(&fieldDecoder) ^^ .decodingError
+                    let keyStart = parserState.reader.readOffset
+                    do {
+                        let key = try parserState.reader.parsedStringContentAndTrailingQuote()
+                        var fieldDecoder = FieldDecoder(string: key)
+                        try fieldDecoderClosure(&fieldDecoder) ^^ .decodingError
+                    }
+                    let rawKeyEnd = parserState.reader.readOffset &- 1
                     
                     let colon = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
                     try parserState.reader.expectObjectKeyValueColon(colon) ^^ .jsonError
                     parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
                     
-                    parserState.currentTopCodingPathNode.pointee.setDictionaryKey(key.buffer)
+                    let rawKeyBuf = parserState.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
+                    parserState.currentTopCodingPathNode.pointee.setDictionaryKey(rawKeyBuf)
                     
                     let preValueOffset = self.parserState.reader.readOffset
                     valueDecoder.state.copyRelevantState(from: self.parserState)
@@ -230,6 +239,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
         
         // TODO: Take care of all this code duplication here and above--without sacrificing performance.
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeEachKeyAndValue(_ closure: (String, inout ValueDecoder) throws(CodingError.Decoding) -> Bool) throws(CodingError.Decoding) {
             do throws(_JSONDecodingError) {
@@ -250,18 +260,26 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                     }
                     parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
                     
-                    var key = ""
-                    let keySpan: RawSpan
-                    do throws(JSONError) { keySpan = try parserState.reader.parseStringContentAndTrailingQuote(&key) } catch { throw .json(error) }
+                    let keyStart = parserState.reader.readOffset
+                    let key: String
+                    do {
+                        let parsed = try parserState.reader.parsedStringContentAndTrailingQuote()
+                        switch parsed {
+                        case .span(let span):
+                            key = String(copying: span)
+                        case .string(let str, _):
+                            key = str
+                        }
+                    }
+                    let rawKeyEnd = parserState.reader.readOffset &- 1
                     
                     let colon = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
                     try parserState.reader.expectObjectKeyValueColon(colon) ^^ .jsonError
                     parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
                     
                     // Update coding path with the key
-                    keySpan.withUnsafeBytes {
-                        parserState.currentTopCodingPathNode.pointee.setDictionaryKey($0)
-                    }
+                    let keyBuf = parserState.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
+                    parserState.currentTopCodingPathNode.pointee.setDictionaryKey(keyBuf)
                     
                     let preValueOffset = self.parserState.reader.readOffset
                     valueDecoder.state.copyRelevantState(from: self.parserState)
@@ -311,6 +329,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
         
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func withWrappingDecoder<T>(_ closure: (inout ValueDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
             var decoder = JSONParserDecoder(state: self.parserState, midContainer: true)
@@ -319,6 +338,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             return result
         }
 
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func peekField<T: ~Copyable>(
             key: StaticString,
@@ -339,15 +359,23 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
 
                     let keyStart = parserState.reader.readOffset
                     var matched = false
-                    if try (parserState.reader.matchExpectedString(key) ^^ .jsonError),
-                       parserState.reader.peek() == ._quote
+                    let keyLen = key.utf8CodeUnitCount
+                    if keyLen == 0 {
+                        if parserState.reader.peek() == ._quote {
+                            parserState.reader.moveReaderIndex(forwardBy: 1)
+                            matched = true
+                        }
+                    } else if parserState.reader.peek() == key.utf8Start[0],
+                              try (parserState.reader.matchExpectedString(key) ^^ .jsonError),
+                              parserState.reader.peek() == ._quote
                     {
                         parserState.reader.moveReaderIndex(forwardBy: 1) // consume close quote
                         matched = true
-                    } else {
+                    }
+                    if !matched {
                         parserState.reader.readOffset = keyStart
                         let stopByte = try parserState.reader.skipUTF8StringTillQuoteOrBackslash() ^^ .jsonError
-                        if stopByte == ._quote {
+                        if _fastPath(stopByte == ._quote) {
                             parserState.reader.moveReaderIndex(forwardBy: 1) // consume close quote
                         } else {
                             // Rare escaped key (e.g. "\u0024type"): decode and compare.
@@ -356,8 +384,8 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                             switch parsed {
                             case .span(let span):
                                 matched = span.span.withUnsafeBufferPointer { buff in
-                                    guard buff.count == key.utf8CodeUnitCount else { return false }
-                                    return memcmp(buff.baseAddress!, key.utf8Start, key.utf8CodeUnitCount) == 0
+                                    guard buff.count == keyLen else { return false }
+                                    return memcmp(buff.baseAddress!, key.utf8Start, keyLen) == 0
                                 }
                             case .string(let s, _):
                                 matched = (s == key.description)
@@ -410,7 +438,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             .init(options: self.parserState.options[])
         }
         
-        @usableFromInline
+        @inlinable
         @_lifetime(self: copy self)
         internal mutating func _finish() throws(CodingError.Decoding) {
             // In many cases we may have already fouund the close brace. If we haven't, then we have to decode and skip value any remaining values.
@@ -427,6 +455,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         @usableFromInline
         let string: ParserState.DocumentReader.ParsedString
         
+        @inlinable
         @_lifetime(copy string)
         init(string: ParserState.DocumentReader.ParsedString) {
             self.string = string
@@ -473,9 +502,12 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     public struct ArrayDecoder: JSONArrayDecoder, ~Escapable {
         public typealias ElementDecoder = JSONParserDecoder
         
+        @usableFromInline
         var innerParser: JSONParserDecoder
+        @usableFromInline
         var hasNext: Bool
         
+        @inlinable
         @_lifetime(copy parserState)
         init(parserState: ParserState, midContainer: Bool) throws(JSONError) {
             self.innerParser = .init(state: parserState)
@@ -492,10 +524,12 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             hasNext = try innerParser.prepareForArrayElement(first: true, consumingCloseBracket: false)
         }
         
+        @inlinable
         public var codingPath: CodingPath {
             innerParser.codingPath
         }
         
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeNext<T: ~Copyable>(_ closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T? {
             do throws(_JSONDecodingError) {
@@ -516,6 +550,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
         
+        @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeEachElement(_ closure: (inout ElementDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
             // noop for empty array
@@ -536,6 +571,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
         
+        @inlinable
         @_lifetime(self: copy self)
         internal mutating func _finish() throws(CodingError.Decoding) {
             while let _ = try decodeNext(BlackHoleDecodable.self) { }
@@ -545,6 +581,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     
 
 
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decodeStruct<T: ~Copyable>(_ closure: (inout StructDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         var dictionaryNode: InlineArray = [
@@ -579,12 +616,14 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decodeDictionary<T: ~Copyable>(_ closure: (inout DictionaryDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         try self.decodeStruct(closure)
     }
     
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decodeArray<T: ~Copyable>(_ closure: (inout ArrayDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         var arrayNode: InlineArray = [
@@ -720,7 +759,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
     }
     
-    @usableFromInline
+    @inlinable
     @_lifetime(self: copy self)
     internal mutating func parseDictionaryBeginning() throws(JSONError) {
         let byte = try state.reader.consumeWhitespaceAndPeek()
@@ -728,7 +767,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         state.reader.moveReaderIndex(forwardBy: 1) // Consume open brace.
     }
     
-    @usableFromInline
+    @inlinable
     @_lifetime(self: copy self)
     internal mutating func prepareForDictKey(first: Bool) throws(JSONError) -> Bool {
         let byte = try state.reader.consumeWhitespaceAndPeek()
@@ -752,7 +791,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
     }
     
-    @usableFromInline
+    @inlinable
     @_lifetime(self: copy self)
     internal mutating func prepareForDictValue() throws(JSONError) {
         let colon = try state.reader.consumeWhitespaceAndPeek()
@@ -802,7 +841,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
     }
     
-    @usableFromInline
+    @inlinable
     @_lifetime(self: copy self)
     internal mutating func parseArrayBeginning() throws(JSONError) {
         let byte = try state.reader.consumeWhitespaceAndPeek()
@@ -810,7 +849,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         state.reader.moveReaderIndex(forwardBy: 1) // Consume open bracket.
     }
     
-    @usableFromInline
+    @inlinable
     @_lifetime(self: copy self)
     internal mutating func prepareForArrayElement(first: Bool, consumingCloseBracket: Bool = true) throws(JSONError) -> Bool {
         let byte = try state.reader.consumeWhitespaceAndPeek()
@@ -836,6 +875,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     internal mutating func finishArray() {
         assert(state.reader.peek() == ._closebracket)
@@ -935,6 +975,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func _finishDecode() throws(CodingError.Decoding) {
         do throws(JSONError) {
@@ -950,6 +991,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder {
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_: Bool.Type) throws(CodingError.Decoding) -> Bool {
         do throws(_JSONDecodingError) {
@@ -970,6 +1012,7 @@ extension JSONParserDecoder {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int.Type) throws(CodingError.Decoding) -> Int {
         do {
@@ -980,6 +1023,7 @@ extension JSONParserDecoder {
         return try state.decode(hint)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int8.Type) throws(CodingError.Decoding) -> Int8 {
         do {
@@ -990,6 +1034,7 @@ extension JSONParserDecoder {
         return try state.decode(hint)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int16.Type) throws(CodingError.Decoding) -> Int16 {
         do {
@@ -1000,6 +1045,7 @@ extension JSONParserDecoder {
         return try state.decode(hint)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int32.Type) throws(CodingError.Decoding) -> Int32 {
         do {
@@ -1010,6 +1056,7 @@ extension JSONParserDecoder {
         return try state.decode(hint)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int64.Type) throws(CodingError.Decoding) -> Int64 {
         do {
@@ -1020,6 +1067,7 @@ extension JSONParserDecoder {
         return try state.decode(hint)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int128.Type) throws(CodingError.Decoding) -> Int128 {
         do {
@@ -1031,6 +1079,7 @@ extension JSONParserDecoder {
     }
     
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt.Type) throws(CodingError.Decoding) -> UInt {
         do {
@@ -1041,6 +1090,7 @@ extension JSONParserDecoder {
         return try state.decode(hint)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt8.Type) throws(CodingError.Decoding) -> UInt8 {
         do {
@@ -1051,6 +1101,7 @@ extension JSONParserDecoder {
         return try state.decode(hint)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt16.Type) throws(CodingError.Decoding) -> UInt16 {
         do {
@@ -1061,6 +1112,7 @@ extension JSONParserDecoder {
         return try state.decode(hint)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt32.Type) throws(CodingError.Decoding) -> UInt32 {
         do {
@@ -1071,6 +1123,7 @@ extension JSONParserDecoder {
         return try state.decode(hint)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt64.Type) throws(CodingError.Decoding) -> UInt64 {
         do {
@@ -1081,6 +1134,7 @@ extension JSONParserDecoder {
         return try state.decode(hint)
     }
 
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt128.Type) throws(CodingError.Decoding) -> UInt128 {
         do {
@@ -1091,6 +1145,7 @@ extension JSONParserDecoder {
         return try state.decode(hint)
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Float.Type) throws(CodingError.Decoding) -> Float {
         do throws(_JSONDecodingError) {
@@ -1106,6 +1161,7 @@ extension JSONParserDecoder {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Double.Type) throws(CodingError.Decoding) -> Double {
         do throws(_JSONDecodingError) {
@@ -1121,6 +1177,7 @@ extension JSONParserDecoder {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_: String.Type) throws(CodingError.Decoding) -> String {
         do throws(_JSONDecodingError) {
@@ -1128,9 +1185,35 @@ extension JSONParserDecoder {
             switch byte {
             case ._quote:
                 state.reader.moveReaderIndex(forwardBy: 1) // consume start quote.
-                var key = ""
-                do throws(JSONError) { _ = try state.reader.parseStringContentAndTrailingQuote(&key) } catch { throw .json(error) }
-                return key
+                let startIndex = state.reader.readOffset
+                let (stopByte, isASCII) = try state.reader.skipUTF8StringTillQuoteOrBackslashOrInvalidCharacterTrackingASCII() ^^ .jsonError
+                if _fastPath(stopByte == ._quote) {
+                    let contentEnd = state.reader.readOffset
+                    state.reader.moveReaderIndex(forwardBy: 1)
+                    let subspan = state.reader.bytes.extracting(unchecked: startIndex..<contentEnd)
+                    if _fastPath(isASCII) {
+                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
+                    }
+                    if state.reader.utf8Validated {
+                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    }
+                    guard let str = String._tryFromUTF8(subspan) else {
+                        throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: state.reader.bytes)))
+                    }
+                    return str
+                }
+                var out = ""
+                do throws(JSONError) {
+                    _ = try state.reader._slowpath_parseStringAfterFirstStop(
+                        startIndex: startIndex,
+                        stopByte: stopByte,
+                        firstChunkIsASCII: isASCII,
+                        output: &out
+                    )
+                } catch {
+                    throw .json(error)
+                }
+                return out
             default:
                 throw .decoding(state.decodingError(expectedTypeDescription: "string"))
             }
@@ -1195,6 +1278,7 @@ extension JSONParserDecoder {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decodeNil() throws(CodingError.Decoding) -> Bool {
         do {
@@ -1210,6 +1294,7 @@ extension JSONParserDecoder {
         }
     }
     
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decodeOptional(_ closure: (inout Self) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
         if try self.decodeNil() {
@@ -1218,6 +1303,7 @@ extension JSONParserDecoder {
         try closure(&self)
     }
 
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func decodeAny<V: JSONDecodingVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V) throws(CodingError.Decoding) -> V.DecodedValue {
         if midContainer {
@@ -1276,6 +1362,81 @@ extension JSONParserDecoder {
         return try decodeAny(JSONElementVisitor())
     }
     
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func withRawJSONBytes<T: ~Copyable>(
+        _ body: (Span<UInt8>) throws(CodingError.Decoding) -> T
+    ) throws(CodingError.Decoding) -> T {
+        do throws(_JSONDecodingError) {
+            let remainingDepth = max(1, Self.maximumRecursionDepth - self.state.depth)
+            if midContainer {
+                let beforeStart = self.state.reader.readOffset
+                let allASCII = try self.state.reader.validateAndSkipRestOfObjectLeavingCloseBrace(
+                    maxDepth: remainingDepth,
+                    allowTrailingCommas: false
+                ) ^^ .jsonError
+                let closeBraceOffset = self.state.reader.readOffset
+                if beforeStart > 0 && self.state.reader.bytes._loadByteUnchecked(beforeStart &- 1) == ._openbrace {
+                    let start = beforeStart &- 1
+                    let rawSpan = self.state.reader.bytes.extracting(unchecked: start..<(closeBraceOffset &+ 1))
+                    let byteSpan = Span<UInt8>(_bytes: rawSpan)
+                    if !allASCII && !self.state.reader.utf8Validated {
+                        do {
+                            _ = try UTF8Span(validating: byteSpan)
+                        } catch {
+                            throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: start, in: self.state.reader.bytes)))
+                        }
+                    }
+                    return try body(byteSpan) ^^ .decodingError
+                } else {
+                    // Fallback if fields were already partially consumed before `withWrappingDecoder`:
+                    // synthesize `{` + remaining object bytes + `}` while leaving readOffset AT `}`.
+                    let innerSpan = self.state.reader.bytes.extracting(unchecked: beforeStart..<(closeBraceOffset &+ 1))
+                    var assembled = [UInt8]()
+                    assembled.reserveCapacity(innerSpan.byteCount &+ 1)
+                    assembled.append(._openbrace)
+                    innerSpan.withUnsafeBytes { buf in
+                        assembled.append(contentsOf: buf)
+                    }
+                    if !allASCII && !self.state.reader.utf8Validated {
+                        do {
+                            _ = try UTF8Span(validating: assembled.span)
+                        } catch {
+                            throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: beforeStart, in: self.state.reader.bytes)))
+                        }
+                    }
+                    return try body(assembled.span) ^^ .decodingError
+                }
+            } else {
+                _ = try self.state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
+                let start = self.state.reader.readOffset
+                let allASCII = try self.state.reader.validateAndSkipValue(
+                    maxDepth: remainingDepth,
+                    allowTrailingCommas: false
+                ) ^^ .jsonError
+                let end = self.state.reader.readOffset
+                let rawSpan = self.state.reader.bytes.extracting(unchecked: start..<end)
+                let byteSpan = Span<UInt8>(_bytes: rawSpan)
+                if !allASCII && !self.state.reader.utf8Validated {
+                    do {
+                        _ = try UTF8Span(validating: byteSpan)
+                    } catch {
+                        throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: start, in: self.state.reader.bytes)))
+                    }
+                }
+                return try body(byteSpan) ^^ .decodingError
+            }
+        } catch {
+            switch error {
+            case .json(let error):
+                throw error.at(self.codingPath)
+            case .decoding(let error):
+                throw error
+            }
+        }
+    }
+
+    @inlinable
     @_lifetime(self: copy self)
     public mutating func tryDecode<T: ~Copyable>(
         _ closure: (inout Self) throws(CodingError.Decoding) -> T
@@ -1379,7 +1540,8 @@ extension JSONParserDecoder {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UnsafeMutablePointer<JSONParserDecoder.CodingPathNode> {
-    @usableFromInline
+    @inlinable
+    @inline(__always)
     mutating func unwindToParent() {
         switch self.pointee {
         case .root: fatalError("Can't unwind coding path past root")
@@ -1400,18 +1562,19 @@ extension JSONParserDecoder {
         case dictionary(UnsafeRawBufferPointer, parent: UnsafeMutablePointer<CodingPathNode>)
         // We could consider a "simpleDictionaryKey" case that tracks our knowledge of whether the string had escapes or not. However optimizing the CPU time of constructing the coding path is not paramount right now.
         
-        @usableFromInline
+        @inlinable
         @inline(__always)
         static func newDictionaryNode(withParent parent: UnsafeMutablePointer<CodingPathNode>) -> Self {
             .dictionary(UnsafeRawBufferPointer(_empty: ()), parent: parent)
         }
         
-        @usableFromInline
+        @inlinable
         @inline(__always)
         static func newArrayNode(withParent parent: UnsafeMutablePointer<CodingPathNode>) -> Self {
             .array(-1, parent: parent)
         }
         
+        @inlinable
         @inline(__always)
         mutating func setDictionaryKey(_ key: UnsafeRawBufferPointer) {
             guard case .dictionary(_, let parent) = self else {
@@ -1420,7 +1583,7 @@ extension JSONParserDecoder {
             self = .dictionary(key, parent: parent)
         }
         
-        @usableFromInline
+        @inlinable
         @inline(__always)
         mutating func incrementArrayIndex() {
             guard case .array(let idx, let parent) = self else {
@@ -1481,6 +1644,7 @@ extension JSONParserDecoder {
             return String(decoding: buffer, as: UTF8.self)
         }
         
+        @usableFromInline
         var path: CodingPath {
             .init(self.pathComponents)
         }
