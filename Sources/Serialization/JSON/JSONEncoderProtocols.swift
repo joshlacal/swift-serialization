@@ -37,7 +37,8 @@ extension JSONEncodableWithContext where Self: ~Copyable, JSONEncodingContext: C
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONOptimizedEncodingField: StaticStringEncodingField, ~Escapable {
-    // TODO: Ideally we'd only allow this to be created for keys that don't require escapes, but it'd need to be constant-folded.
+    // NOTE: Conformers promise their keys need no JSON escaping (the encoder skips the escape scan). This is not
+    // checked; enforcing it would need compile-time evaluation of the StaticString. Open question: add a debug-only check?
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)

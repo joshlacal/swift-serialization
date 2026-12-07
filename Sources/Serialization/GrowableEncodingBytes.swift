@@ -13,7 +13,8 @@
 
 // MARK: - GrowableEncodingBytes
 
-// TODO: Temporarily public
+// NOTE: Public so encoder entry points can hand the output buffer to callers without copying. Open question:
+// keep it public or replace with a span-based result API?
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @safe @frozen
 public struct GrowableEncodingBytes: ~Copyable {
@@ -48,7 +49,8 @@ extension GrowableEncodingBytes {
 //    @export(implementation)
     @inlinable
     public init(capacity: Int) {
-        precondition(capacity >= 0, "GrowableEncodingBytes capacity must be nonnegative")
+        // A negative capacity request is treated as zero (like `Array.reserveCapacity`) rather than trapping.
+        let capacity = Swift.max(capacity, 0)
         if capacity > 0 {
             unsafe self._pointer = Self._allocate(size: capacity)
         } else {
@@ -118,7 +120,8 @@ extension GrowableEncodingBytes {
     ) {
         assert(newCapacity > 0)
         assert(initializedCount <= newCapacity)
-        // TODO: Can we use realloc-like behavior?
+        // NOTE: Allocate+copy+free rather than realloc: the buffer comes from `UnsafeMutableRawPointer.allocate`
+        // with explicit alignment, which has no portable in-place growth API. Open question: worth a platform realloc fast path?
         let newPointer = unsafe Self._allocate(size: newCapacity)
         unsafe newPointer.copyMemory(from: pointer, byteCount: initializedCount)
         unsafe Self._deallocate(pointer)
@@ -169,8 +172,8 @@ extension GrowableEncodingBytes {
     
 //    @export(implementation)
     public func copy(capacity: Int) -> Self {
-        precondition(capacity >= count, "GrowableEncodingBytes capacity overflow")
-        var copy = Self(capacity: capacity)
+        // A capacity smaller than `count` is raised to `count` so no initialized bytes are dropped.
+        var copy = Self(capacity: Swift.max(capacity, count))
         if count > 0 {
             unsafe copy._startPointer
                 .copyMemory(from: _startPointer, byteCount: count)
@@ -244,7 +247,8 @@ extension GrowableEncodingBytes {
 extension GrowableEncodingBytes {
 //    @export(implementation)
     public mutating func reallocate(capacity newCapacity: Int) {
-        precondition(newCapacity >= count, "GrowableEncodingBytesGrowableEncodingBytes capacity overflow")
+        // A capacity smaller than `count` is raised to `count` so no initialized bytes are dropped.
+        let newCapacity = Swift.max(newCapacity, count)
         guard newCapacity != capacity else { return }
         
         if newCapacity > 0 {
@@ -255,8 +259,8 @@ extension GrowableEncodingBytes {
                 unsafe _pointer = Self._allocate(size: newCapacity)
             }
         } else {
-            // The newCapacity != capacity precondition and newCapacity == 0 check
-            // guarantee that _pointer is not nil here
+            // newCapacity == 0 and newCapacity >= count imply count == 0; newCapacity != capacity implies
+            // capacity > 0, so _pointer is not nil here
             unsafe Self._deallocate(_pointer.unsafelyUnwrapped)
             unsafe _pointer = nil
         }

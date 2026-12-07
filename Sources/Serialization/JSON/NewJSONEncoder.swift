@@ -10,8 +10,9 @@
 //
 //===----------------------------------------------------------------------===//
 
-// TODO: Sorting
-// TODO: Pretty
+// NOTE: Sorted-key output is not implemented (pretty printing is, via `Options.pretty`). Open question:
+// add a `sortedKeys` option (requires buffering each object's members before writing) or leave key
+// order to the caller's encode order?
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct NewJSONEncoder {
@@ -25,7 +26,6 @@ public struct NewJSONEncoder {
             case convertToString(positiveInfinity: String, negativeInfinity: String, nan: String)
             
             private func _positiveInfinityOrThrow() throws(CodingError.Encoding) -> String {
-                // TODO: How to add codingPath?
                 switch self {
                 case .throw: throw CodingError.invalidEncodedValue(valueDescription: "infinity")
                 case .convertToString(let positiveInfinity, _, _):
@@ -34,7 +34,6 @@ public struct NewJSONEncoder {
             }
             
             private func _negativeInfinityOrThrow() throws(CodingError.Encoding) -> String {
-                // TODO: How to add codingPath?
                 switch self {
                 case .throw: throw CodingError.invalidEncodedValue(valueDescription: "-infinity")
                 case .convertToString(_, let negativeInfinity, _):
@@ -43,7 +42,6 @@ public struct NewJSONEncoder {
             }
             
             private func _nanOrThrow() throws(CodingError.Encoding) -> String {
-                // TODO: How to add codingPath?
                 switch self {
                 case .throw: throw CodingError.invalidEncodedValue(valueDescription: "NaN")
                 case .convertToString(_, _, let nan):
@@ -69,7 +67,7 @@ public struct NewJSONEncoder {
         }
         
         @usableFromInline
-        var assumesTopLevelDictionary = false // TODO: Unimplemented
+        var assumesTopLevelDictionary = false // NOTE: Not implemented; setting it has no effect. Open question: implement brace-less top-level objects or remove the option.
         @usableFromInline
         internal var nonConformingFloatEncodingStrategy: NonConformingFloatEncodingStrategy
         @usableFromInline
@@ -102,7 +100,8 @@ public struct NewJSONEncoder {
         self.options = options
     }
     
-    // TODO: Temporarily public
+    // NOTE: These `GrowableEncodingBytes`-returning entry points are public so callers can take ownership of the
+    // output buffer without a copy. Open question: keep them public or expose only the span-based form below?
     
     @_disfavoredOverload
     @inlinable
@@ -128,7 +127,8 @@ public struct NewJSONEncoder {
         }
     }
     
-    // TODO: Replace with a more desirable span-based interface
+    // NOTE: Open question: replace this closure-based form with a span-returning interface once lifetime
+    // dependence on a returned owner is expressible.
     @inlinable
     public func encode<T: ~Copyable>(_ value: borrowing some JSONEncodable & ~Copyable, _ resultSpanClosure: (RawSpan) throws(CodingError.Encoding) -> T) throws(CodingError.Encoding) -> T {
         let bytes: GrowableEncodingBytes = try self.encode(value)
@@ -156,6 +156,7 @@ extension UnsafeMutablePointer<JSONDirectEncoder.CodingPathNode> {
     @inline(__always)
     mutating func unwindToParent() {
         switch self.pointee {
+        // Invariant: every push in encodeDictionary/encodeArray is paired with exactly one unwind, so the root is never unwound.
         case .root: fatalError("Can't unwind coding path past root")
         case .array(_, parent: let ptr): self = ptr
         case .dictionary(_, parent: let ptr): self = ptr
@@ -169,7 +170,8 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     enum CodingPathNode {
         case root
         case array(Int, parent: UnsafeMutablePointer<CodingPathNode>)
-        // TODO: If/when we can make CodingPathNode: ~Escapable, I believe we can have `.dictionary` contain a `String` instead of a UTF8Span, which will avoid the cost of BOTH retain/release AND `.utf8Span`.
+        // NOTE: If/when CodingPathNode can be ~Escapable, `.dictionary` could hold a `String` instead of a raw
+        // UTF-8 buffer, avoiding both retain/release and the `.utf8Span` cost. Blocked on language support.
         case dictionary(UnsafeBufferPointer<UInt8>, parent: UnsafeMutablePointer<CodingPathNode>)
         
         @inlinable
@@ -188,6 +190,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         @inline(__always)
         mutating func setDictionaryKey(_ key: UTF8Span) {
             guard case .dictionary(_, let parent) = self else {
+                // Invariant: only DictionaryEncoder/DictionaryKeyEncoder call this, and they only exist while a dictionary node is on top.
                 preconditionFailure("Wrong node type")
             }
             key.span.withUnsafeBufferPointer {
@@ -195,10 +198,20 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             }
         }
 
+        /// Drops the current key of a dictionary node (used when a key has no storage that outlives the call).
+        @inlinable
+        @inline(__always)
+        mutating func clearDictionaryKey() {
+            if case .dictionary(_, let parent) = self {
+                self = .dictionary(UnsafeBufferPointer(_empty: ()), parent: parent)
+            }
+        }
+
         @inlinable
         @inline(__always)
         mutating func incrementArrayIndex() {
             guard case .array(let idx, let parent) = self else {
+                // Invariant: only ArrayEncoder calls this, and it only exists while an array node is on top.
                 preconditionFailure("Wrong node type")
             }
             self = .array(idx + 1, parent: parent)
@@ -221,10 +234,10 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             switch self {
             case .root: return []
             case .dictionary(let buffer, let parentPtr):
-                // TODO: Actually parse the JSON
+                // The buffer holds the key's unescaped UTF-8 (from a validated UTF8Span), not JSON text, so no parsing is needed.
                 var components = parentPtr.pointee.pathComponents
                 if buffer.baseAddress != nil {
-                    components.append(.stringKey(String._tryFromUTF8(buffer)!))
+                    components.append(.stringKey(String(decoding: buffer, as: UTF8.self)))
                 }
                 return components
             case .array(let index, let parentPtr):
@@ -355,7 +368,13 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     @inline(__always)
     @_lifetime(self: copy self)
     internal mutating func encodeFloat<T: BinaryFloatingPoint & CustomStringConvertible>(_ value: T) throws(CodingError.Encoding) {
-        if let string = try state.options.nonConformingFloatEncodingStrategy.handleNonConformingFloat(value) {
+        let nonConforming: String?
+        do {
+            nonConforming = try state.options.nonConformingFloatEncodingStrategy.handleNonConformingFloat(value)
+        } catch {
+            throw Self._nonConformingFloatError(value, at: self.codingPath)
+        }
+        if let string = nonConforming {
             self.state.writer.serializeString(string, checkForEscapes: false)
         } else {
             var description = value.description
@@ -366,6 +385,13 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         }
     }
     
+    @usableFromInline
+    @inline(never)
+    internal static func _nonConformingFloatError<T: BinaryFloatingPoint>(_ value: T, at codingPath: CodingPath) -> CodingError.Encoding {
+        let description = value.isNaN ? "NaN" : (value < 0 ? "-infinity" : "infinity")
+        return CodingError.invalidEncodedValue(valueDescription: description, at: codingPath)
+    }
+
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Float) throws(CodingError.Encoding) {
@@ -383,23 +409,78 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         self.state.writer.serializeSimpleStringContentsSpan(arbitraryPrecisionNumber)
     }
 
-    /// Writes pre-validated raw JSON UTF-8 bytes directly to the output stream without quoting or escaping.
+    /// Writes caller-validated raw JSON UTF-8 bytes directly to the output stream without quoting, escaping,
+    /// or validation.
+    ///
+    /// - Important: The caller guarantees that `bytes` is exactly one complete, well-formed JSON value
+    ///   (RFC 8259) encoded as valid UTF-8, with no leading or trailing bytes. Only emptiness is checked.
+    ///   Passing anything else silently produces malformed output. Use this only for bytes produced by a
+    ///   validating parser (for example `JSONDecoderProtocol.withRawJSONBytes(_:)`); otherwise use
+    ///   `encodeValidatedRawJSON(_:)`.
+    /// - Throws: `CodingError.Encoding` if `bytes` is empty.
     @inlinable
     @_lifetime(self: copy self)
-    public mutating func encodeRawJSON(_ bytes: RawSpan) throws(CodingError.Encoding) {
+    public mutating func encodeUncheckedRawJSON(_ bytes: RawSpan) throws(CodingError.Encoding) {
         guard !bytes.isEmpty else {
             throw CodingError.invalidEncodedValue(valueDescription: "empty raw JSON", at: self.codingPath)
         }
         self.state.writer.write(buffer: bytes)
     }
 
-    /// Writes pre-validated raw JSON UTF-8 bytes directly to the output stream without quoting or escaping.
+    /// Writes caller-validated raw JSON UTF-8 bytes without validation; see the `RawSpan` overload for the contract.
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func encodeUncheckedRawJSON(_ bytes: Span<UInt8>) throws(CodingError.Encoding) {
+        try self.encodeUncheckedRawJSON(bytes.bytes)
+    }
+
+    /// Validates `bytes` as exactly one complete JSON value and writes it without re-escaping.
+    ///
+    /// Validation uses the strict `NewJSONDecoder` grammar: malformed JSON, invalid UTF-8, trailing commas,
+    /// and any non-whitespace bytes after the value are rejected. Leading and trailing JSON whitespace is
+    /// accepted and trimmed from the output.
+    /// - Throws: `CodingError.Encoding` (`invalidValue`) if `bytes` is not a single well-formed JSON value.
+    @_lifetime(self: copy self)
+    public mutating func encodeValidatedRawJSON(_ bytes: RawSpan) throws(CodingError.Encoding) {
+        let captured: _RawJSONValidationCapture
+        do {
+            captured = try NewJSONDecoder().decode(_RawJSONValidationCapture.self, from: bytes)
+        } catch {
+#if hasFeature(Embedded)
+            throw CodingError.invalidEncodedValue(valueDescription: "invalid raw JSON", at: self.codingPath)
+#else
+            throw CodingError.invalidEncodedValue(
+                valueDescription: "invalid raw JSON",
+                at: self.codingPath,
+                debugDescription: String(describing: error)
+            )
+#endif
+        }
+        try self.encodeUncheckedRawJSON(captured.bytes.span)
+    }
+
+    /// Validates `bytes` as exactly one complete JSON value and writes it; see the `RawSpan` overload.
+    @_lifetime(self: copy self)
+    public mutating func encodeValidatedRawJSON(_ bytes: Span<UInt8>) throws(CodingError.Encoding) {
+        try self.encodeValidatedRawJSON(bytes.bytes)
+    }
+
+    /// Deprecated spelling of `encodeUncheckedRawJSON(_:)`; performs no validation.
+    @available(*, deprecated, renamed: "encodeUncheckedRawJSON(_:)", message: "Bytes are not validated. Use encodeUncheckedRawJSON(_:) for parser-validated bytes or encodeValidatedRawJSON(_:) otherwise.")
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func encodeRawJSON(_ bytes: RawSpan) throws(CodingError.Encoding) {
+        try self.encodeUncheckedRawJSON(bytes)
+    }
+
+    /// Deprecated spelling of `encodeUncheckedRawJSON(_:)`; performs no validation.
+    @available(*, deprecated, renamed: "encodeUncheckedRawJSON(_:)", message: "Bytes are not validated. Use encodeUncheckedRawJSON(_:) for parser-validated bytes or encodeValidatedRawJSON(_:) otherwise.")
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encodeRawJSON(_ bytes: Span<UInt8>) throws(CodingError.Encoding) {
-        try self.encodeRawJSON(bytes.bytes)
+        try self.encodeUncheckedRawJSON(bytes.bytes)
     }
-    
+
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encodeString(_ string: String) throws(CodingError.Encoding) {
@@ -413,8 +494,8 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     
     @_lifetime(self: copy self)
     public mutating func encodeBytes(_ span: RawSpan) throws(CodingError.Encoding) {
-        // TODO: Do we still need a "bytes encoding strategy"? TBH, this should probably be base64 by default? Would this be specified by a parameter, or globally on the encoder?
-        // musli encodes bytes as an array. There's no configuration option. It probably relies on an attribute to force a base64 string.
+        // NOTE: Bytes are always encoded as an array of numbers (as musli does). Open question: add a bytes
+        // encoding strategy (e.g. base64 by default) as an encoder option or a per-call parameter?
         
         do {
             try state.writer.prepareForArray(depth: state.depth)
@@ -543,7 +624,9 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         }
         state.depth += 1
         state.writer.prepareForObjectKey(first: true)
-        state.writer.serializeStringSpan(name, checkForEscapes: true) // TODO: Make this parameterizable.
+        // NOTE: Case names are always escape-checked. Open question: add a `checkForEscapes:` parameter (as
+        // `encode(key:checkForEscapes:)` has) so macro-generated ASCII case names can skip the scan?
+        state.writer.serializeStringSpan(name, checkForEscapes: true)
         state.writer.prepareForObjectValue()
         do {
             try state.writer.prepareForObject(depth: state.depth)
@@ -565,7 +648,9 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         }
         state.depth += 1
         state.writer.prepareForObjectKey(first: true)
-        state.writer.serializeStringSpan(name, checkForEscapes: true) // TODO: Make this parameterizable.
+        // NOTE: Case names are always escape-checked. Open question: add a `checkForEscapes:` parameter (as
+        // `encode(key:checkForEscapes:)` has) so macro-generated ASCII case names can skip the scan?
+        state.writer.serializeStringSpan(name, checkForEscapes: true)
         
         state.writer.prepareForObjectValue()
         
@@ -697,7 +782,8 @@ extension JSONDirectEncoder {
             self.innerEncoder = innerEncoder
         }
         
-        // TODO: Would prefer Never
+        // NOTE: These would ideally be `Never` (keys cannot be containers), but CommonEncoder requires concrete
+        // types. Encoding a container as a key is rejected by the default throwing implementations.
         public typealias ArrayEncoder = JSONDirectEncoder.ArrayEncoder
         public typealias DictionaryEncoder = JSONDirectEncoder.DictionaryEncoder
         public typealias StructEncoder = JSONDirectEncoder.StructEncoder
@@ -716,7 +802,53 @@ extension JSONDirectEncoder {
             innerEncoder.state.currentTopCodingPathNode.pointee.setDictionaryKey(span)
         }
         
-        // TODO: Integer implementations.
+        // Integer keys are written as quoted decimal strings, matching Foundation's JSONEncoder.
+        // The coding path omits the key because the decimal digits have no storage that outlives this call.
+        @usableFromInline
+        @_lifetime(self: copy self)
+        internal mutating func _encodeIntegerKey<T: FixedWidthInteger>(_ value: T) {
+            innerEncoder.state.writer.write(ascii: 0x22)
+            value.withDecimalDescriptionSpan { self.innerEncoder.state.writer.serializeSimpleStringContentsSpan($0) }
+            innerEncoder.state.writer.write(ascii: 0x22)
+            innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
+        }
+
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: Int) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: Int8) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: Int16) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: Int32) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: Int64) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: Int128) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: UInt) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: UInt8) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: UInt16) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: UInt32) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: UInt64) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
+        @inlinable
+        @_lifetime(self: copy self)
+        public mutating func encode(_ value: UInt128) throws(CodingError.Encoding) { _encodeIntegerKey(value) }
         
         @inlinable
         public var codingPath: CodingPath {
@@ -912,7 +1044,7 @@ extension JSONDirectEncoder {
     
     @_lifetime(self: copy self)
     public mutating func encodeBytes(_ bytes: some Sequence<UInt8>, count: Int?) throws(CodingError.Encoding) {
-        // TODO: Use JSON Data encoding policy.
+        // NOTE: Always encodes an array of numbers; see the bytes-encoding-strategy open question on encodeBytes(_: RawSpan).
         try self.encodeArray { arrayEncoder throws(CodingError.Encoding) in
             for byte in bytes {
                 try arrayEncoder.encode(byte)
@@ -997,3 +1129,13 @@ extension JSONDirectEncoder {
     }
 }
 #endif
+
+/// Captures one complete JSON value's raw bytes through the strict decoder; used by `encodeValidatedRawJSON`.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+internal struct _RawJSONValidationCapture: JSONDecodable {
+    let bytes: [UInt8]
+
+    static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> _RawJSONValidationCapture {
+        _RawJSONValidationCapture(bytes: try decoder.decodeRawJSONBytes())
+    }
+}

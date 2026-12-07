@@ -16,7 +16,9 @@
 public protocol CommonEncodable: ~Copyable {
     /// Encodes this value into the given encoder.
     ///
-    // TODO: Make sure this is true for the existing encoders.
+    // NOTE: The empty-dictionary substitution below is the intended contract but is not enforced by
+    // `JSONDirectEncoder`, which currently emits no bytes for a value that encodes nothing. Open question:
+    // enforce it in every encoder, or drop it from the contract?
     /// If the value does not actually encode anything, `encoder` will encode an empty
     /// dictionary in its place.
     ///
@@ -60,7 +62,8 @@ public protocol CommonEncoder: ~Copyable, ~Escapable {
     /// The concrete type used by this encoder to encode struct values.
     associatedtype StructEncoder: CommonStructEncoder & ~Copyable & ~Escapable
     
-    // TODO: This overload is a workaround for the inability for encoders to dynamically cast to particular Copyable types. It has a default implementation that calls into the normal ~Copyable path.
+    // NOTE: Workaround overload: encoders cannot dynamically cast to particular Copyable types. It has a default
+    // implementation that calls into the normal ~Copyable path. Open question: remove once the language supports that cast.
     @_lifetime(self: copy self)
     mutating func encode<T: CommonEncodable>(_ value: borrowing T) throws(CodingError.Encoding)
     
@@ -83,7 +86,7 @@ public protocol CommonEncoder: ~Copyable, ~Escapable {
     @_lifetime(self: copy self)
     mutating func encode(_ value: Int) throws(CodingError.Encoding)
     
-    // TODO: etc.
+    /// Encodes a fixed-width integer value (the overloads below mirror `encode(_: Int)`).
     @_lifetime(self: copy self)
     mutating func encode(_ value: Int8) throws(CodingError.Encoding)
     @_lifetime(self: copy self)
@@ -357,7 +360,7 @@ public extension CommonEncoder where Self: ~Copyable & ~Escapable {
     @inline(__always)
     @_lifetime(self: copy self)
     mutating func encodeEnumCase(_ name: String) throws(CodingError.Encoding) {
-        // TODO: watchOS 32-bit
+        // NOTE: Unverified on 32-bit watchOS (arm64_32). Open question: does `String.utf8Span` need a fallback there?
         try self.encodeEnumCase(name.utf8Span)
     }
 
@@ -369,12 +372,14 @@ public extension CommonEncoder where Self: ~Copyable & ~Escapable {
             let utf8Span = UTF8Span(unchecked: .init(_unsafeStart: name.utf8Start, count: name.utf8CodeUnitCount), isKnownASCII: false)
             try self.encodeEnumCase(utf8Span)
         } else {
-#if $Embedded
-            fatalError("non-pointer representation not supported in embedded Swift")
-#else
-            // TODO: More efficient without allocations.
-            try self.encodeEnumCase(String(name.unicodeScalar).utf8Span)
-#endif
+            // Single-scalar StaticString: transcode the scalar into a stack buffer (no allocation, works in Embedded).
+            let scalarUTF8 = name.unicodeScalar.utf8
+            var buffer = InlineArray<4, UInt8>(repeating: 0)
+            for i in scalarUTF8.indices {
+                buffer[i] = scalarUTF8[i]
+            }
+            let utf8Span = UTF8Span(unchecked: buffer.span.extracting(0..<scalarUTF8.count), isKnownASCII: false)
+            try self.encodeEnumCase(utf8Span)
         }
     }
     
@@ -392,7 +397,7 @@ public extension CommonEncoder where Self: ~Copyable & ~Escapable {
     @inline(__always)
     @_lifetime(self: copy self)
     mutating func encodeEnumCase(_ name: String, associatedValueCount: Int, _ associatedValueClosure: (inout StructEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
-        // TODO: watchOS 32-bit
+        // NOTE: Unverified on 32-bit watchOS (arm64_32). Open question: does `String.utf8Span` need a fallback there?
         try self.encodeEnumCase(name.utf8Span, associatedValueCount: associatedValueCount, associatedValueClosure)
     }
     
@@ -404,12 +409,14 @@ public extension CommonEncoder where Self: ~Copyable & ~Escapable {
             let utf8Span = UTF8Span(unchecked: .init(_unsafeStart: name.utf8Start, count: name.utf8CodeUnitCount), isKnownASCII: false)
             try self.encodeEnumCase(utf8Span, associatedValueCount: associatedValueCount, associatedValueClosure)
         } else {
-#if $Embedded
-            fatalError("non-pointer representation not supported in embedded Swift")
-#else
-            // TODO: More efficient without allocations.
-            try self.encodeEnumCase(String(name.unicodeScalar).utf8Span, associatedValueCount: associatedValueCount, associatedValueClosure)
-#endif
+            // Single-scalar StaticString: transcode the scalar into a stack buffer (no allocation, works in Embedded).
+            let scalarUTF8 = name.unicodeScalar.utf8
+            var buffer = InlineArray<4, UInt8>(repeating: 0)
+            for i in scalarUTF8.indices {
+                buffer[i] = scalarUTF8[i]
+            }
+            let utf8Span = UTF8Span(unchecked: buffer.span.extracting(0..<scalarUTF8.count), isKnownASCII: false)
+            try self.encodeEnumCase(utf8Span, associatedValueCount: associatedValueCount, associatedValueClosure)
         }
     }
 }
@@ -485,7 +492,8 @@ public extension CommonDictionaryEncoder where Self: ~Copyable & ~Escapable {
         try self.encode(key: key) { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
     }
     
-    // TODO: This overload is a workaround for the inability for encoders to dynamically cast to particular Copyable types.
+    // NOTE: Workaround overload: encoders cannot dynamically cast to particular Copyable types. Open question: remove once
+    // the language supports that cast for ~Copyable generics.
     @inline(__always)
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
@@ -500,7 +508,8 @@ public extension CommonDictionaryEncoder where Self: ~Copyable & ~Escapable {
         try self.encode(key: key) { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
     }
     
-    // TODO: This overload is a workaround for the inability for encoders to dynamically cast to particular Copyable types.
+    // NOTE: Workaround overload: encoders cannot dynamically cast to particular Copyable types. Open question: remove once
+    // the language supports that cast for ~Copyable generics.
     @inline(__always)
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)

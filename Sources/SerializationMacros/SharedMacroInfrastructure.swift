@@ -677,6 +677,8 @@ private func makeSingleFormatCodingFieldsEnum(
     let casesList = properties.map { "case \($0.name)" } + (includesUnknown ? ["case unknown"] : [])
     let cases = casesList.joined(separator: "\n")
 
+    // Invariant: `.unknown` is only produced by decode-side key lookup and is never encoded by generated code,
+    // so its `staticString` is unreachable through the macro-generated encoders.
     let switchCasesList = properties.map {
         "case .\($0.name): \"\($0.key)\""
     } + (includesUnknown ? ["case .unknown: fatalError()"] : [])
@@ -747,6 +749,7 @@ private func makeBaseCodingFieldsEnum(
     let casesList = properties.map { "case \($0.name)" } + ["case unknown"]
     let cases = casesList.joined(separator: "\n")
 
+    // Invariant: `.unknown` is only produced by decode-side key lookup and is never encoded by generated code.
     let switchCasesList = properties.map {
         "case .\($0.name): \"\($0.key)\""
     } + ["case .unknown: fatalError()"]

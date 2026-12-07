@@ -193,4 +193,5 @@ extension PartialRangeUpTo: CommonEncodable where Bound: CommonEncodable {
     }
 }
 
-// TODO: Etc.
+// NOTE: Adoption covers the stdlib types above. Open question: which further stdlib types (ClosedRange,
+// PartialRangeFrom/Through, Set, CollectionOfOne, ...) should get CommonEncodable conformances, and with what shape?

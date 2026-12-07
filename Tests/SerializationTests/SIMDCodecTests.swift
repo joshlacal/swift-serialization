@@ -37,7 +37,7 @@ private struct RawJSONValue: Equatable, JSONCodable {
     }
 
     func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-        try encoder.encodeRawJSON(bytes.span)
+        try encoder.encodeUncheckedRawJSON(bytes.span)
     }
 }
 

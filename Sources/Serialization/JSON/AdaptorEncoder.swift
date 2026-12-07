@@ -64,7 +64,8 @@ public protocol AdaptorEncoderContext {
 public protocol AdaptorEncodableValue {
     associatedtype EncoderContext: AdaptorEncoderContext
     
-    // TODO: Throw for all of these? Pass keys for better error throwing? Or failable?
+    // NOTE: Open question: should `null` and the container initializers below also throw (or be failable), and
+    // should keys be passed for richer errors? Scalar initializers throw and get the coding path via `context`.
     static var null: Self { get }
     init(_ value: Bool, context: AdaptorEncodableValueContext<Self>) throws
     init(_ value: String, context: AdaptorEncodableValueContext<Self>) throws
@@ -82,7 +83,8 @@ public protocol AdaptorEncodableValue {
     init(_ value: UInt32, context: AdaptorEncodableValueContext<Self>) throws
     init(_ value: UInt64, context: AdaptorEncodableValueContext<Self>) throws
     init(_ value: UInt128, context: AdaptorEncodableValueContext<Self>) throws
-    // TODO: Re-evaluate contexts and throws for these.
+    // NOTE: Container initializers take no context and cannot throw. Open question: add context/throws for formats
+    // that restrict container shapes?
     init(_ array: [Self])
     init(_ dict: [String:Self])
     init<T: Encodable>(from value: T, context: AdaptorEncodableValueContext<Self>) throws
@@ -116,6 +118,9 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
 
     var ownerEncoder: AdaptorEncoder<Value>?
     var sharedSubEncoder: AdaptorEncoder<Value>?
+    /// Shared by every encoder in one encoding tree. Records `Encoder` contract violations reported from
+    /// non-throwing requirements (e.g. `container(keyedBy:)`) so they surface as thrown errors instead of traps.
+    let misuseSink: AdaptorEncoderMisuseSink
     var codingKey: (any CodingKey)?
     var rootCodingPath: [any CodingKey]?
 
@@ -150,12 +155,27 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
     public init(encoderContext: Value.EncoderContext, codingPath: [any CodingKey]) {
         self.encoderContext = encoderContext
         self.rootCodingPath = codingPath
+        self.misuseSink = AdaptorEncoderMisuseSink()
     }
 
     internal init(ownerEncoder: AdaptorEncoder<Value>?, encoderContext: Value.EncoderContext, codingKey: (any CodingKey)?) {
         self.encoderContext = encoderContext
         self.ownerEncoder = ownerEncoder
         self.codingKey = codingKey
+        self.misuseSink = ownerEncoder?.misuseSink ?? AdaptorEncoderMisuseSink()
+    }
+
+    /// Records the first `Encoder` contract violation; it is thrown by the next `encode` of an `Encodable` value.
+    func recordMisuse(_ description: String, codingPath: [any CodingKey]) {
+        if misuseSink.error == nil {
+            misuseSink.error = EncodingError.invalidValue((), EncodingError.Context(codingPath: codingPath, debugDescription: description))
+        }
+    }
+
+    func throwRecordedMisuseIfNeeded() throws {
+        if let error = misuseSink.error {
+            throw error
+        }
     }
 
     // MARK: - Encoder Methods
@@ -174,7 +194,9 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
         }
 
         guard self.singleValue == nil, self.array == nil else {
-            preconditionFailure("Attempt to push new keyed encoding container when already previously encoded at this path.")
+            self.recordMisuse("Attempt to push new keyed encoding container when already previously encoded at this path.", codingPath: self.codingPath)
+            // Detached container: writes are discarded; the recorded error is thrown when the enclosing encode returns.
+            return KeyedEncodingContainer(KeyedContainer<Key>(referencing: self, wrapping: Future.RefDictionary()))
         }
 
         let newDict = Future.RefDictionary()
@@ -196,7 +218,9 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
         }
 
         guard self.singleValue == nil, self.dict == nil else {
-            preconditionFailure("Attempt to push new unkeyed encoding container when already previously encoded at this path.")
+            self.recordMisuse("Attempt to push new unkeyed encoding container when already previously encoded at this path.", codingPath: self.codingPath)
+            // Detached container: writes are discarded; the recorded error is thrown when the enclosing encode returns.
+            return UnkeyedContainer(referencing: self, wrapping: Future.RefArray())
         }
 
         let newArray = Future.RefArray()
@@ -258,7 +282,8 @@ extension AdaptorEncoder {
         return self
     }
 
-    // TODO: There's some strangeness with multiple sub-encoders being created for doubles nested in arrays. Figure it out.
+    // NOTE: Multiple sub-encoders are sometimes created for doubles nested in arrays (the shared sub-encoder is
+    // still checked out when the nested wrap asks for another). Correct but allocates; open question: pool more than one?
     @inline(__always)
     func returnEncoder(_ encoder: inout AdaptorEncoder<Value>) {
         if encoder !== self, sharedSubEncoder == nil, isKnownUniquelyReferenced(&encoder) {
@@ -365,6 +390,7 @@ extension AdaptorEncoder {
 
         public mutating func encode<T : Encodable>(_ value: T, forKey key: Key) throws {
             let wrapped = try self.encoder.wrap(value, for: key)
+            try self.encoder.throwRecordedMisuseIfNeeded()
             reference.set(wrapped, for: _converted(key))
         }
 
@@ -381,9 +407,11 @@ extension AdaptorEncoder {
                     nestedRef = convertedObject
                     self.reference.dict[containerKey] = .nestedDictionary(convertedObject)
                 } else {
-                    preconditionFailure(
-                        "Attempt to re-encode into nested KeyedEncodingContainer<\(Key.self)> for key \"\(containerKey)\" is invalid: non-keyed container already encoded for this key"
+                    self.encoder.recordMisuse(
+                        "Attempt to re-encode into nested KeyedEncodingContainer<\(Key.self)> for key \"\(containerKey)\" is invalid: non-keyed container already encoded for this key",
+                        codingPath: self.codingPath + [key]
                     )
+                    nestedRef = AdaptorEncoderFuture<Value>.RefDictionary() // detached; writes are discarded
                 }
             } else {
                 nestedRef = self.reference.setObject(for: containerKey)
@@ -407,9 +435,11 @@ extension AdaptorEncoder {
                     nestedRef = convertedArray
                     self.reference.dict[containerKey] = .nestedArray(convertedArray)
                 } else {
-                    preconditionFailure(
-                        "Attempt to re-encode into nested UnkeyedEncodingContainer for key \"\(containerKey)\" is invalid: keyed container/single value already encoded for this key"
+                    self.encoder.recordMisuse(
+                        "Attempt to re-encode into nested UnkeyedEncodingContainer for key \"\(containerKey)\" is invalid: keyed container/single value already encoded for this key",
+                        codingPath: self.codingPath + [key]
                     )
+                    nestedRef = AdaptorEncoderFuture<Value>.RefArray() // detached; writes are discarded
                 }
             } else {
                 nestedRef = self.reference.setArray(for: containerKey)
@@ -490,6 +520,7 @@ extension AdaptorEncoder {
 
         public mutating func encode<T : Encodable>(_ value: T) throws {
             let wrapped = try self.encoder.wrap(value, for: _CodingKey(index: self.count))
+            try self.encoder.throwRecordedMisuseIfNeeded()
             self.reference.append(wrapped)
         }
 
@@ -519,8 +550,13 @@ extension AdaptorEncoder {
 extension AdaptorEncoder: SingleValueEncodingContainer {
     // MARK: - SingleValueEncodingContainer Methods
 
-    private func assertCanEncodeNewValue() {
-        precondition(self.singleValue == nil, "Attempt to encode value through single value container when previously value already encoded.")
+    private func checkCanEncodeNewValue() throws {
+        guard self.singleValue == nil else {
+            throw EncodingError.invalidValue((), EncodingError.Context(
+                codingPath: self.codingPath,
+                debugDescription: "Attempt to encode value through single value container when previously value already encoded."
+            ))
+        }
     }
     
     private var context: AdaptorEncodableValueContext<Value> {
@@ -528,95 +564,96 @@ extension AdaptorEncoder: SingleValueEncodingContainer {
     }
 
     public func encodeNil() throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = .null
     }
 
     public func encode(_ value: Bool) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: Int) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: Int8) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: Int16) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: Int32) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: Int64) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
     
     public func encode(_ value: Int128) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: UInt) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: UInt8) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: UInt16) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: UInt32) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: UInt64) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
     
     public func encode(_ value: UInt128) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: String) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
     public func encode(_ value: Float) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         let wrapped = try Value(value, context: context)
         self.singleValue = wrapped
     }
 
     public func encode(_ value: Double) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         let wrapped = try Value(value, context: context)
         self.singleValue = wrapped
     }
 
     public func encode<T : Encodable>(_ value: T) throws {
-        assertCanEncodeNewValue()
+        try checkCanEncodeNewValue()
         self.singleValue = try self.wrap(value)
+        try self.throwRecordedMisuseIfNeeded()
     }
 }
 
@@ -670,6 +707,11 @@ private class AdaptorReferencingEncoder<Value: AdaptorEncodableValue> : AdaptorE
             dictionaryRef.set(value, for: key)
         }
     }
+}
+
+/// Shared error slot for one `AdaptorEncoder` tree; see `AdaptorEncoder.misuseSink`.
+final class AdaptorEncoderMisuseSink {
+    var error: (any Error)?
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
@@ -755,6 +797,7 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
         @inline(__always) func setArray(for key: String) -> RefArray {
             switch self.dict[key] {
             case .nestedDictionary:
+                // Invariant: only called by nestedUnkeyedContainer(forKey:) after it found no existing entry for `key`.
                 preconditionFailure("For key \"\(key)\" a keyed container has already been created.")
             case .nestedArray(let array):
                 return array
@@ -770,6 +813,7 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
             case .nestedDictionary(let object):
                 return object
             case .nestedArray:
+                // Invariant: only called by nestedContainer(keyedBy:forKey:) after it found no existing entry for `key`.
                 preconditionFailure("For key \"\(key)\" a unkeyed container has already been created.")
             case .none, .value:
                 let object = RefDictionary()
