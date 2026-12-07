@@ -277,6 +277,14 @@ public protocol JSONDecoderProtocol: CommonDecoder & ~Escapable where
     
     @_lifetime(self: copy self)
     mutating func decodeJSONPrimitive() throws(CodingError.Decoding) -> JSONPrimitive
+
+    /// Runs `closure` against this decoder; if `closure` throws, restores the
+    /// decoder's cursor and state to where it was before the call and returns
+    /// `.failure`, allowing the caller to recover and re-parse or skip the value.
+    @_lifetime(self: copy self)
+    mutating func tryDecode<T: ~Copyable>(
+        _ closure: (inout Self) throws(CodingError.Decoding) -> T
+    ) -> Result<T, CodingError.Decoding>
     
     // TODO: Reconsider whether this is necessary. For this to work, both the `JSONDecodable & CommonDecodable` and `CommonDecodable` overloads need to be in the SAME place (as requirements, and on the concrete type). It doesn't work if the former is in an extension on just `JSONDecoderProtocol` alone.
     @_lifetime(self: copy self)

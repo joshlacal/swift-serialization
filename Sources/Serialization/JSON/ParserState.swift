@@ -1071,7 +1071,7 @@ extension JSONParserDecoder {
                     output = firstStringChunk + String(copying: utf8Span)
                     return bytes.extracting(unchecked: startIndex..<readOffset-1)
                 } catch {
-                    fatalError("TODO: error")
+                    throw JSONError.cannotConvertInputStringDataToUTF8(location: self.sourceLocation)
                 }
             }
 

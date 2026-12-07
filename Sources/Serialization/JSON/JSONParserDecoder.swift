@@ -1220,6 +1220,11 @@ extension JSONParserDecoder {
 
     @_lifetime(self: copy self)
     public mutating func decodeAny<V: JSONDecodingVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V) throws(CodingError.Decoding) -> V.DecodedValue {
+        if midContainer {
+            return try self.decodeStruct { dictDecoder throws(CodingError.Decoding) in
+                try visitor.visit(decoder: &dictDecoder)
+            }
+        }
         // TODO: Add coding path
         do throws(_JSONDecodingError) {
             let byte = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
@@ -1271,6 +1276,27 @@ extension JSONParserDecoder {
         return try decodeAny(JSONElementVisitor())
     }
     
+    @_lifetime(self: copy self)
+    public mutating func tryDecode<T: ~Copyable>(
+        _ closure: (inout Self) throws(CodingError.Decoding) -> T
+    ) -> Result<T, CodingError.Decoding> {
+        let savedOffset = self.state.reader.readOffset
+        let savedDepth = self.state.depth
+        let savedMidContainer = self.midContainer
+        let savedNodePtr = self.state.currentTopCodingPathNode
+        let savedNode = savedNodePtr.pointee
+        do {
+            return .success(try closure(&self))
+        } catch {
+            self.state.reader.readOffset = savedOffset
+            self.state.depth = savedDepth
+            self.midContainer = savedMidContainer
+            self.state.currentTopCodingPathNode = savedNodePtr
+            savedNodePtr.pointee = savedNode
+            return .failure(error)
+        }
+    }
+
 #if !hasFeature(Embedded)
     @_disfavoredOverload
     @_lifetime(self: copy self)
@@ -1290,8 +1316,10 @@ extension JSONParserDecoder {
         
         do {
             return try T(from: decoder)
+        } catch let codingError as CodingError.Decoding {
+            throw codingError
         } catch {
-            fatalError("TODO: Convert/wrap error")
+            throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: String(describing: error))
         }
     }
 #endif

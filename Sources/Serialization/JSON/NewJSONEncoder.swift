@@ -896,8 +896,10 @@ extension JSONDirectEncoder {
             try encoder.encode(value)
             let encodedValue = encoder.encodedValue
             try encodedValue.encode(to: &self)
+        } catch let codingError as CodingError.Encoding {
+            throw codingError
         } catch {
-            fatalError("TODO: Wrap/translate error")
+            throw CodingError.invalidEncodedValue(valueDescription: String(describing: error), at: self.codingPath)
         }
     }
 }

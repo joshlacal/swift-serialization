@@ -596,6 +596,18 @@ extension JSONPrimitiveDecoder {
     public func decodeJSONPrimitive() -> JSONPrimitive {
         self.value
     }
+
+    public mutating func tryDecode<T: ~Copyable>(
+        _ closure: (inout Self) throws(CodingError.Decoding) -> T
+    ) -> Result<T, CodingError.Decoding> {
+        let saved = self
+        do {
+            return .success(try closure(&self))
+        } catch {
+            self = saved
+            return .failure(error)
+        }
+    }
     
     @inline(__always)
     @_alwaysEmitIntoClient
