@@ -86,8 +86,8 @@ public protocol AdaptableDecodableValue {
     /// error occurs
     func decode(_ type: Bool.Type, context: AdaptorDecodableValueContext<Self>) throws -> Bool
     
-    // TODO: Et cetera.
-    func decode(_ type: Int.Type, context: AdaptorDecodableValueContext<Self>) throws -> Int
+    /// If `self` describes a number representable as the requested type, returns it.
+func decode(_ type: Int.Type, context: AdaptorDecodableValueContext<Self>) throws -> Int
     func decode(_ type: Int8.Type, context: AdaptorDecodableValueContext<Self>) throws -> Int8
     func decode(_ type: Int16.Type, context: AdaptorDecodableValueContext<Self>) throws -> Int16
     func decode(_ type: Int32.Type, context: AdaptorDecodableValueContext<Self>) throws -> Int32
@@ -125,7 +125,8 @@ public protocol AdaptorDecoderContext {
 
 }
 
-// TODO: Put this somewhere better? Can't split up the conformances redclaring the same requirement.
+// NOTE: Lives here because a single extension must declare both conformances (they share the
+// `userInfo` requirement). Open question: move to a shared "adaptor context" file?
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension [CodingUserInfoKey:Any]: AdaptorDecoderContext, AdaptorEncoderContext {
     public var userInfo: [CodingUserInfoKey : Any] { self }
@@ -219,7 +220,6 @@ extension AdaptorDecoder {
             self.partialCodingPath = partialCodingPath
         }
         
-        // TODO: CodingPath
         public var codingPath: [any CodingKey] {
             decoder.codingPath + partialCodingPath
         }
@@ -234,7 +234,7 @@ extension AdaptorDecoder {
         
         internal func getValue(forKey key: Key) throws -> Value {
             guard let value = dict[key.stringValue] else {
-                throw DecodingError.keyNotFound(key, .init(codingPath: [], debugDescription: "No value assicated with key \(key) (\"\(key.stringValue)\")"))
+                throw DecodingError.keyNotFound(key, .init(codingPath: self.codingPath, debugDescription: "No value associated with key \(key) (\"\(key.stringValue)\")"))
             }
             return value
         }
@@ -308,12 +308,24 @@ extension AdaptorDecoder {
             return try UnkeyedContainer(value: value, decoder: decoder, partialCodingPath: self.partialCodingPath + [key])
         }
         
+        /// A decoder for the value stored under the conventional `"super"` key.
         func superDecoder() throws -> any Decoder {
-            fatalError("TODO")
+            try _superDecoder(forKey: _CodingKey.super)
         }
-        
+
+        /// A decoder for the value stored under `key`.
+        ///
+        /// Unlike Foundation's `JSONDecoder`, which substitutes `null` for a missing key, this throws
+        /// `keyNotFound`: an `AdaptableDecodableValue` has no generic way to manufacture a null value.
         func superDecoder(forKey key: Key) throws -> any Decoder {
-            fatalError("TODO")
+            try _superDecoder(forKey: key)
+        }
+
+        private func _superDecoder(forKey key: some CodingKey) throws -> any Decoder {
+            guard let value = dict[key.stringValue] else {
+                throw DecodingError.keyNotFound(key, .init(codingPath: self.codingPath, debugDescription: "Cannot get superDecoder() -- no value associated with key \(key) (\"\(key.stringValue)\")"))
+            }
+            return AdaptorDecoder(value: value, decoderContext: decoder.decoderContext, codingPath: self.codingPath + [key])
         }
     }
 }

@@ -96,7 +96,7 @@ public struct CodingStrategySyntax: Sendable, Hashable {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingStrategySyntax {
     /// Use the value's own encodable or decodable conformance (identity/passthrough). Synonym for `.passthrough`.
-    // TODO: static var `_` would be preferable, a la serde-with package, but it causes AST generation errors in Swift Syntax.
+    // NOTE: static var `_` would be preferable, a la serde-with package, but it causes AST generation errors in Swift Syntax.
     public static var pass: CodingStrategySyntax { .init() }
     
     /// Encode/decode a value as a string using `LosslessStringConvertible`.

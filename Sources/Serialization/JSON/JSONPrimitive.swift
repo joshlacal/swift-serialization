@@ -16,67 +16,118 @@ public enum JSONPrimitive {
     case number(Number)
     case bool(Bool)
     case null
-    
+
     case dictionary([(key: String, value: JSONPrimitive)])
     case array([JSONPrimitive])
-    
+
+    /// A JSON number, stored as its exact source text so no precision is lost.
+    ///
+    /// `init(extendedPrecisionRepresentation:)` does not validate its argument (it is the cheap path
+    /// used by the parser, which has already validated the text). Every read (`subscript`, `visit`)
+    /// and every encode re-validates the text against the RFC 8259 number grammar and throws for
+    /// anything malformed, so a hand-built `Number("--45")` can never be read back as a value or
+    /// written out as invalid JSON.
     public struct Number {
         let string: String
-        
+
         public init(extendedPrecisionRepresentation: String) {
             self.string = extendedPrecisionRepresentation
         }
-        
-        // TODO: Other numeric initializers? Alternative numeric storage?
-        
+
+        // NOTE: Open API question: add typed initializers (e.g. from `BinaryInteger` / finite
+        // `BinaryFloatingPoint`) or an alternative non-textual storage? Today callers format the text
+        // themselves, as `JSONPrimitive.init(_:context:)` does for the adaptor encoder.
+
+        /// Reads the number as an integer of type `T`.
+        ///
+        /// Integral text (`"42"`) is parsed directly. Text with a fraction or exponent (`"1e2"`,
+        /// `"4.0"`) is accepted only when it denotes an integer exactly representable as both a
+        /// `Double` and a `T`; magnitudes at or above 2^53 are rejected because the `Double`
+        /// round-trip may already have rounded them. Throws `JSONError.numberIsNotRepresentableInSwift`
+        /// for malformed text or values that do not fit.
         public subscript<T: FixedWidthInteger>(_ : T.Type) -> T {
             get throws(JSONError) {
-                // TODO: We probably need to convert these errors to something else because it will present information like SourceLocation. What even is the type of the error?
+                try Self.validate(string)
                 let span = string.utf8Span.span.bytes
                 var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: span)
-                
-                // TODO: Copied from ParserState. Creating one requires faking more than we really need to.
-                // TODO: TEST NEGATIVE FLOATS HERE. I think `parseInteger` consumes the `-` and doesn't restore it on returning .retryAsFloatingPoint
                 switch try reader.parseInteger(as: T.self) {
                 case .pureInteger(let integer):
                     return integer
                 case .retryAsFloatingPoint:
-                    // TODO: Slowpath? Lots of inlined code here.
-                    let double = try reader.parseFloatingPoint(as: Double.self)
-                    guard let integer = T(exactly: double) else {
-                        fatalError("TODO: Throw error")
-                    }
-
-                    // TODO: Classic JSONDecoder would retry Decimal -> integer parsing
-                    return integer
+                    return try Self._slowpath_integerFromFloatingPoint(&reader, string: string)
                 case .notANumber:
-                    fatalError("TODO: Throw error")
+                    // Not reachable for text that passed `validate`, but never trap on it.
+                    throw .numberIsNotRepresentableInSwift(parsed: string)
                 }
             }
         }
+
+        /// Reads the number as a floating point value of type `T`. Throws for malformed text and for
+        /// values that overflow `T` to infinity.
         public subscript<T: BinaryFloatingPoint & LosslessStringConvertible>(_ : T.Type) -> T {
             get throws(JSONError) {
-                if let value = T(string) {
-                    return value
+                try Self.validate(string)
+                // Validated RFC 8259 text is always accepted by `T.init(_: String)`; it rejects only
+                // forms (hex, `nan`, `inf`) that validation has already excluded.
+                guard let value = T(string), value.isFinite else {
+                    throw .numberIsNotRepresentableInSwift(parsed: string)
                 }
-                fatalError()
+                return value
             }
         }
-        
-        internal func visit<Visitor: DecodingNumberVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing Visitor) throws(_JSONDecodingError) -> Visitor.DecodedValue {
-            // TODO: Consider constraining the visited integer type to the smallest that will fit it. Default visitor implementations would promote back to the largest implemented visitor.
 
-            // TODO: We probably need to convert these errors to something else because it will present information like SourceLocation. What even is the type of the error?
+        @inline(never)
+        static func _slowpath_integerFromFloatingPoint<T: FixedWidthInteger>(
+            _ reader: inout JSONParserDecoder.ParserState.DocumentReader,
+            string: String
+        ) throws(JSONError) -> T {
+            // NOTE: Foundation's JSONDecoder retries through `Decimal` here, which also accepts integral
+            // values above 2^53 written with a fraction/exponent (e.g. `1.0e20`). This package does not
+            // depend on Foundation, so such values are rejected instead. Open question: worth a
+            // dependency-free exact decimal path?
+            let double = try reader.parseFloatingPoint(as: Double.self)
+            guard let integer = T(exactly: double),
+                  double.magnitude < Double(sign: .plus, exponent: Double.significandBitCount + 1, significand: 1) else {
+                throw .numberIsNotRepresentableInSwift(parsed: string)
+            }
+            return integer
+        }
+
+        /// Throws unless `string` is exactly one RFC 8259 number with nothing before or after it.
+        /// Outlined so the read paths stay small; the parser-produced text always passes.
+        @usableFromInline
+        @inline(never)
+        static func validate(_ string: String) throws(JSONError) {
             let span = string.utf8Span.span.bytes
             var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: span)
-            
-            // TODO: Copied from ParserState. Creating one requires faking more than we really need to.
-            // TODO: TEST NEGATIVE FLOATS HERE. I think `parseInteger` consumes the `-` and doesn't restore it on returning .retryAsFloatingPoint
+            do throws(JSONError) {
+                try reader.validateAndSkipNumber()
+            } catch {
+                // Locations inside the number text would be meaningless to the caller, so report
+                // the whole text instead.
+                throw .numberIsNotRepresentableInSwift(parsed: string)
+            }
+            guard reader.readOffset == span.byteCount else {
+                throw .numberIsNotRepresentableInSwift(parsed: string)
+            }
+        }
+
+        /// Validates the number and hands it to `visitor` as the narrowest of `Int64` / `UInt64` /
+        /// `Double` that represents it, matching `JSONParserDecoder`'s unhinted number path.
+        ///
+        /// NOTE: Integers outside the 64-bit ranges throw (as they do on the parser path) instead of
+        /// degrading to `Double`. Open API question: should unhinted visits fall back to `Double`, or
+        /// visit the smallest integer type that fits (default visitor implementations would promote)?
+        internal func visit<Visitor: DecodingNumberVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing Visitor) throws(_JSONDecodingError) -> Visitor.DecodedValue {
+            try Self.validate(string) ^^ .jsonError
+            let span = string.utf8Span.span.bytes
+            var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: span)
+            // `parseInteger` consumes a leading `-` and restores it when returning
+            // `.retryAsFloatingPoint`, so the floating point retry below sees the full text.
             if self.isNegative {
                 if case let .pureInteger(integer) = try reader.parseInteger(as: Int64.self) ^^ .jsonError {
                     return try visitor.visit(integer) ^^ .decodingError
                 }
-                // fall through to Double
             } else {
                 if case let .pureInteger(integer) = try reader.parseInteger(as: UInt64.self) ^^ .jsonError {
                     return try visitor.visit(integer) ^^ .decodingError
@@ -86,12 +137,17 @@ public enum JSONPrimitive {
             return try visitor.visit(double) ^^ .decodingError
         }
 
-        // TODO: Name: `full(Available)PrecisionRepresentation` ? 
+        /// The exact number text, as it appeared in the source document (or as it was constructed).
+        ///
+        /// NOTE: Open API question: rename to `full(Available)PrecisionRepresentation`?
         public var extendedPrecisionRepresentation: String {
             string
         }
-        
-        /*TODO: public? */ var isNegative: Bool {
+
+        /// Whether the text starts with `-` (true for `-0` as well).
+        ///
+        /// NOTE: Open API question: make this public?
+        var isNegative: Bool {
             guard let first = self.string.utf8.first else {
                 return false
             }
@@ -120,8 +176,16 @@ extension JSONPrimitive: JSONEncodable {
         case .string(let string):
             try encoder.encode(string)
         case .number(let number):
-            // TODO: Figure out the right types here.
-            // TODO: watchOS/32-bit
+            // The text is written verbatim (no width-dependent conversion), so it must be valid JSON.
+            do throws(JSONError) {
+                try JSONPrimitive.Number.validate(number.extendedPrecisionRepresentation)
+            } catch {
+                throw CodingError.invalidEncodedValue(
+                    valueDescription: number.extendedPrecisionRepresentation,
+                    at: encoder.codingPath,
+                    debugDescription: "JSONPrimitive.Number text is not a valid JSON number"
+                )
+            }
             try encoder.encode(arbitraryPrecisionNumber: number.extendedPrecisionRepresentation.utf8Span)
         case .array(let array):
             try encoder.encodeArray { arrayEncoder throws(CodingError.Encoding) in
@@ -139,13 +203,22 @@ extension JSONPrimitive: JSONEncodable {
     }
 }
 
+/// Numbers compare by their exact text: `1`, `1.0` and `1e0` are different `Number`s.
+///
+/// NOTE: Open API question: should equality be numeric instead? That needs a canonical form for
+/// values that do not fit any Swift numeric type.
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive.Number: Equatable {
-    
+
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive: Equatable {
+    /// Structural equality. Dictionaries are equal only if they hold the same key/value pairs in the
+    /// same order (including duplicate keys), mirroring the ordered `[(key:value:)]` storage.
+    ///
+    /// NOTE: Open API question: should dictionary equality ignore member order (JSON objects are
+    /// unordered per RFC 8259)? That is ambiguous with duplicate keys, so ordered equality is used.
     public static func == (lhs: JSONPrimitive, rhs: JSONPrimitive) -> Bool {
         switch (lhs, rhs) {
         case (.null, .null): true
@@ -154,575 +227,29 @@ extension JSONPrimitive: Equatable {
         case (.number(let n1), .number(let n2)): n1 == n2
         case (.array(let a1), .array(let a2)): a1 == a2
         case (.dictionary(let d1), .dictionary(let d2)):
-            // TODO: Reconsider what dictionary equality means? Do we require order preservation?
-            zip(d1, d2).reduce(true) { (value, next) in
-                let keysEqual = next.0.key == next.1.key
-                let valuesEqual = next.0.value == next.1.value
-                return value && keysEqual && valuesEqual
-            }
+            d1.count == d2.count && zip(d1, d2).allSatisfy { $0.key == $1.key && $0.value == $1.value }
         default: false
         }
     }
 }
 
-
-// Traditional Codable support
-
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive {
-    func decodeNil() -> Bool {
-        guard case .null = self else {
-            return false
+    /// A short description of the kind of value, for type-mismatch diagnostics
+    /// (e.g. "Expected to decode Int but found a string instead.").
+    var debugDataTypeDescription: String {
+        switch self {
+        case .string: "a string"
+        case .number: "a number"
+        case .bool: "bool"
+        case .null: "null"
+        case .dictionary: "a dictionary"
+        case .array: "an array"
         }
-        return true
-    }
-    func decode(_ type: Bool.Type) throws(JSONError) -> Bool {
-        guard case .bool(let value) = self else {
-            fatalError("ERROR")
-        }
-        return value
-    }
-    func decode(_ type: String.Type) throws(JSONError) -> String {
-        guard case .string(let value) = self else {
-            fatalError("ERROR")
-        }
-        return value
-    }
-    func decode(_ type: Double.Type) throws(JSONError) -> Double {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        return try number[type]
-    }
-    func decode(_ type: Float.Type) throws(JSONError) -> Float {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        let double = try number[Double.self]
-        guard let float = Float(exactly: double) else {
-            fatalError("ERROR")
-        }
-        return float
-    }
-    func decode(_ type: Int.Type) throws(JSONError) -> Int {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        let i64 = try number[Int64.self]
-        guard let result = Int(exactly: i64) else {
-            fatalError("ERROR")
-        }
-        return result
-    }
-    func decode(_ type: Int8.Type) throws(JSONError) -> Int8 {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        let i64 = try number[Int64.self]
-        guard let result = Int8(exactly: i64) else {
-            fatalError("ERROR")
-        }
-        return result
-    }
-    func decode(_ type: Int16.Type) throws(JSONError) -> Int16 {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        let i64 = try number[Int64.self]
-        guard let result = Int16(exactly: i64) else {
-            fatalError("ERROR")
-        }
-        return result
-    }
-    func decode(_ type: Int32.Type) throws(JSONError) -> Int32 {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        let i64 = try number[Int64.self]
-        guard let result = Int32(exactly: i64) else {
-            fatalError("ERROR")
-        }
-        return result
-    }
-    func decode(_ type: Int64.Type) throws(JSONError) -> Int64 {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        return try number[type]
-    }
-    func decode(_ type: Int128.Type) throws(JSONError) -> Int128 {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        return try number[type]
-    }
-    func decode(_ type: UInt.Type) throws(JSONError) -> UInt {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        let u64 = try number[UInt64.self]
-        guard let result = UInt(exactly: u64) else {
-            fatalError("ERROR")
-        }
-        return result
-    }
-    func decode(_ type: UInt8.Type) throws(JSONError) -> UInt8 {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        let u64 = try number[UInt64.self]
-        guard let result = UInt8(exactly: u64) else {
-            fatalError("ERROR")
-        }
-        return result}
-    func decode(_ type: UInt16.Type) throws(JSONError) -> UInt16 {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        let u64 = try number[UInt64.self]
-        guard let result = UInt16(exactly: u64) else {
-            fatalError("ERROR")
-        }
-        return result
-    }
-    func decode(_ type: UInt32.Type) throws(JSONError) -> UInt32 {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        let u64 = try number[UInt64.self]
-        guard let result = UInt32(exactly: u64) else {
-            fatalError("ERROR")
-        }
-        return result}
-    func decode(_ type: UInt64.Type) throws(JSONError) -> UInt64 {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        return try number[type]
-    }
-    func decode(_ type: UInt128.Type) throws(JSONError) -> UInt128 {
-        guard case .number(let number) = self else {
-            fatalError("ERROR")
-        }
-        return try number[type]
-    }
-#if !hasFeature(Embedded)
-    func decode<T>(_ type: T.Type) throws -> T where T : Decodable {
-        let decoder = _JSONValueDecoder(self)
-        return try type.init(from: decoder)
-    }
-#endif
-}
-
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-internal class _JSONValueDecoder {
-    let value: JSONPrimitive
-    init(_ value: JSONPrimitive) {
-        self.value = value
     }
 }
 
 #if !hasFeature(Embedded)
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-extension _JSONValueDecoder: Decoder {
-    // TODO: Need to pass down decoding strategies.
-    // TODO: Coding Paths
-    // TODO: Line number information???
-    var codingPath: [any CodingKey] {
-        // TODO
-        []
-    }
-    
-    var userInfo: [CodingUserInfoKey : Any] {
-        [:]
-    }
-    
-    func container<Key>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> where Key : CodingKey {
-        switch value {
-        case let .dictionary(elements):
-            let container = KeyedContainer<Key>(
-                dict: Dictionary(elements, uniquingKeysWith: { (existing, new) in existing })
-            )
-            return KeyedDecodingContainer(container)
-        case .null:
-            throw DecodingError.valueNotFound([String:Any].self, .init(codingPath: [], debugDescription: "Cannot get keyed decoding container -- found null value instead"))
-        default:
-            throw DecodingError.typeMismatch([String:Any].self, .init(codingPath: [], debugDescription: "Expected to decode \([String:Any].self) but found TODO"))
-        }
-    }
-    
-    func unkeyedContainer() throws -> any UnkeyedDecodingContainer {
-        switch value {
-        case let .array(array):
-            return UnkeyedContainer(
-                array: array
-            )
-        case .null:
-            throw DecodingError.valueNotFound([String:Any].self, .init(codingPath: [], debugDescription: "Cannot get keyed decoding container -- found null value instead"))
-        default:
-            throw DecodingError.typeMismatch([String:Any].self, .init(codingPath: [], debugDescription: "Expected to decode \([String:Any].self) but found TODO"))
-        }
-    }
-    
-    func singleValueContainer() throws -> any SingleValueDecodingContainer {
-        self
-    }
-}
-
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-extension _JSONValueDecoder {
-    struct KeyedContainer<Key: CodingKey>: KeyedDecodingContainerProtocol {
-        let dict: [String:JSONPrimitive]
-        
-        // TODO: CodingPath
-        public var codingPath: [any CodingKey] {
-            []
-        }
-        
-        public var allKeys: [Key] {
-            self.dict.keys.compactMap { Key(stringValue: $0) }
-        }
-        
-        func contains(_ key: Key) -> Bool {
-            dict.keys.contains(key.stringValue)
-        }
-        
-        internal func getValue(forKey key: Key) throws -> JSONPrimitive {
-            guard let value = dict[key.stringValue] else {
-                throw DecodingError.keyNotFound(key, .init(codingPath: [], debugDescription: "No value assicated with key \(key) (\"\(key.stringValue)\")"))
-            }
-            return value
-        }
-        
-        func decodeNil(forKey key: Key) throws -> Bool {
-            try getValue(forKey: key).decodeNil()
-        }
-        func decode(_ type: Bool.Type, forKey key: Key) throws -> Bool {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: String.Type, forKey key: Key) throws -> String {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: Double.Type, forKey key: Key) throws -> Double {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: Float.Type, forKey key: Key) throws -> Float {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: Int.Type, forKey key: Key) throws -> Int {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: Int8.Type, forKey key: Key) throws -> Int8 {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: Int16.Type, forKey key: Key) throws -> Int16 {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: Int32.Type, forKey key: Key) throws -> Int32 {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: Int64.Type, forKey key: Key) throws -> Int64 {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: UInt.Type, forKey key: Key) throws -> UInt {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: UInt8.Type, forKey key: Key) throws -> UInt8 {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: UInt16.Type, forKey key: Key) throws -> UInt16 {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: UInt32.Type, forKey key: Key) throws -> UInt32 {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: UInt64.Type, forKey key: Key) throws -> UInt64 {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: Int128.Type, forKey key: Key) throws -> Int128 {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode(_ type: UInt128.Type, forKey key: Key) throws -> UInt128 {
-            try getValue(forKey: key).decode(type)
-        }
-        func decode<T>(_ type: T.Type, forKey key: Key) throws -> T where T : Decodable {
-            try getValue(forKey: key).decode(type)
-        }
-        func nestedContainer<NestedKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws -> KeyedDecodingContainer<NestedKey> where NestedKey : CodingKey {
-            let value = try getValue(forKey: key)
-            return try _JSONValueDecoder(value).container(keyedBy: type)
-        }
-        
-        func nestedUnkeyedContainer(forKey key: Key) throws -> any UnkeyedDecodingContainer {
-            let value = try getValue(forKey: key)
-            return try _JSONValueDecoder(value).unkeyedContainer()
-        }
-        
-        func superDecoder() throws -> any Decoder {
-            fatalError("TODO")
-        }
-        
-        func superDecoder(forKey key: Key) throws -> any Decoder {
-            fatalError("TODO")
-        }
-    }
-}
-
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-extension _JSONValueDecoder {
-    struct UnkeyedContainer: UnkeyedDecodingContainer {
-        var valueIterator: [JSONPrimitive].Iterator
-        var peekedValue: JSONPrimitive?
-        let count: Int?
-
-        var isAtEnd: Bool { self.currentIndex >= (self.count!) }
-        var currentIndex = 0
-
-        init(array: [JSONPrimitive]) {
-            self.valueIterator = array.makeIterator()
-            self.count = array.count
-        }
-
-        public var codingPath: [CodingKey] {
-            // TODO:
-            []
-        }
-
-        @inline(__always)
-        var currentIndexKey : _CodingKey {
-            .init(index: currentIndex)
-        }
-
-        @inline(__always)
-        var currentCodingPath: [CodingKey] {
-            []
-        }
-
-        private mutating func advanceToNextValue() {
-            currentIndex += 1
-            peekedValue = nil
-        }
-
-        mutating func decodeNil() throws -> Bool {
-            let value = try self.peekNextValue(ofType: Never.self)
-            switch value {
-            case .null:
-                advanceToNextValue()
-                return true
-            default:
-                // The protocol states:
-                //   If the value is not null, does not increment currentIndex.
-                return false
-            }
-        }
-
-        mutating func decode(_ type: Bool.Type) throws -> Bool {
-            let value = try self.peekNextValue(ofType: Bool.self)
-            guard case .bool(let bool) = value else {
-                fatalError("TODO")
-//                throw impl.createTypeMismatchError(type: type, for: self.currentCodingPath, value: value)
-            }
-
-            advanceToNextValue()
-            return bool
-        }
-
-        mutating func decode(_ type: String.Type) throws -> String {
-            let value = try self.peekNextValue(ofType: String.self)
-            let string = try value.decode(String.self)
-            advanceToNextValue()
-            return string
-        }
-
-        mutating func decode(_ type: Double.Type) throws -> Double {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode(_ type: Float.Type) throws -> Float {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode(_ type: Int.Type) throws -> Int {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode(_ type: Int8.Type) throws -> Int8 {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode(_ type: Int16.Type) throws -> Int16 {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode(_ type: Int32.Type) throws -> Int32 {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode(_ type: Int64.Type) throws -> Int64 {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-      
-//        @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
-        mutating func decode(_ type: Int128.Type) throws -> Int128 {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode(_ type: UInt.Type) throws -> UInt {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode(_ type: UInt8.Type) throws -> UInt8 {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode(_ type: UInt16.Type) throws -> UInt16 {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode(_ type: UInt32.Type) throws -> UInt32 {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode(_ type: UInt64.Type) throws -> UInt64 {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-      
-//        @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
-        mutating func decode(_ type: UInt128.Type) throws -> UInt128 {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func decode<T: Decodable>(_ type: T.Type) throws -> T {
-            let value = try self.peekNextValue(ofType: type)
-            let result = try value.decode(type)
-
-            advanceToNextValue()
-            return result
-        }
-
-        mutating func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type) throws -> KeyedDecodingContainer<NestedKey> {
-            let value = try self.peekNextValue(ofType: KeyedDecodingContainer<NestedKey>.self)
-            let container = try _JSONValueDecoder(value).container(keyedBy: type)
-
-            advanceToNextValue()
-            return container
-        }
-
-        mutating func nestedUnkeyedContainer() throws -> UnkeyedDecodingContainer {
-            let value = try self.peekNextValue(ofType: UnkeyedDecodingContainer.self)
-            let container = try _JSONValueDecoder(value).unkeyedContainer()
-
-            advanceToNextValue()
-            return container
-        }
-
-        mutating func superDecoder() throws -> Decoder {
-            let decoder = try decoderForNextElement(ofType: Decoder.self)
-            advanceToNextValue()
-            return decoder
-        }
-
-        private mutating func decoderForNextElement<T>(ofType type: T.Type) throws -> _JSONValueDecoder {
-            let value = try self.peekNextValue(ofType: type)
-            let decoder = _JSONValueDecoder(value)
-            return decoder
-        }
-
-        @inline(__always)
-        private mutating func peekNextValue<T>(ofType type: T.Type) throws -> JSONPrimitive {
-            if let value = peekedValue {
-                return value
-            }
-            guard let nextValue = valueIterator.next() else {
-                var message = "Unkeyed container is at end."
-                if T.self == UnkeyedContainer.self {
-                    message = "Cannot get nested unkeyed container -- unkeyed container is at end."
-                }
-                if T.self == Decoder.self {
-                    message = "Cannot get superDecoder() -- unkeyed container is at end."
-                }
-
-                var path = self.codingPath
-                path.append(_CodingKey(index: self.currentIndex))
-
-                throw DecodingError.valueNotFound(
-                    type,
-                    .init(codingPath: path,
-                          debugDescription: message,
-                          underlyingError: nil))
-            }
-            peekedValue = nextValue
-            return nextValue
-        }
-    }
-
-}
-
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-extension _JSONValueDecoder: SingleValueDecodingContainer {
-    func decodeNil() -> Bool { value.decodeNil() }
-    func decode(_ type: Bool.Type) throws -> Bool { try value.decode(type) }
-    func decode(_ type: String.Type) throws -> String { try value.decode(type) }
-    func decode(_ type: Double.Type) throws -> Double { try value.decode(type) }
-    func decode(_ type: Float.Type) throws -> Float { try value.decode(type) }
-    func decode(_ type: Int.Type) throws -> Int { try value.decode(type) }
-    func decode(_ type: Int8.Type) throws -> Int8 { try value.decode(type) }
-    func decode(_ type: Int16.Type) throws -> Int16 { try value.decode(type) }
-    func decode(_ type: Int32.Type) throws -> Int32 { try value.decode(type) }
-    func decode(_ type: Int64.Type) throws -> Int64 { try value.decode(type) }
-    func decode(_ type: Int128.Type) throws -> Int128 { try value.decode(type) }
-    func decode(_ type: UInt.Type) throws -> UInt { try value.decode(type) }
-    func decode(_ type: UInt8.Type) throws -> UInt8 { try value.decode(type) }
-    func decode(_ type: UInt16.Type) throws -> UInt16 { try value.decode(type) }
-    func decode(_ type: UInt32.Type) throws -> UInt32 { try value.decode(type) }
-    func decode(_ type: UInt64.Type) throws -> UInt64 { try value.decode(type) }
-    func decode(_ type: UInt128.Type) throws -> UInt128 { try value.decode(type) }
-    func decode<T>(_ type: T.Type) throws -> T where T : Decodable { try value.decode(type) }
-}
-
-
 // Adaptor Coding
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
@@ -731,216 +258,95 @@ extension JSONPrimitive: AdaptableDecodableValue {
         public let userInfo: [CodingUserInfoKey : Any]
         public let options: NewJSONDecoder.Options
     }
-    
+
     public typealias ArrayIterator = [JSONPrimitive].Iterator
-    
+
+    private func typeMismatch<T>(_ type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) -> DecodingError {
+        DecodingError.typeMismatch(type, .init(
+            codingPath: context.codingPath,
+            debugDescription: "Expected to decode \(type) but found \(self.debugDataTypeDescription) instead."
+        ))
+    }
+
+    private func numberNotRepresentable<T>(_ number: Number, as type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) -> DecodingError {
+        DecodingError.dataCorrupted(.init(
+            codingPath: context.codingPath,
+            debugDescription: "Parsed JSON number <\(number.extendedPrecisionRepresentation)> does not fit in \(type)."
+        ))
+    }
+
+    @inline(__always)
+    private func decodeInteger<T: FixedWidthInteger>(_ type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> T {
+        guard case let .number(value) = self else {
+            throw typeMismatch(type, context: context)
+        }
+        do throws(JSONError) {
+            return try value[type]
+        } catch {
+            throw numberNotRepresentable(value, as: type, context: context)
+        }
+    }
+
+    @inline(__always)
+    private func decodeFloatingPoint<T: BinaryFloatingPoint & LosslessStringConvertible>(_ type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> T {
+        switch self {
+        case .number(let value):
+            do throws(JSONError) {
+                return try value[type]
+            } catch {
+                throw numberNotRepresentable(value, as: type, context: context)
+            }
+        case .string(let stringValue):
+            if case let .convertFromString(positiveInfinity, negativeInfinity, nan) = context.decoderContext.options.nonConformingFloatDecodingStrategy {
+                switch stringValue {
+                case positiveInfinity: return .infinity
+                case negativeInfinity: return -.infinity
+                case nan: return .nan
+                default: break
+                }
+            }
+            throw typeMismatch(type, context: context)
+        default:
+            throw typeMismatch(type, context: context)
+        }
+    }
+
     public func decodeNil(context: AdaptorDecodableValueContext<JSONPrimitive>) -> Bool {
         guard case .null = self else {
             return false
         }
         return true
     }
-    
+
     public func decode(_ type: Bool.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Bool {
         guard case let .bool(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
+            throw typeMismatch(type, context: context)
         }
         return value
     }
-    
+
     public func decode(_ type: String.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> String {
         guard case let .string(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
+            throw typeMismatch(type, context: context)
         }
         return value
     }
-    
-    public func decode(_ type: Double.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Double {
-        switch self {
-        case .number(let value):
-            return try value[type]
-        case .string(let stringValue):
-            if case let .convertFromString(positiveInfinity, negativeInfinity, nan) = context.decoderContext.options.nonConformingFloatDecodingStrategy {
-                switch stringValue {
-                case positiveInfinity: return .infinity
-                case negativeInfinity: return -.infinity
-                case nan: return .nan
-                default: break
-                }
-            }
-            fallthrough // to type error
-        default:
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-    }
-    
-    public func decode(_ type: Float.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Float {
-        switch self {
-        case .number(let value):
-            return try value[type]
-        case .string(let stringValue):
-            if case let .convertFromString(positiveInfinity, negativeInfinity, nan) = context.decoderContext.options.nonConformingFloatDecodingStrategy {
-                switch stringValue {
-                case positiveInfinity: return .infinity
-                case negativeInfinity: return -.infinity
-                case nan: return .nan
-                default: break
-                }
-            }
-            fallthrough // to type error
-        default:
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-    }
-    
-    public func decode(_ type: Int.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
-    public func decode(_ type: Int8.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int8 {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
-    public func decode(_ type: Int16.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int16 {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
-    public func decode(_ type: Int32.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int32 {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
-    public func decode(_ type: Int64.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int64 {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
-    public func decode(_ type: Int128.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int128 {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
-    public func decode(_ type: UInt.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
-    public func decode(_ type: UInt8.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt8 {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
-    public func decode(_ type: UInt16.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt16 {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
-    public func decode(_ type: UInt32.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt32 {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
-    public func decode(_ type: UInt64.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt64 {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
-    public func decode(_ type: UInt128.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt128 {
-        guard case let .number(value) = self else {
-            // TODO: Type descriptions aren't great.
-            throw DecodingError.typeMismatch(type, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \(type) but found \(self) instead."
-            ))
-        }
-        return try value[type]
-    }
-    
+
+    public func decode(_ type: Double.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Double { try decodeFloatingPoint(type, context: context) }
+    public func decode(_ type: Float.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Float { try decodeFloatingPoint(type, context: context) }
+    public func decode(_ type: Int.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int { try decodeInteger(type, context: context) }
+    public func decode(_ type: Int8.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int8 { try decodeInteger(type, context: context) }
+    public func decode(_ type: Int16.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int16 { try decodeInteger(type, context: context) }
+    public func decode(_ type: Int32.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int32 { try decodeInteger(type, context: context) }
+    public func decode(_ type: Int64.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int64 { try decodeInteger(type, context: context) }
+    public func decode(_ type: Int128.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int128 { try decodeInteger(type, context: context) }
+    public func decode(_ type: UInt.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt { try decodeInteger(type, context: context) }
+    public func decode(_ type: UInt8.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt8 { try decodeInteger(type, context: context) }
+    public func decode(_ type: UInt16.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt16 { try decodeInteger(type, context: context) }
+    public func decode(_ type: UInt32.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt32 { try decodeInteger(type, context: context) }
+    public func decode(_ type: UInt64.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt64 { try decodeInteger(type, context: context) }
+    public func decode(_ type: UInt128.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt128 { try decodeInteger(type, context: context) }
+
     public func decode<T>(_ type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> T where T : Decodable {
         return try context.withDecoder(for: self) {
             try type.init(from: $0)
@@ -951,7 +357,7 @@ extension JSONPrimitive: AdaptableDecodableValue {
         guard case let .dictionary(elements) = self else {
             throw DecodingError.typeMismatch([String:JSONPrimitive].self, .init(
                 codingPath: context.codingPath,
-                debugDescription: "Expected to decode \([String:JSONPrimitive].self) but found \(self) instead."
+                debugDescription: "Expected to decode \([String:JSONPrimitive].self) but found \(self.debugDataTypeDescription) instead."
             ))
         }
         return Dictionary(elements, uniquingKeysWith: { (existing, new) in existing })
@@ -961,7 +367,7 @@ extension JSONPrimitive: AdaptableDecodableValue {
         guard case let .array(array) = self else {
             throw DecodingError.typeMismatch([JSONPrimitive].self, .init(
                 codingPath: context.codingPath,
-                debugDescription: "Expected to decode \([JSONPrimitive].self) but found \(self) instead."
+                debugDescription: "Expected to decode \([JSONPrimitive].self) but found \(self.debugDataTypeDescription) instead."
             ))
         }
         return (array.makeIterator(), array.count)
@@ -978,7 +384,9 @@ extension JSONPrimitive: AdaptorEncodableValue {
     
     public init(_ value: Bool, context: AdaptorEncodableValueContext<Self>) { self = .bool(value) }
     public init(_ value: String, context: AdaptorEncodableValueContext<Self>) { self = .string(value) }
-    // TODO: Not quite.
+    // Swift's shortest round-trip `description` of a finite value is valid JSON number text once a
+    // trailing `.0` is dropped (e.g. `1e-05`, `1e+20`, `-0`); non-finite values are routed through
+    // the non-conforming float strategy first.
     @inline(__always)
     private init<T: BinaryFloatingPoint & CustomStringConvertible>(floatingPoint value: T, context: AdaptorEncodableValueContext<Self>) throws {
         if let string = try context.encoderContext.options.nonConformingFloatEncodingStrategy.handleNonConformingFloat(value) {

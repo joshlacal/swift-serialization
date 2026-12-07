@@ -214,14 +214,14 @@ extension InlineArray: CommonDecodable where Element: CommonDecodable & ~Copyabl
                 var total = 0
                 try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
                     total &+= 1
-                    // TODO: Error.
-                    guard total <= Self.count else { throw CodingError.dataCorrupted() }
+                    guard total <= Self.count else {
+                        throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(Self.count) elements for \(InlineArray<count, Element>.self) but found more")
+                    }
                     let element = try elementDecoder.decode(Element.self)
                     outputSpan.append(element)
                 }
-                // TODO: Error.
                 guard total == Self.count else {
-                    throw CodingError.dataCorrupted()
+                    throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(Self.count) elements for \(InlineArray<count, Element>.self) but found \(total)")
                 }
             }
         })
@@ -232,9 +232,12 @@ extension InlineArray: CommonDecodable where Element: CommonDecodable & ~Copyabl
 extension Range: CommonDecodable where Bound: CommonDecodable {
     public static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> Range {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-            // TODO: Deal with nils
-            let lowerBound = try arrayDecoder.decodeNext(Bound.self)!
-            let upperBound = try arrayDecoder.decodeNext(Bound.self)!
+            guard let lowerBound = try arrayDecoder.decodeNext(Bound.self) else {
+                throw CodingError.valueNotFound(expectedTypeDescription: "\(Bound.self)", debugDescription: "\(Range<Bound>.self) is missing its lowerBound")
+            }
+            guard let upperBound = try arrayDecoder.decodeNext(Bound.self) else {
+                throw CodingError.valueNotFound(expectedTypeDescription: "\(Bound.self)", debugDescription: "\(Range<Bound>.self) is missing its upperBound")
+            }
             
             guard lowerBound <= upperBound else {
                 throw CodingError.dataCorrupted(
@@ -250,8 +253,9 @@ extension Range: CommonDecodable where Bound: CommonDecodable {
 extension PartialRangeUpTo: CommonDecodable where Bound: CommonDecodable {
     public static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> PartialRangeUpTo {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-            // TODO: Deal with nils
-            let upperBound = try arrayDecoder.decodeNext(Bound.self)!
+            guard let upperBound = try arrayDecoder.decodeNext(Bound.self) else {
+                throw CodingError.valueNotFound(expectedTypeDescription: "\(Bound.self)", debugDescription: "\(PartialRangeUpTo<Bound>.self) is missing its upperBound")
+            }
             return .init(upperBound)
         }
     }

@@ -42,7 +42,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         self.depth = 0
     }
     
-    // TODO: Public?
+    /// Creates a decoder that reads from an already-materialized `JSONPrimitive` tree.
     public init(value: JSONPrimitive, options: Options = .init()) {
         self.value = value
         self.options = options
@@ -85,7 +85,11 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
                 throw CodingError.Decoding(kind: .dataCorrupted, debugDescription: "Too many nested arrays or dictionaries")
             }
             
-            // TODO: I'm not exactly convinced this is right. We're hiding duplicate fields from the client that they would have seen with the parser variant.
+            // NOTE: Duplicate keys collapse to the FIRST occurrence here, so field-iteration APIs
+            // (`decodeEachField`, `decodeEachKeyAndValue`) see each key once, whereas
+            // `JSONParserDecoder` reports every occurrence. Keyed lookups (`peekField`,
+            // expected-order fields) agree on first-wins. Open question: should iteration over a
+            // `JSONPrimitive` expose duplicates too (would require dropping `OrderedDictionary`)?
             self.dictionary = OrderedDictionary(elements, uniquingKeysWith: { (existing, new) in existing })
             self.sizeHint = self.dictionary.count
             self.options = options
@@ -168,7 +172,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         }
         
         public mutating func decodeEachKey(_ keyDecodingClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void, andValue valueDecoderClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
-            var decoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(""))
+            var decoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(""), depth: self.depth)
             while let (key, value) = dictionary.elements.first {
                 decoder.codingPath.replaceLast(with: key)
                 decoder.value = .string(key)
@@ -195,9 +199,13 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         
         
         public mutating func withWrappingDecoder<T>(_ closure: (inout ValueDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
-            // TODO: Is this the right behavior with regards to the diictionary? Should we empty the dictionary after this?
+            // The wrapped decoder sees every remaining field and takes ownership of them, exactly
+            // like `JSONParserDecoder`'s wrapping decoder consumes the rest of the object: once it
+            // returns, this struct decoder has no fields left to iterate.
             var subDecoder = JSONPrimitiveDecoder(value: .dictionary(Array(self.dictionary)), options: self.options, codingPath: self.codingPath, depth: self.depth)
-            return try closure(&subDecoder)
+            let result = try closure(&subDecoder)
+            self.dictionary.removeAll()
+            return result
         }
 
         public mutating func peekField<T: ~Copyable>(
@@ -271,8 +279,9 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         public mutating func decodeNext<T: ~Copyable>(_ closure: (inout ElementDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T? {
             if idx == array.endIndex { return nil }
             let value = array[idx]
-            idx += 1
+            // Zero-based, like `decodeEachElement` and `JSONParserDecoder`.
             self.elementCodingPath.replaceLast(withIndex: idx)
+            idx += 1
             var decoder = JSONPrimitiveDecoder(value: value, options: options, codingPath: self.elementCodingPath, depth: self.depth)
             return try closure(&decoder)
         }
@@ -320,6 +329,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Expected exactly one key-value pair for enum case, has \(elements.count)")
         }
 
+        // Safe: `elements.count == 1` was checked just above.
         let (caseName, caseValue) = elements.first!
 
         // Phase 1: decode the case field
@@ -328,14 +338,13 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
 
         // Phase 2: decode associated values via struct decoder
         guard case let .dictionary(associatedElements) = caseValue else {
-            throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
+            throw caseValue.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath.appending(caseName))
         }
 
         var structDecoder = try StructDecoder(elements: associatedElements, options: self.options, codingPath: self.codingPath.appending(caseName), depth: self.depth)
         return try valueDecoder(&structDecoder)
     }
         
-    // TODO: See below on [Element] decoder for relevant comments.
     public mutating func decode<Key: CodingStringKeyRepresentable, Value: JSONDecodable>(_: [Key:Value].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Key:Value] {
         guard case let .dictionary(elements) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
@@ -393,10 +402,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -404,10 +413,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -415,10 +424,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -426,10 +435,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -437,10 +446,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -448,10 +457,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -459,10 +468,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -470,10 +479,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -481,10 +490,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -492,10 +501,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -503,10 +512,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -514,10 +523,10 @@ extension JSONPrimitiveDecoder {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
-        do {
+        do throws(JSONError) {
             return try number[hint]
         } catch {
-            fatalError("TODO: Wrap/convert error")
+            throw error.at(self.codingPath)
         }
     }
     
@@ -555,6 +564,12 @@ extension JSONPrimitiveDecoder {
     func decodeUnhintedNumber<V: JSONDecodingVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V, number: JSONPrimitive.Number) throws(CodingError.Decoding) -> V.DecodedValue {
         // Check if the visitor wants arbitrary precision numbers
         if visitor.prefersArbitraryPrecisionNumbers {
+            // A hand-built `Number` is unvalidated; never pass malformed text through as a number.
+            do throws(JSONError) {
+                try JSONPrimitive.Number.validate(number.extendedPrecisionRepresentation)
+            } catch {
+                throw error.at(self.codingPath)
+            }
             return try visitor.visitArbitraryPrecisionNumber(number.extendedPrecisionRepresentation.utf8Span)
         }
         
@@ -650,19 +665,23 @@ extension JSONPrimitiveDecoder {
         
         do {
             return try T(from: decoder)
-        } catch { fatalError("TODO: Wrap/convert error" ) }
+        } catch {
+            throw CodingError.Decoding.wrapping(error, at: self.codingPath)
+        }
     }
 #endif
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitiveDecoder: CommonDecoder {
-    // TODO: Default implementation?
+    // NOTE: Identical to `decodeStruct` because `DictionaryDecoder == StructDecoder` here. Open API
+    // question: should `CommonDecoder` provide this as a default when the two associated types match?
     public mutating func decodeDictionary<T: ~Copyable>(_ closure: (inout StructDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         try decodeStruct(closure)
     }
     
-    // TODO: These two methods might require the JSONDecodable & CommonDecodable technique for disambiguation. Also, consider `: Decodable`?
+    // NOTE: Open question: these two overloads may need the `JSONDecodable & CommonDecodable`
+    // disambiguation technique used by `decode(_:)` above, and/or `Decodable` element variants.
     public mutating func decode<Key: CodingStringKeyRepresentable & Hashable, Value: CommonDecodable>(_: [Key : Value].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Key : Value] {
         guard case let .dictionary(elements) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
@@ -692,7 +711,7 @@ extension JSONPrimitiveDecoder: CommonDecoder {
         }
     }
     
-    // TODO: Default implementation?
+    // `CommonDecoder`'s default is `false`; a materialized `JSONPrimitive` can always be visited.
     public var supportsDecodeAny: Bool {
         true
     }
@@ -741,10 +760,13 @@ extension JSONPrimitiveDecoder: CommonDecoder {
             guard let nextValue = iterator.next() else {
                 return nil
             }
-            do {
-                return try nextValue.decode(UInt8.self)
+            guard case .number(let number) = nextValue else {
+                throw CodingError.typeMismatch(expectedTypeDescription: "\(UInt8.self)", actualValueDescription: nextValue.debugDataTypeDescription)
+            }
+            do throws(JSONError) {
+                return try number[UInt8.self]
             } catch {
-                fatalError("TODO: Convert/wrap error")
+                throw CodingError.dataCorrupted(debugDescription: "Byte array element \(number.extendedPrecisionRepresentation) is not a UInt8")
             }
         }
     }
@@ -756,11 +778,13 @@ extension JSONPrimitiveDecoder: CommonDecoder {
             case .string(let string):
                 var iterator = JSONBase64ByteIterator(iterator: JSONPrimitiveStringByteIterator(string: string))
                 let result = try visitor.visitBytes(&iterator) ^^ .decodingError
-                try iterator.finish() ^^ .jsonError
+                try iterator.finish()
                 return result
             case .array(let array):
                 var iterator = JSONPrimitiveArrayByteIterator(iterator: array.makeIterator())
                 let result = try visitor.visitBytes(&iterator) ^^ .decodingError
+                // Validate any elements the visitor did not read, so `[1, 2, "x"]` is never accepted.
+                while (try iterator.next() ^^ .decodingError) != nil {}
                 return result
             default:
                 throw .decoding(self.value.typeMismatchError(expectedTypeDescription: "base64 string or byte array", at: self.codingPath))
@@ -770,7 +794,7 @@ extension JSONPrimitiveDecoder: CommonDecoder {
             case .json(let error):
                 throw error.at(self.codingPath)
             case .decoding(let error):
-                throw error
+                throw error.addingIfNecessary(codingPath: self.codingPath)
             }
         }
     }
@@ -802,9 +826,9 @@ extension JSONPrimitive {
         case .array(let array): CodingError.typeMismatch(expectedType: expectedType, actualValue: array, at: path)
         case .dictionary(let dict): CodingError.typeMismatch(expectedType: expectedType, actualValue: dict, at: path)
         case .bool(let bool): CodingError.typeMismatch(expectedType: expectedType, actualValue: bool, at: path)
-        case .number(let number): CodingError.typeMismatch(expectedTypeDescription: "\(expectedType)", actualValueDescription: number.extendedPrecisionRepresentation)
-        case .string(let string): CodingError.typeMismatch(expectedTypeDescription: "\(expectedType)", actualValueDescription: "\"\(string)\"")
-        case .null: CodingError.typeMismatch(expectedTypeDescription: "\(expectedType)", actualValueDescription: "null")
+        case .number(let number): CodingError.typeMismatch(expectedTypeDescription: "\(expectedType)", actualValueDescription: number.extendedPrecisionRepresentation, at: path)
+        case .string(let string): CodingError.typeMismatch(expectedTypeDescription: "\(expectedType)", actualValueDescription: "\"\(string)\"", at: path)
+        case .null: CodingError.typeMismatch(expectedTypeDescription: "\(expectedType)", actualValueDescription: "null", at: path)
         }
     }
     
@@ -814,9 +838,9 @@ extension JSONPrimitive {
         case .array(let array): CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: "\(array)", at: path)
         case .dictionary(let dict): CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: "\(dict)", at: path)
         case .bool(let bool): CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: bool.description, at: path)
-        case .number(let number): CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: number.extendedPrecisionRepresentation)
-        case .string(let string): CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: "\"\(string)\"")
-        case .null: CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: "null")
+        case .number(let number): CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: number.extendedPrecisionRepresentation, at: path)
+        case .string(let string): CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: "\"\(string)\"", at: path)
+        case .null: CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: "null", at: path)
         }
     }
 }

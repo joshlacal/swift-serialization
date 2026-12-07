@@ -1889,7 +1889,7 @@ extension JSONParserDecoder: CommonDecoder {
                 state.reader.moveReaderIndex(forwardBy: 1) // consume quote
                 var b64Iterator = JSONBase64ByteIterator(iterator: JSONParserStringByteIterator(state: self.state))
                 let result = try visitor.visitBytes(&b64Iterator) ^^ .decodingError
-                try b64Iterator.finish() ^^ .jsonError
+                try b64Iterator.finish() // already throws _JSONDecodingError (base64 validation + string end)
                 self.state.copyRelevantState(from: b64Iterator.iterator.state)
                 return result
             case ._openbracket:

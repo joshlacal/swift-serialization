@@ -50,9 +50,10 @@ internal func _overrideLifetime<
 >(
   _ dependent: consuming T, borrowing source: borrowing U
 ) -> T {
-  // TODO: Remove @_unsafeNonescapableResult. Instead, the unsafe dependence
-  // should be expressed by a builtin that is hidden within the function body.
-  dependent
+  // NOTE (mirrors the stdlib's copy of this helper): once the language offers a builtin that
+  // expresses an unsafe lifetime dependence inside the body, use it instead of relying on this
+  // function's attributes.
+dependent
 }
 
 /// Unsafely discard any lifetime dependency on the `dependent` argument.
@@ -201,7 +202,8 @@ public protocol DecodingStringVisitor: BaseDecodingVisitor & ~Copyable & ~Escapa
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension DecodingStringVisitor where Self: ~Copyable & ~Escapable {
     func visitString(_ string: String) throws(CodingError.Decoding) -> DecodedValue {
-        // TODO: watchOS/32-bit.
+        // NOTE: `String.utf8Span` may need to make a native contiguous copy for bridged or
+        // non-contiguous strings; open question: is that cost acceptable on 32-bit watchOS?
         return try visitUTF8Bytes(string.utf8Span)
     }
 }
@@ -291,21 +293,12 @@ public extension DecodingFieldUTF8SpanComparator where Self: ~Escapable {
     @_alwaysEmitIntoClient
     @inline(__always)
     static func ~= (lhs: StaticString, rhs: Self) -> Bool {
-        if lhs.hasPointerRepresentation {
-            let utf8Span = UTF8Span(unchecked: .init(_unsafeStart: lhs.utf8Start, count: lhs.utf8CodeUnitCount), isKnownASCII: lhs.isASCII)
-            return rhs.matchesSpan(utf8Span)
-        } else {
-#if $Embedded
-            fatalError("non-pointer representation not supported in embedded Swift")
-#else
-            // TODO: More efficient without allocations.
-            return rhs.matchesSpan(String(lhs.unicodeScalar).utf8Span)
-#endif
-        }
+        lhs.withUTF8SpanForCodable { (span: UTF8Span) -> Bool in rhs.matchesSpan(span) }
     }
 }
  
-// TODO: This comparator needs testing.
+/// Matches keys that are canonically equivalent Unicode (e.g. precomposed `é` and `e` + U+0301).
+/// Covered by `SharedTypesTests` in the test target.
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
@@ -337,7 +330,10 @@ public struct DecodingFieldUTF8SpanRawByteEquivalanceComparator: DecodingFieldUT
     @_lifetime(copy span)
     public init(_ span: UTF8Span) {
 //        self.span = span
-        // TODO: This is **AWFUL** but the UTF8Span version isn't getting optimized into the memcmp, which is necessary for the optimized length-bucketed binary search `switch` implementation we want.
+        // NOTE: Escaping the base pointer is deliberate: comparing through `UTF8Span` is not
+        // optimized into a single `memcmp`, which the length-bucketed `switch` matching relies on.
+        // Sound only because the comparator is `~Escapable` and `@_lifetime(copy span)`. Open
+        // question: switch back once the optimizer handles the span comparison.
         self.buffer = span.span.withUnsafeBufferPointer {
             $0
         }
@@ -347,22 +343,29 @@ public struct DecodingFieldUTF8SpanRawByteEquivalanceComparator: DecodingFieldUT
     @inline(__always)
     public func matchesSpan(_ span: UTF8Span) -> Bool {
         guard self.buffer.count == span.count else { return false }
-        guard !self.buffer.isEmpty else { return false }
-        
+        // Two empty keys are equal; this also avoids handing a possibly-nil base address to memcmp.
+        guard !self.buffer.isEmpty else { return true }
+
         return span.span.withUnsafeBufferPointer { buf2 in
-            memcmp(self.buffer.baseAddress!, buf2.baseAddress!, self.buffer.count) == 0
+            guard let lhs = self.buffer.baseAddress, let rhs = buf2.baseAddress else { return false }
+            return memcmp(lhs, rhs, self.buffer.count) == 0
         }
     }
     
     @_alwaysEmitIntoClient
     @inline(__always)
     public static func ~= (lhs: StaticString, rhs: Self) -> Bool {
+        // `utf8Start`/`utf8CodeUnitCount` trap for a single-scalar (non-pointer) StaticString.
+        guard _fastPath(lhs.hasPointerRepresentation) else {
+            return lhs.withUTF8SpanForCodable { (span: UTF8Span) -> Bool in rhs.matchesSpan(span) }
+        }
         guard lhs.utf8CodeUnitCount == rhs.buffer.count else {
             return false
         }
-
-        return memcmp(lhs.utf8Start, rhs.buffer.baseAddress!, lhs.utf8CodeUnitCount) == 0
-
+        guard let rhsBase = rhs.buffer.baseAddress, lhs.utf8CodeUnitCount > 0 else {
+            return true // both empty
+        }
+        return memcmp(lhs.utf8Start, rhsBase, lhs.utf8CodeUnitCount) == 0
     }
 }
 
@@ -370,7 +373,7 @@ public struct DecodingFieldUTF8SpanRawByteEquivalanceComparator: DecodingFieldUT
 public protocol DecodingField: ~Escapable {
     associatedtype UTF8SpanComparator: DecodingFieldUTF8SpanComparator & ~Escapable = DecodingFieldUTF8SpanCanonicalEquivalenceComparator
     
-    // TODO: Reconsider these callouts. Should there be a `RawSpan/Span<UInt8>` callout when we want to opt in the literal byte comparison (e.g. DecodingFieldUTF8SpanRawByteEquivalanceComparator) to skip the effort of validating the input's UTF-8? If it matches another valid UTF8Span and the client doesn't care about canonical equivalance, then this is redundant work.
+    // NOTE: Open API question: should there be a `RawSpan/Span<UInt8>` callout when we want to opt in the literal byte comparison (e.g. DecodingFieldUTF8SpanRawByteEquivalanceComparator) to skip the effort of validating the input's UTF-8? If it matches another valid UTF8Span and the client doesn't care about canonical equivalance, then this is redundant work.
     
     /// Converts the given `String` into the corresponding `Field`. If the value is
     /// unexpected, this can return `.unknown` or throw an error, depending on the
@@ -397,7 +400,8 @@ public protocol DecodingField: ~Escapable {
     
     @_alwaysEmitIntoClient
     @inline(__always)
-    // TODO: This doesn't work in the unfortunate case where a StaticString is not a pointer representation.
+    // NOTE: A `utf8Span` property cannot be offered because a single-scalar (non-pointer)
+    // StaticString has no stable storage to borrow; the closure form covers both representations.
 //    var utf8Span: UTF8Span { @_lifetime(borrow self) get }
     func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T
 }
@@ -478,7 +482,8 @@ public protocol EncodingField: ~Escapable {
     
     @_alwaysEmitIntoClient
     @inline(__always)
-    // TODO: This doesn't work in the unfortunate case where a StaticString is not a pointer representation.
+    // NOTE: A `utf8Span` property cannot be offered because a single-scalar (non-pointer)
+    // StaticString has no stable storage to borrow; the closure form covers both representations.
 //    var utf8Span: UTF8Span { @_lifetime(borrow self) get }
     func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T
 
@@ -513,12 +518,16 @@ extension StaticString {
             let utf8Span = UTF8Span(unchecked: .init(_unsafeStart: self.utf8Start, count: self.utf8CodeUnitCount), isKnownASCII: isASCII)
             return try closure(utf8Span)
         } else {
-#if $Embedded
-            fatalError("non-pointer representation not supported in embedded Swift")
-#else
-            // TODO: More efficient without allocations.
-            return try closure(String(self.unicodeScalar).utf8Span)
-#endif
+            // Single-scalar StaticString: encode the scalar into at most 4 stack bytes (no String
+            // allocation, and works in Embedded Swift).
+            var bytes = InlineArray<4, UInt8>(repeating: 0)
+            var count = 0
+            for byte in self.unicodeScalar.utf8 {
+                bytes[count] = byte
+                count &+= 1
+            }
+            let span = bytes.span.extracting(first: count)
+            return try closure(UTF8Span(unchecked: span, isKnownASCII: count == 1))
         }
     }
 }
@@ -649,42 +658,50 @@ extension Bool {
     }
 }
 
+/// The error thrown when a decoded number cannot be represented exactly as the requested type
+/// (e.g. `300` as `UInt8`, `1.5` as `Int`). Outlined to keep the visitors' fast paths small.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@inline(never)
+func _numberNotRepresentable<T>(_ value: some CustomStringConvertible, as type: T.Type) -> CodingError.Decoding {
+    CodingError.dataCorrupted(debugDescription: "Number \(value) is not representable as \(type)")
+}
+
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 struct IntegerVisitor<DecodedValue: FixedWidthInteger>: DecodingNumberVisitor {
     @inline(__always) func visit(_ integer: DecodedValue) throws(CodingError.Decoding) -> DecodedValue { integer }
     @inline(__always) func visit(_ integer: Int64) throws(CodingError.Decoding) -> DecodedValue {
         guard let exact = DecodedValue(exactly: integer) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(integer, as: DecodedValue.self)
         }
         return exact
     }
     @inline(__always) func visit(_ integer: Int128) throws(CodingError.Decoding) -> DecodedValue {
         guard let exact = DecodedValue(exactly: integer) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(integer, as: DecodedValue.self)
         }
         return exact
     }
     @inline(__always) func visit(_ integer: UInt64) throws(CodingError.Decoding) -> DecodedValue {
         guard let exact = DecodedValue(exactly: integer) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(integer, as: DecodedValue.self)
         }
         return exact
     }
     @inline(__always) func visit(_ integer: UInt128) throws(CodingError.Decoding) -> DecodedValue {
         guard let exact = DecodedValue(exactly: integer) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(integer, as: DecodedValue.self)
         }
         return exact
     }
     @inline(__always) func visit(_ float: Float) throws(CodingError.Decoding) -> DecodedValue {
         guard let exact = DecodedValue(exactly: float) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(float, as: DecodedValue.self)
         }
         return exact
     }
     @inline(__always) func visit(_ double: Double) throws(CodingError.Decoding) -> DecodedValue {
         guard let exact = DecodedValue(exactly: double) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(double, as: DecodedValue.self)
         }
         return exact
     }
@@ -695,25 +712,25 @@ struct FloatingPointVisitor<DecodedValue: BinaryFloatingPoint>: DecodingNumberVi
     @inline(__always) func visit(_ fp: DecodedValue) throws(CodingError.Decoding) -> DecodedValue { fp }
     @inline(__always) func visit(_ integer: Int64) throws(CodingError.Decoding) -> DecodedValue {
         guard let exact = DecodedValue(exactly: integer) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(integer, as: DecodedValue.self)
         }
         return exact
     }
     @inline(__always) func visit(_ integer: Int128) throws(CodingError.Decoding) -> DecodedValue {
         guard let exact = DecodedValue(exactly: integer) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(integer, as: DecodedValue.self)
         }
         return exact
     }
     @inline(__always) func visit(_ integer: UInt64) throws(CodingError.Decoding) -> DecodedValue {
         guard let exact = DecodedValue(exactly: integer) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(integer, as: DecodedValue.self)
         }
         return exact
     }
     @inline(__always) func visit(_ integer: UInt128) throws(CodingError.Decoding) -> DecodedValue {
         guard let exact = DecodedValue(exactly: integer) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(integer, as: DecodedValue.self)
         }
         return exact
     }
@@ -721,7 +738,7 @@ struct FloatingPointVisitor<DecodedValue: BinaryFloatingPoint>: DecodingNumberVi
         if float.isNaN { return .nan }
         
         guard let exact = DecodedValue(exactly: float) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(float, as: DecodedValue.self)
         }
         return exact
     }
@@ -729,7 +746,7 @@ struct FloatingPointVisitor<DecodedValue: BinaryFloatingPoint>: DecodingNumberVi
         if double.isNaN { return .nan }
         
         guard let exact = DecodedValue(exactly: double) else {
-            fatalError("TODO: Error")
+            throw _numberNotRepresentable(double, as: DecodedValue.self)
         }
         return exact
     }
@@ -739,8 +756,9 @@ struct FloatingPointVisitor<DecodedValue: BinaryFloatingPoint>: DecodingNumberVi
 extension BinaryInteger {
     
     // Copied from EmbeddedSwift's version of `.description` and simplified down for Base 10 only.
-    // TODO: "public" only as a proxy for a similar API the stdlib hopefully exposes. This needs to be used by Twitter's IntString for full coverage.
-    @inlinable
+    // NOTE: Public only as a stand-in for an equivalent stdlib API; external integer-string types
+    // need it for full coverage. Open question: drop once the stdlib exposes one.
+@inlinable
     @inline(never)
     public func withDecimalDescriptionSpan<T, E>(_ closure: (Span<UInt8>) throws(E) -> T) throws(E) -> T {
         if self == (0 as Self) {
@@ -781,7 +799,7 @@ extension BinaryInteger {
     
 }
 
-// TODO: Adopt UniqueArray publicly.
+// NOTE: Open API question: store components in a `UniqueArray` once that type is public.
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct CodingPath: Sendable {
     public var components: [Component]
@@ -832,7 +850,9 @@ extension CodingPath {
     @usableFromInline
     internal mutating func incrementLast() {
         guard case let .index(idx) = components.last else {
-            fatalError("Wrong coding path component type")
+            // Invariant: only called on paths whose last component was appended by this module via
+            // `appending(index:)`; never reachable from input or public API.
+            preconditionFailure("incrementLast() requires a trailing index component")
         }
         self.components = self.components.dropLast() + [.index(idx + 1)]
     }
@@ -960,40 +980,46 @@ internal struct JSONBase64ByteIterator<B64ByteIterator: JSONByteIterator & ~Copy
         self.iterator = iterator
     }
 
+    /// Consumes and validates any base64 characters the visitor did not read, then checks that the
+    /// total length is a whole number of 4-character groups, and finally lets the underlying
+    /// iterator finish (e.g. skip the closing quote).
     @_lifetime(self: copy self)
-    mutating func finish() throws(JSONError) {
-        // TODO: This check presumes that the client has already processed all the bytes. What is the right thing to do if they don't?
+    mutating func finish() throws(_JSONDecodingError) {
+        while (try self.next() ^^ .decodingError) != nil {}
         guard (validCharacterCount + paddingCount) % 4 == 0 else {
-            // Invalid character count of valid input characters.
-            fatalError("Incorrect number of input bytes")
+            throw .decoding(CodingError.dataCorrupted(debugDescription: "Invalid base64: the number of characters (\(validCharacterCount + paddingCount)) is not a multiple of 4"))
         }
-        try iterator.finish()
+        try iterator.finish() ^^ .jsonError
+    }
+
+    @inline(never)
+    static func _invalidBase64(_ description: String) -> CodingError.Decoding {
+        CodingError.dataCorrupted(debugDescription: "Invalid base64: \(description)")
     }
 
     @_lifetime(self: copy self)
     mutating func processByte(_ base64Char: UInt8) throws(CodingError.Decoding) -> UInt8? {
-        var value: UInt8 = 0
-
-        if base64Char >= base64Decode.utf8CodeUnitCount {
-            fatalError("Invalid base64 character: \(base64Char)")
-        } else {
-            value = base64Decode.utf8Start[Int(base64Char)]
-            if value & 0x40 == 0x40 {       // Input byte is either '=' or an invalid value.
-                if value == 0x7f {
-                    fatalError("Invalid base64 character: \(base64Char)")
-                } else if value == 0x40 {   // '=' padding at end of input.
-                    paddingCount += 1
-                    return nil
+        guard base64Char < base64Decode.utf8CodeUnitCount else {
+            throw Self._invalidBase64("unexpected byte 0x\(String(base64Char, radix: 16))")
+        }
+        let value = base64Decode.utf8Start[Int(base64Char)]
+        if value & 0x40 == 0x40 {       // Input byte is either '=' or an invalid value.
+            if value == 0x40 {          // '=' padding at end of input.
+                paddingCount += 1
+                guard paddingCount <= 2 else {
+                    throw Self._invalidBase64("too much padding")
                 }
+                return nil
             }
+            throw Self._invalidBase64("unexpected character '\(Character(Unicode.Scalar(base64Char)))'")
+        }
+
+        // Padding found in the middle of the sequence is invalid.
+        guard paddingCount == 0 else {
+            throw Self._invalidBase64("padding is not at the end of the input")
         }
 
         validCharacterCount += 1
-
-        // Padding found in the middle of the sequence is invalid.
-        if paddingCount > 0 {
-            fatalError("Invalid bas64. Padding not at end of input.")
-        }
 
         switch index {
         case 0:
@@ -1010,28 +1036,29 @@ internal struct JSONBase64ByteIterator<B64ByteIterator: JSONByteIterator & ~Copy
             currentByte = (value << 6)
             index = 3
             return byteToReturn
-        case 3:
+        default:
+            // `index` only ever holds 0...3, so this is the `3` case.
             let byteToReturn = currentByte | value
             index = 0
             return byteToReturn
-        default:
-            fatalError("Invalid state")
         }
     }
 
     @usableFromInline
     mutating func next() throws(CodingError.Decoding) -> UInt8? {
-        do {
-            while true {
-                guard let nextChar = try iterator.nextByte() else {
-                    return nil
-                }
-                if let outputByte = try self.processByte(nextChar) {
-                    return outputByte
-                }
+        while true {
+            let nextChar: UInt8?
+            do throws(JSONError) {
+                nextChar = try iterator.nextByte()
+            } catch {
+                throw CodingError.dataCorrupted(debugDescription: error.debugDescription)
             }
-        } catch {
-            fatalError("TODO: I don't know how to implement this conversion.")
+            guard let nextChar else {
+                return nil
+            }
+            if let outputByte = try self.processByte(nextChar) {
+                return outputByte
+            }
         }
     }
 }

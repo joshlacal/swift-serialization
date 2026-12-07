@@ -132,7 +132,8 @@ extension CodingError._Encoding {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError {
-    // TODO: Should we be throw errors describing decoded values?
+    // NOTE: These embed a description of the decoded value in the error. Open question: should
+    // errors avoid describing decoded values (they may carry user data into logs)?
     public static func typeMismatch<Expected, Value>(
         expectedType: Expected.Type,
         actualValue: Value,
@@ -208,8 +209,8 @@ extension CodingError {
         )
     }
     
-    public static func valueNotFound<Expected>(
-        expectedType: Expected,
+    public static func valueNotFound<Expected: ~Copyable>(
+        expectedType: Expected.Type,
         at codingPath: CodingPath? = nil,
         debugDescription: String? = nil,
         sourceLocation: CodingError._Decoding.SourceLocation? = nil
@@ -295,7 +296,8 @@ extension CodingError._Decoding.SourceLocation {
     public static func countingLinesAndColumns(
       upTo location: Int, in fullSource: borrowing RawSpan
     ) -> Self {
-        precondition(0 <= location && location <= fullSource.byteCount)
+        // Public entry point: clamp an out-of-range offset instead of trapping on caller input.
+        let location = min(max(0, location), fullSource.byteCount)
         var index = 0
         var line = 1
         var col = 0
@@ -304,7 +306,7 @@ extension CodingError._Decoding.SourceLocation {
             switch fullSource._loadByteUnchecked(index){
             case ._return:
                 let next = index + 1
-                if next <= location, fullSource._loadByteUnchecked(next) == ._newline {
+                if next <= location, next < fullSource.byteCount, fullSource._loadByteUnchecked(next) == ._newline {
                     index = next
                 }
                 line += 1
@@ -421,3 +423,49 @@ extension CodingError._Encoding: CustomDebugStringConvertible {
         return "EncodingError: \(components.joined(separator: ", "))"
     }
 }
+
+#if !hasFeature(Embedded)
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+extension CodingError._Decoding {
+    /// Converts an error thrown while decoding a traditional `Decodable` type (typically a
+    /// `Swift.DecodingError` from an adaptor `Decoder`) into a `CodingError.Decoding`, keeping its
+    /// kind, coding path and description. `CodingError.Decoding` values pass through unchanged
+    /// (gaining `codingPath` only if they had none); any other error becomes `.custom`.
+    public static func wrapping(_ error: any Error, at codingPath: CodingPath? = nil) -> Self {
+        if let error = error as? CodingError._Decoding {
+            return codingPath.map { error.addingIfNecessary(codingPath: $0) } ?? error
+        }
+        guard let decodingError = error as? DecodingError else {
+            return .init(kind: .custom(description: String(describing: error)), codingPath: codingPath,
+                         underlyingError: .init(description: String(describing: error)))
+        }
+        func path(_ context: DecodingError.Context) -> CodingPath? {
+            guard !context.codingPath.isEmpty else { return codingPath }
+            return CodingPath(context.codingPath.map { key -> CodingPath.Component in
+                if let intValue = key.intValue, key.stringValue == "Index \(intValue)" {
+                    return .index(intValue)
+                } else if let intValue = key.intValue, key.stringValue == "\(intValue)" {
+                    return .integerKey(intValue)
+                }
+                return .stringKey(key.stringValue)
+            })
+        }
+        switch decodingError {
+        case .typeMismatch(let type, let context):
+            return .init(kind: .typeMismatch(expectedTypeDescription: "\(type)", actualValueDescription: "an incompatible value"),
+                         codingPath: path(context), debugDescription: context.debugDescription)
+        case .valueNotFound(let type, let context):
+            return .init(kind: .valueNotFound(expectedTypeDescription: "\(type)"),
+                         codingPath: path(context), debugDescription: context.debugDescription)
+        case .keyNotFound(let key, let context):
+            let component: CodingPath.Component = key.intValue.map { .integerKey($0) } ?? .stringKey(key.stringValue)
+            return .init(kind: .keyNotFound(expectedKey: component),
+                         codingPath: path(context), debugDescription: context.debugDescription)
+        case .dataCorrupted(let context):
+            return .init(kind: .dataCorrupted, codingPath: path(context), debugDescription: context.debugDescription)
+        @unknown default:
+            return .init(kind: .custom(description: String(describing: decodingError)), codingPath: codingPath)
+        }
+    }
+}
+#endif

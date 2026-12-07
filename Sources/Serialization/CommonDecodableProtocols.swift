@@ -64,7 +64,8 @@ public protocol CommonDecodingVisitor: DecodingBoolVisitor, DecodingNumberVisito
     func visitNone() throws(CodingError.Decoding) -> DecodedValue
 }
 
-// TODO: Traditional Decodable support
+// Traditional `Decodable` support: see the `@_disfavoredOverload decode<D: Decodable>` default on
+// `CommonDecoder`, which routes through `decodeAny` and `AdaptorDecoder`.
 
 /// A type that can decode values based on "common" data types from a native format
 ///  into in-memory representations.
@@ -75,7 +76,7 @@ public protocol CommonDecoder: ~Escapable {
     associatedtype ArrayDecoder: CommonArrayDecoder & ~Escapable
     associatedtype FieldDecoder: CommonFieldDecoder & ~Escapable
     
-    // TODO: This overload is a workaround for the inability for decoder to dynamically cast particular Copyable types to T: CommonDecodable & ~Copyable. It has a default implementation that calls into the normal ~Copyable path.
+    // NOTE: This overload is a workaround for the inability for decoder to dynamically cast particular Copyable types to T: CommonDecodable & ~Copyable. It has a default implementation that calls into the normal ~Copyable path.
     @_lifetime(self: copy self)
     mutating func decode<T: CommonDecodable>(_: T.Type) throws(CodingError.Decoding) -> T
     
@@ -163,8 +164,9 @@ public protocol CommonDecoder: ~Escapable {
     @_lifetime(self: copy self)
     mutating func decodeOptional(_ closure: (inout Self) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding)
     
-    // TODO: Require this, or just have `decodeAny` throw?
-    var supportsDecodeAny: Bool { get }
+    // NOTE: Open API question: keep this requirement, or drop it and let `decodeAny` throw
+    // `unsupportedType` (as its default implementation already does)?
+var supportsDecodeAny: Bool { get }
     
     @_lifetime(self: copy self)
     mutating func decodeAny<V: CommonDecodingVisitor>(_ visitor: V) throws(CodingError.Decoding) -> V.DecodedValue
@@ -555,8 +557,7 @@ public extension CommonDecoder where Self: ~Escapable {
         do {
             return try D(from: decoder)
         } catch {
-            // TODO: Wrap error better.
-            throw CodingError.unsupportedDecodingType("Failed to decode \(D.self): \(error)")
+            throw CodingError.Decoding.wrapping(error, at: self.codingPath)
         }
     }
 }

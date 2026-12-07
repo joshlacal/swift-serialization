@@ -28,8 +28,9 @@ public struct Exclusive<T: ~Copyable>: ~Copyable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Exclusive where T: ~Copyable {
-    // TODO: Tried @_transparent, but it crashes the compiler?
-    @_alwaysEmitIntoClient
+    // NOTE: `@_transparent` would be preferable, but crashed the compiler when tried. Open question:
+    // retry on a newer toolchain.
+@_alwaysEmitIntoClient
     public consuming func take() -> T {
         value
     }
