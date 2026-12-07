@@ -111,7 +111,8 @@ extension JSONError {
     func at(_ path: CodingPath) -> CodingError.Decoding {
         let (description, location) = Self.extractJSONErrorInfo(from: self)
         
-        // TODO: Fix underlyingError
+        // NOTE: underlyingError stays nil: CodingError.Underlying is description-only and the JSONError's description
+        // and source location are already carried by debugDescription/sourceLocation. Open question: populate it anyway?
         return CodingError.dataCorrupted(at: path, debugDescription: description, underlyingError: nil, sourceLocation: location)
     }
     
@@ -119,7 +120,7 @@ extension JSONError {
     func at(_ path: CodingPath, encodingValueDescription: String) -> CodingError.Encoding {
         let (description, _) = Self.extractJSONErrorInfo(from: self)
         
-        // TODO: Fix underlyingError
+        // NOTE: CodingError._Encoding has no underlyingError slot; the JSONError is conveyed only via debugDescription.
         return CodingError._Encoding.init(kind: .invalidValue(valueDescription: encodingValueDescription), codingPath: path, debugDescription: description)
     }
     

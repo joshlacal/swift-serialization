@@ -38,7 +38,7 @@ extension JSONDecodableWithContext where Self: ~Copyable, JSONDecodingContext: C
     }
 }
 
-// TODO: Generalize for non-JSON?
+// NOTE: JSON-specific today; open question whether this belongs in the format-agnostic Common protocols.
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONFieldDecoder: CommonFieldDecoder & ~Escapable {
     @inlinable
@@ -303,7 +303,7 @@ public protocol JSONDecoderProtocol: CommonDecoder & ~Escapable where
         _ closure: (inout Self) throws(CodingError.Decoding) -> T
     ) -> Result<T, CodingError.Decoding>
     
-    // TODO: Reconsider whether this is necessary. For this to work, both the `JSONDecodable & CommonDecodable` and `CommonDecodable` overloads need to be in the SAME place (as requirements, and on the concrete type). It doesn't work if the former is in an extension on just `JSONDecoderProtocol` alone.
+    // NOTE: Kept deliberately. For this to work, both the `JSONDecodable & CommonDecodable` and `CommonDecodable` overloads need to be in the SAME place (as requirements, and on the concrete type). It doesn't work if the former is in an extension on just `JSONDecoderProtocol` alone.
     @_lifetime(self: copy self)
     mutating func decode<T: JSONDecodable & ~Copyable>(_ type: T.Type) throws(CodingError.Decoding) -> T
     
@@ -385,7 +385,7 @@ public protocol JSONDecodingVisitor: DecodingBoolVisitor, DecodingNumberVisitor,
     @_lifetime(decoder: copy decoder)
     func visit(decoder: inout some JSONArrayDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue
 
-    // TODO: Should these be in a JSON-specific refinement of DecodingNumberVisitor?
+    // NOTE: open API question: should these live in a JSON-specific refinement of DecodingNumberVisitor?
     var prefersArbitraryPrecisionNumbers: Bool { get }
     func visitArbitraryPrecisionNumber(_ span: UTF8Span) throws(CodingError.Decoding) -> DecodedValue
     func visitArbitraryPrecisionNumber(_ string: String) throws(CodingError.Decoding) -> DecodedValue
@@ -602,14 +602,14 @@ extension InlineArray: JSONDecodable where Element: JSONDecodable & ~Copyable {
                 var total = 0
                 try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
                     total &+= 1
-                    // TODO: Error.
-                    guard total <= Self.count else { throw CodingError.dataCorrupted() }
+                    guard total <= Self.count else {
+                        throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(Self.count) elements for InlineArray<\(Self.count), \(Element.self)> but found more")
+                    }
                     let element = try elementDecoder.decode(Element.self)
                     outputSpan.append(element)
                 }
                 guard total == Self.count else {
-                    // TODO: Error.
-                    throw CodingError.dataCorrupted()
+                    throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(Self.count) elements for InlineArray<\(Self.count), \(Element.self)> but found \(total)")
                 }
             }
         })
@@ -643,7 +643,7 @@ extension PartialRangeUpTo: JSONDecodable where Bound: JSONDecodable {
     }
 }
 
-// TODO: Etc.
+// NOTE: ClosedRange / PartialRangeFrom / PartialRangeThrough conformances are not provided yet.
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
@@ -653,7 +653,8 @@ public struct JSONSafeStringKey {
     @inline(__always)
     @_alwaysEmitIntoClient
     init(_ string: StaticString) {
-        // TODO: The idea was that this would be constant-folded at compile time for any given string, but it appears to stop working after 9 characters in lenght.
+        // NOTE: An unescaped-quote check was meant to constant-fold per literal but stops folding beyond ~9 characters,
+        // so it is disabled. Keys must therefore be JSON-safe by construction (callers pass generated literals).
 //        if Self.containsUnescapedQuote(string) {
 //            preconditionFailure("Unsafe JSON key")
 //        }

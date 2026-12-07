@@ -40,7 +40,7 @@ public struct NewJSONDecoder {
         }
         
         @usableFromInline
-        var assumesTopLevelDictionary = false // TODO: Unimplemented
+        var assumesTopLevelDictionary = false // NOTE: Not implemented; setting it has no effect. Open question: implement brace-less top-level objects or remove the option.
         @usableFromInline
         internal var nonConformingFloatDecodingStrategy: NonConformingFloatDecodingStrategy
         
@@ -55,7 +55,8 @@ public struct NewJSONDecoder {
         self.options = options
     }
     
-    // TODO: RawSpan-taking functions need to detect Unicode encoding (including BOM) and convert to UTF-8, if necessary.
+    // NOTE: RawSpan input is assumed to be UTF-8 (invalid UTF-8 is rejected). UTF-16/32 and BOM detection are not
+    // implemented. Open question: transcode non-UTF-8 input or keep rejecting it?
     @inlinable
     internal func _decode<T: JSONDecodable & ~Copyable>(_ type: T.Type, from bytes: RawSpan, closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         var node = JSONParserDecoder.CodingPathNode.root
@@ -163,24 +164,13 @@ extension Double : PrevalidatedJSONNumberBufferConvertible {
     @usableFromInline
     init?(prevalidatedBuffer buffer: borrowing RawSpan) {
         let decodedValue = buffer.withUnsafeBytes { buff -> Double? in
-            // TODO: Trying to diagnose why floating point parsing is failing w
-//            if let str = String._tryFromUTF8(buff.bindMemory(to: UInt8.self)) {
-//                print("Parsing: \(str) from baseAddress \(buff.baseAddress!)")
-//            }
-            
+            guard let base = buff.baseAddress else { return nil }
             var endPtr: UnsafeMutablePointer<CChar>? = nil
-            let decodedValue = strtod(buff.baseAddress!, &endPtr)
-            if let endPtr {
-                if buff.baseAddress!.advanced(by: buff.count) == endPtr {
-                    return decodedValue
-                }
-//                else {
-//                    print("Got value: \(decodedValue) but failing prevalidatedBuffer because of bad pointer. Expected \(buff.baseAddress!.advanced(by: buff.count)) vs \(endPtr)")
-//                }
-                return nil
-            } else {
-                return nil
+            let decodedValue = strtod(base, &endPtr)
+            if let endPtr, base.advanced(by: buff.count) == endPtr {
+                return decodedValue
             }
+            return nil
         }
         guard let decodedValue else { return nil }
         self = decodedValue
@@ -202,9 +192,10 @@ extension Float : PrevalidatedJSONNumberBufferConvertible {
     @usableFromInline
     init?(prevalidatedBuffer buffer: RawSpan) {
         let decodedValue = buffer.withUnsafeBytes { buff -> Float? in
+            guard let base = buff.baseAddress else { return nil }
             var endPtr: UnsafeMutablePointer<CChar>? = nil
-            let decodedValue = strtof(buff.baseAddress!, &endPtr)
-            if let endPtr, buff.baseAddress!.advanced(by: buff.count) == endPtr {
+            let decodedValue = strtof(base, &endPtr)
+            if let endPtr, base.advanced(by: buff.count) == endPtr {
                 return decodedValue
             } else {
                 return nil

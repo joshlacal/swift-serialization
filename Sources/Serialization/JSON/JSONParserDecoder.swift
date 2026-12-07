@@ -30,7 +30,7 @@ internal import CollectionsInternal
 internal import BasicContainers
 #endif
 
-// TODO: EMBEDDED: Don't use the `final class` Internals type for Embedded only. We shouldn't have the same typed-throws overhead there anyway.
+// NOTE: Embedded Swift: open question whether to avoid any `final class` internals there, since Embedded does not pay the same typed-throws overhead. No class-based internals exist in this file today.
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
@@ -144,7 +144,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 }
                 self.parserState.copyRelevantState(from: valueDecoder.state)
                 
-                // TODO: What about EOF for assumed dictionary contents.
+                // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
                 let next = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
                 switch next {
                 case ._comma:
@@ -184,7 +184,10 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 var foundCloseBrace = false
                 while !foundCloseBrace {
                     guard foundQuote else {
-                        throw .json(JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: parserState.reader.peek()!, location: parserState.reader.sourceLocation))
+                        guard let byte = parserState.reader.peek() else {
+                            throw .json(JSONError.unexpectedEndOfFile)
+                        }
+                        throw .json(JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: byte, location: parserState.reader.sourceLocation))
                     }
                     parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
                     
@@ -211,7 +214,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                     }
                     self.parserState.copyRelevantState(from: valueDecoder.state)
                     
-                    // TODO: What about EOF for assumed dictionary contents.
+                    // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
                     let next = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
                     switch next {
                     case ._comma:
@@ -220,7 +223,10 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                         switch try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError {
                         case ._quote: foundQuote = true
                         case ._closebrace: foundCloseBrace = true
-                        default: break
+                        // Anything else after a comma is not a key; previously `foundQuote`
+                        // stayed true from the prior key and the stray byte was consumed as
+                        // an open quote (e.g. `{"a":1,x":2}` was accepted).
+                        default: foundQuote = false
                         }
                     case ._closebrace:
                         foundCloseBrace = true
@@ -238,7 +244,8 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
         
-        // TODO: Take care of all this code duplication here and above--without sacrificing performance.
+        // NOTE: decodeKey/decodeEachField/decodeEachKeyAndValue intentionally duplicate the member loop so each stays a
+        // single specialised loop; open question: can a shared @inline(__always) helper match their performance?
         @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeEachKeyAndValue(_ closure: (String, inout ValueDecoder) throws(CodingError.Decoding) -> Bool) throws(CodingError.Decoding) {
@@ -246,7 +253,8 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 // The dictionary could be empty.
                 let nextChar = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
                 if nextChar == ._closebrace {
-                    // TODO: Can we support multiple flattens? When if the first invocation got everything and stopped on the close brace, the second one saw the close brace and consumed it, and then the third one sees data outside the object?
+                    // NOTE: Repeated "flatten" passes over one object are unsupported: a second pass that sees `}` returns here
+                    // without consuming it. Open question: should a third pass be detected and rejected explicitly?
                     return
                 }
                 
@@ -256,7 +264,10 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 var foundCloseBrace = false
                 while !foundCloseBrace {
                     guard foundQuote else {
-                        throw .json(JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: parserState.reader.peek()!, location: parserState.reader.sourceLocation))
+                        guard let byte = parserState.reader.peek() else {
+                            throw .json(JSONError.unexpectedEndOfFile)
+                        }
+                        throw .json(JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: byte, location: parserState.reader.sourceLocation))
                     }
                     parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
                     
@@ -289,7 +300,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                     }
                     self.parserState.copyRelevantState(from: valueDecoder.state)
                     
-                    // TODO: What about EOF for assumed dictionary contents.
+                    // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
                     let next = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
                     switch next {
                     case ._comma:
@@ -298,7 +309,10 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                         switch try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError {
                         case ._quote: foundQuote = true
                         case ._closebrace: foundCloseBrace = true
-                        default: break
+                        // Anything else after a comma is not a key; previously `foundQuote`
+                        // stayed true from the prior key and the stray byte was consumed as
+                        // an open quote (e.g. `{"a":1,x":2}` was accepted).
+                        default: foundQuote = false
                         }
                     case ._closebrace:
                         foundCloseBrace = true
@@ -338,6 +352,20 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             return result
         }
 
+        /// Looks ahead in the remaining fields of the current object for `key` and, if
+        /// found, decodes its value with `valueDecoderClosure`. The read cursor is always
+        /// restored to where it was on entry, whether the key is found, missing, or an
+        /// error is thrown, so the caller decodes the whole object afterwards as usual.
+        ///
+        /// - Duplicate keys: the FIRST occurrence of `key` wins. This matches the
+        ///   first-match-wins behaviour of the other keyed decoding paths.
+        /// - Validation contract: values of fields *before* the match are skipped with
+        ///   the non-validating `fastSkipValue` (structure and string boundaries only; no
+        ///   number grammar, escape, control-character or UTF-8 checks). That is only
+        ///   sound because the cursor is reset and the caller MUST then re-decode the
+        ///   object through a validating path, which rejects any malformed bytes that
+        ///   were skipped here. Callers must not treat a successful `peekField` as proof
+        ///   that the object is well-formed.
         @inlinable
         @_lifetime(self: copy self)
         public mutating func peekField<T: ~Copyable>(
@@ -385,7 +413,8 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                             case .span(let span):
                                 matched = span.span.withUnsafeBufferPointer { buff in
                                     guard buff.count == keyLen else { return false }
-                                    return memcmp(buff.baseAddress!, key.utf8Start, keyLen) == 0
+                                    guard let base = buff.baseAddress else { return keyLen == 0 }
+                                    return memcmp(base, key.utf8Start, keyLen) == 0
                                 }
                             case .string(let s, _):
                                 matched = (s == key.description)
@@ -482,7 +511,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
         
-        // TODO: Only testing this because the above don't appear to inline like I want.
+        // NOTE: StaticString overload exists because the generic `matches(_: some DecodingField)` did not reliably inline.
         @_alwaysEmitIntoClient
         public func matches(_ key: StaticString) -> Bool {
             switch string {
@@ -491,7 +520,8 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                     guard key.utf8CodeUnitCount == buff.count else {
                         return false
                     }
-                    return memcmp(key.utf8Start, buff.baseAddress!, key.utf8CodeUnitCount) == 0
+                    guard let base = buff.baseAddress else { return buff.count == 0 }
+                    return memcmp(key.utf8Start, base, key.utf8CodeUnitCount) == 0
                 }
             case .string(let string, _):
                 return key.description == string
@@ -643,7 +673,8 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             var decoder: ArrayDecoder
             do throws(JSONError) { decoder = try ArrayDecoder(parserState: self.state, midContainer: self.midContainer) } catch { throw .json(error) }
             let result = try closure(&decoder) ^^ .decodingError
-            // TODO: Test if not all elements parsed.
+            // Elements the closure did not consume are drained and validated by `_finish()`
+            // (covered by DecoderHardeningTests.unconsumedArrayElements).
             try decoder._finish() ^^ .decodingError
             self.state.copyRelevantState(from: decoder.innerParser.state)
             return result
@@ -799,7 +830,6 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         state.reader.moveReaderIndex(forwardBy: 1) // consume colon
     }
     
-    // TODO: See below on [Element] decoder for relevant comments.
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode<Key: CodingStringKeyRepresentable, Value: JSONDecodable>(_: [Key:Value].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Key:Value] {
@@ -815,7 +845,9 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 result.reserveCapacity(sizeHint)
             }
             
-            // TODO: Append to codingpath.
+            // NOTE: values decoded on this fast path do not push their key onto the coding path, so errors report the
+            
+            // enclosing container's path. Open question: is a per-element coding-path push acceptable on this hot path?
             
             repeat {
                 let parsed = try state.reader.parsedStringContentAndTrailingQuote()
@@ -1260,11 +1292,12 @@ extension JSONParserDecoder {
         do throws(_JSONDecodingError) {
             _ = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
             let start = state.reader.readOffset
-            let (_, _) = state.reader.skipNumber()
+            let (_, containsExponent) = state.reader.skipNumber()
             let end = state.reader.readOffset
             guard end > start else {
                 throw .decoding(state.decodingError(expectedTypeDescription: "number"))
             }
+            try state.reader.validateSkippedNumber(from: start, to: end, containsExponent: containsExponent) ^^ .jsonError
             let span = state.reader.bytes.extracting(unchecked: start..<end)
             let utf8Span = UTF8Span(unchecked: .init(_bytes: span), isKnownASCII: true)
             return .init(extendedPrecisionRepresentation: String(copying: utf8Span))
@@ -1311,7 +1344,6 @@ extension JSONParserDecoder {
                 try visitor.visit(decoder: &dictDecoder)
             }
         }
-        // TODO: Add coding path
         do throws(_JSONDecodingError) {
             let byte = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
             let result: V.DecodedValue
@@ -1336,9 +1368,9 @@ extension JSONParserDecoder {
                 result = try state.decodeUnhintedNumber(visitor, isNegative: true) ^^ .decodingError
             case _asciiNumbers:
                 result = try state.decodeUnhintedNumber(visitor, isNegative: false) ^^ .decodingError
-            case ._space, ._return, ._newline, ._tab:
-                fatalError("Expected that all white space is consumed")
             default:
+                // Whitespace cannot reach here (consumeWhitespaceAndPeek skips it); any other
+                // byte is not a valid start of a JSON value.
                 throw .json(JSONError.unexpectedCharacter(ascii: byte, location: state.reader.sourceLocation))
             }
             return result
@@ -1544,6 +1576,8 @@ extension UnsafeMutablePointer<JSONParserDecoder.CodingPathNode> {
     @inline(__always)
     mutating func unwindToParent() {
         switch self.pointee {
+        // Invariant: every unwind is paired with a prior push of an array/dictionary node by
+        // this module; callers cannot construct an unbalanced path from input.
         case .root: fatalError("Can't unwind coding path past root")
         case .array(_, parent: let ptr): self = ptr
         case .dictionary(_, parent: let ptr): self = ptr
@@ -1558,7 +1592,8 @@ extension JSONParserDecoder {
     enum CodingPathNode {
         case root
         case array(Int, parent: UnsafeMutablePointer<CodingPathNode>)
-        // TODO: If/when we can make CodingPathNode: ~Escapable, I believe we can have `.dictionary` contain a `String` instead of a UTF8Span, which will avoid the cost of BOTH retain/release AND `.utf8Span`.
+        // NOTE: If CodingPathNode can become ~Escapable, `.dictionary` could hold the key bytes as a borrowed span and avoid
+        // retain/release when materialising coding paths. Blocked on language support.
         case dictionary(UnsafeRawBufferPointer, parent: UnsafeMutablePointer<CodingPathNode>)
         // We could consider a "simpleDictionaryKey" case that tracks our knowledge of whether the string had escapes or not. However optimizing the CPU time of constructing the coding path is not paramount right now.
         
@@ -1578,6 +1613,7 @@ extension JSONParserDecoder {
         @inline(__always)
         mutating func setDictionaryKey(_ key: UnsafeRawBufferPointer) {
             guard case .dictionary(_, let parent) = self else {
+                // Invariant: only called on a node this module just created with newDictionaryNode.
                 preconditionFailure("Wrong node type")
             }
             self = .dictionary(key, parent: parent)
@@ -1587,6 +1623,7 @@ extension JSONParserDecoder {
         @inline(__always)
         mutating func incrementArrayIndex() {
             guard case .array(let idx, let parent) = self else {
+                // Invariant: only called on a node this module just created with newArrayNode.
                 preconditionFailure("Wrong node type")
             }
             self = .array(idx + 1, parent: parent)
@@ -1686,7 +1723,9 @@ extension JSONParserDecoder: CommonDecoder {
                 result.reserveCapacity(sizeHint)
             }
             
-            // TODO: Append to codingpath.
+            // NOTE: values decoded on this fast path do not push their key onto the coding path, so errors report the
+            
+            // enclosing container's path. Open question: is a per-element coding-path push acceptable on this hot path?
             
             repeat {
                 let parsed = try state.reader.parsedStringContentAndTrailingQuote()
@@ -1727,7 +1766,8 @@ extension JSONParserDecoder: CommonDecoder {
                 result.reserveCapacity(sizeHint)
             }
             
-            // TODO: Append to CodingPath
+            // NOTE: elements decoded on this fast path do not push their index onto the coding path (see the dictionary
+            // fast path above for the open question).
             
             repeat {
                 let value = try self.decode(Element.self) ^^ .decodingError
@@ -1757,21 +1797,19 @@ extension JSONParserDecoder: CommonDecoder {
         }
         
         @_lifetime(self: copy self)
-        mutating func finish() throws(JSONError) {
-            do {
-                // TODO: Meh? This check presumes that the client has already processed all the bytes. What is the right thing to do if they don't.
-                while !foundCloseBracket {
-                    _ = try self.next()
-                }
-                state.reader.moveReaderIndex(forwardBy: 1) // Consume close bracket.
-            } catch {
-                fatalError("TODO: Error types are confusing here")
+        mutating func finish() throws(CodingError.Decoding) {
+            // If the visitor stopped early, drain (and validate) the remaining elements so
+            // the reader ends up just past the close bracket. Malformed or non-byte
+            // elements surface as thrown decoding errors.
+            while !foundCloseBracket {
+                _ = try self.next()
             }
+            state.reader.moveReaderIndex(forwardBy: 1) // Consume close bracket.
         }
         
         @_lifetime(self: copy self)
         mutating func next() throws(CodingError.Decoding) -> UInt8? {
-            do {
+            do throws(JSONError) {
                 guard !foundCloseBracket else { return nil }
                 
                 switch try state.reader.consumeWhitespaceAndPeek() {
@@ -1784,6 +1822,9 @@ extension JSONParserDecoder: CommonDecoder {
                         foundCloseBracket = true
                         return nil
                     }
+                case let byte where first == false:
+                    // Elements after the first must be preceded by a comma (`[7 8]` is invalid).
+                    throw JSONError.unexpectedCharacter(context: "in array", ascii: byte, location: state.reader.sourceLocation)
                 default:
                     break
                 }
@@ -1822,19 +1863,26 @@ extension JSONParserDecoder: CommonDecoder {
         
         mutating func finish() throws(JSONError) {
             if !foundCloseQuote {
-                while state.reader.peek() != ._quote {
+                while true {
+                    guard let byte = state.reader.peek() else {
+                        // Unterminated string: previously this spun forever at EOF.
+                        throw .unexpectedEndOfFile
+                    }
+                    if byte == ._quote { break }
                     state.reader.moveReaderIndex(forwardBy: 1)
                 }
                 state.reader.moveReaderIndex(forwardBy: 1) // Skip end quote.
+                foundCloseQuote = true
             }
         }
     }
     
     @_lifetime(self: copy self)
     public mutating func decodeBytes<V: DecodingBytesVisitor>(visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
-        // TODO: Add codingPath to visitor errors.
+        // NOTE: errors thrown by the bytes visitor itself are rethrown as-is (without this decoder's coding path).
         do throws(_JSONDecodingError) {
-            // TODO: Respect data decoding options?
+            // NOTE: NewJSONDecoder.Options has no data-decoding strategy; strings are always base64 and arrays are byte
+            // lists. Open question: add a configurable strategy?
             let byte = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
             switch byte {
             case ._quote:
@@ -1848,7 +1896,7 @@ extension JSONParserDecoder: CommonDecoder {
                 state.reader.moveReaderIndex(forwardBy: 1) // consume open bracket
                 var iterator = JSONBytesArrayIterator(state: state)
                 let result = try visitor.visitBytes(&iterator) ^^ .decodingError
-                try iterator.finish() ^^ .jsonError
+                try iterator.finish() ^^ .decodingError
                 self.state.copyRelevantState(from: iterator.state)
                 return result
             default:
@@ -1894,9 +1942,9 @@ extension JSONParserDecoder: CommonDecoder {
                 result = try state.decodeUnhintedNumberCommon(visitor, isNegative: true) ^^ .decodingError
             case _asciiNumbers:
                 result = try state.decodeUnhintedNumberCommon(visitor, isNegative: false) ^^ .decodingError
-            case ._space, ._return, ._newline, ._tab:
-                fatalError("Expected that all white space is consumed")
             default:
+                // Whitespace cannot reach here (consumeWhitespaceAndPeek skips it); any other
+                // byte is not a valid start of a JSON value.
                 throw .json(JSONError.unexpectedCharacter(ascii: byte, location: state.reader.sourceLocation))
             }
             return result
@@ -1937,7 +1985,8 @@ extension JSONParserDecoder.StructDecoder: CommonStructDecoder {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
-    // TODO: No wrong. Needs to limit to strings!
+    // NOTE: KeyDecoder is the full JSONParserDecoder, so a key decoder could ask for a non-string; JSON object keys are
+    // always strings here because the parser only hands it a quoted key. Open question: a dedicated string-only key decoder type.
     public typealias KeyDecoder = JSONParserDecoder
     
     @_lifetime(self: copy self)
@@ -1977,7 +2026,7 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
                 }
                 self.parserState.copyRelevantState(from: decoder.state)
                 
-                // TODO: What about EOF for assumed dictionary contents.
+                // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
                 let next = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
                 switch next {
                 case ._comma:
@@ -2038,7 +2087,7 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
             }
             self.parserState.copyRelevantState(from: decoder.state)
             
-            // TODO: What about EOF for assumed dictionary contents.
+            // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
             let next = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
             switch next {
             case ._comma:

@@ -210,8 +210,13 @@ extension JSONParserDecoder {
             // Check if the visitor wants arbitrary precision numbers
             if visitor.prefersArbitraryPrecisionNumbers {
                 let start = reader.readOffset
-                let (_, _) = reader.skipNumber()
+                let (_, containsExponent) = reader.skipNumber()
                 let end = reader.readOffset
+                do throws(JSONError) {
+                    try reader.validateSkippedNumber(from: start, to: end, containsExponent: containsExponent)
+                } catch {
+                    throw error.at(self.codingPath)
+                }
                 
                 let numberSpan = reader.bytes.extracting(unchecked: start..<end)
                 let utf8Span = UTF8Span(unchecked: .init(_bytes: numberSpan), isKnownASCII: true)
@@ -254,7 +259,18 @@ extension JSONParserDecoder {
         mutating func skipValue() throws(CodingError.Decoding) {
             do throws(JSONError) {
                 let remainingDepth = max(1, JSONParserDecoder.maximumRecursionDepth - self.depth)
-                _ = try reader.validateAndSkipValue(maxDepth: remainingDepth, allowTrailingCommas: true)
+                // NewJSONDecoder has no trailing-comma option: every decoding path
+                // (prepareForArrayElement, prepareForDictKey, decodeEachField, ...) accepts a
+                // single trailing comma, as upstream swift-foundation does. Skipped values use
+                // the identical grammar so that ignoring a field never changes whether a
+                // document is accepted. Everything else (leading/double commas, numbers,
+                // escapes, control characters, UTF-8) is validated strictly.
+                _ = try reader.consumeWhitespaceAndPeek()
+                let start = reader.readOffset
+                let allASCII = try reader.validateAndSkipValue(maxDepth: remainingDepth, allowTrailingCommas: true)
+                if !allASCII && !reader.utf8Validated {
+                    try reader.validateUTF8(from: start, to: reader.readOffset)
+                }
             } catch {
                 throw error.at(self.codingPath)
             }
@@ -589,7 +605,10 @@ extension JSONParserDecoder {
                     return 0
                 }
                 self.moveReaderIndex(forwardBy: badOffset)
-                return JSONError.unexpectedCharacter(context: "in expected \(typeDescriptor) value", ascii: self.peek()!, location: sourceLocation)
+                guard let badByte = self.peek() else {
+                    return JSONError.unexpectedEndOfFile
+                }
+                return JSONError.unexpectedCharacter(context: "in expected \(typeDescriptor) value", ascii: badByte, location: sourceLocation)
             }
             
             @inlinable
@@ -638,8 +657,11 @@ extension JSONParserDecoder {
                 case UInt8(ascii: "f"):
                     try readExpectedString("alse", typeDescriptor: "boolean")
                     return false
-                default:
-                    preconditionFailure("Expected to have `t` or `f` as first character")
+                case nil:
+                    throw JSONError.unexpectedEndOfFile
+                case let byte?:
+                    // Callers dispatch on `t`/`f` first; throw rather than trap if one does not.
+                    throw JSONError.unexpectedCharacter(context: "in expected boolean value", ascii: byte, location: sourceLocation(atOffset: -1))
                 }
             }
 
@@ -1556,7 +1578,11 @@ extension JSONParserDecoder {
                         throw JSONError.numberIsNotRepresentableInSwift(parsed: String._tryFromUTF8(numberBuffer) ?? "bad string")
                     }
                 }
-                throw Self.validateNumber(from: numberBuffer.extracting(unchecked: digitsStartOffset..<numberBuffer.byteCount), fullSource: originalSource, expectingFailure: true)!
+                // The platform parser rejected a buffer that passed prevalidation. Report the
+                // precise grammar error if there is one, otherwise a typed "not representable"
+                // error -- never trap on input bytes.
+                throw Self.validateNumber(from: numberBuffer.extracting(unchecked: digitsStartOffset..<numberBuffer.byteCount), fullSource: originalSource, expectingFailure: false)
+                    ?? JSONError.numberIsNotRepresentableInSwift(parsed: String._tryFromUTF8(numberBuffer) ?? "bad string")
             }
 
             static func validateLeadingZero(in jsonBytes: borrowing RawSpan, fullSource: borrowing RawSpan) throws(JSONError) {
@@ -1578,6 +1604,8 @@ extension JSONParserDecoder {
                 from jsonBytes: borrowing RawSpan, hasExponent: Bool, fullSource: borrowing RawSpan
             ) throws(JSONError) -> Int {
                 guard !jsonBytes.isEmpty else {
+                    // Invariant: only called from the float slow path after parseFloatingPoint
+                    // consumed at least one digit, so the buffer is never empty.
                     preconditionFailure("Why was this function called, if there is no 0...9 or -")
                 }
                 let firstDigitOffset: Int
@@ -1601,6 +1629,8 @@ extension JSONParserDecoder {
                     }
                     firstDigitOffset = 1
                 default:
+                    // Invariant: parseFloatingPoint already rejected any first byte other than
+                    // `-` or a digit before reaching this slow path.
                     preconditionFailure("Why was this function called, if there is no 0...9 or -")
                 }
 
@@ -1684,6 +1714,8 @@ extension JSONParserDecoder {
                     offset &+= 1
                 }
                 
+                // Invariant (debug aid): `expectingFailure: true` is only passed by callers that
+                // have already proven the buffer invalid; no input-reachable caller passes it.
                 if expectingFailure {
                     if digitsSinceControlChar > 0 {
                         preconditionFailure("Invalid number expected in \(#function). Input code unit buffer contained valid input.")
@@ -1695,18 +1727,35 @@ extension JSONParserDecoder {
                 return nil
             }
 
+            /// Outlined: strictly validates `bytes[start..<end]` (as delimited by `skipNumber()`)
+            /// against the RFC 8259 number grammar. `skipNumber()` itself is deliberately lax
+            /// (it accepts e.g. `1e`, `--1`, `1.e5`), so any path that hands the raw digits to a
+            /// caller must validate them first.
+            @usableFromInline
+            @inline(never)
+            func validateSkippedNumber(from start: Int, to end: Int, containsExponent: Bool) throws(JSONError) {
+                let numberBytes = bytes.extracting(unchecked: start..<end)
+                let source = bytes.extracting(unchecked: start..<endOffset)
+                let digitsStart = try Self.prevalidateJSONNumber(from: numberBytes, hasExponent: containsExponent, fullSource: source)
+                if let error = Self.validateNumber(from: numberBytes.extracting(unchecked: digitsStart..<numberBytes.byteCount), fullSource: source, expectingFailure: false) {
+                    throw error
+                }
+            }
+
             @discardableResult
             @inlinable
             @_lifetime(self: copy self)
             mutating func skipNumber() -> (containsDecimal: Bool, containsExponent: Bool) {
-                guard let ascii = read() else {
-                    preconditionFailure("Why was this function called, if there is no 0...9 or -")
+                // If the next byte cannot start a number, consume nothing; callers detect this
+                // via an unchanged readOffset (e.g. `decodeNumber()` on `"abc"` or `true`).
+                guard let ascii = peek() else {
+                    return (false, false)
                 }
                 switch ascii {
                 case _asciiNumbers, UInt8(ascii: "-"):
-                    break
+                    moveReaderIndex(forwardBy: 1)
                 default:
-                    preconditionFailure("Why was this function called, if there is no 0...9 or -")
+                    return (false, false)
                 }
                 
                 var containsDecimal = false
@@ -2219,6 +2268,20 @@ extension JSONParserDecoder {
                     default:
                         moveReaderIndex(forwardBy: 1)
                     }
+                }
+            }
+
+            /// Outlined slow path: validates that `bytes[start..<end]` is well-formed UTF-8.
+            /// Only called when a strict skip saw non-ASCII bytes and the input was not
+            /// already UTF-8-validated, so the all-ASCII fast path never pays for it.
+            @usableFromInline
+            @inline(never)
+            func validateUTF8(from start: Int, to end: Int) throws(JSONError) {
+                let slice = Span<UInt8>(_bytes: bytes.extracting(unchecked: start..<end))
+                do {
+                    _ = try UTF8Span(validating: slice)
+                } catch {
+                    throw JSONError.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: start &+ error.byteOffsets.lowerBound, in: bytes))
                 }
             }
 
