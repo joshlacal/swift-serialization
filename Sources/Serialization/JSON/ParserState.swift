@@ -77,14 +77,6 @@ extension JSONParserDecoder {
             self.depth = state.depth
         }
         
-        @inlinable
-        @_lifetime(self: copy self)
-        mutating func skipString() throws(JSONError) {
-            reader.moveReaderIndex(forwardBy: 1) // consume start quote.
-            try reader.skipUTF8StringTillNextUnescapedQuote()
-            reader.moveReaderIndex(forwardBy: 1) // consume end quote.
-        }
-        
         @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Int.Type) throws(CodingError.Decoding) -> Int { try decode() }
         @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Int8.Type) throws(CodingError.Decoding) -> Int8 { try decode() }
         @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Int16.Type) throws(CodingError.Decoding) -> Int16 { try decode() }
@@ -1540,8 +1532,17 @@ extension JSONParserDecoder {
                 endIndex: Int,
                 hasExponent: Bool
             ) throws(JSONError) -> Result {
-                if endIndex == endOffset {
-                    let numberLength = endIndex &- startIndex
+                let numberLength = endIndex &- startIndex
+                let sourceSpan = bytes.extracting(unchecked: startIndex..<endIndex)
+                if numberLength < 64 {
+                    var stackBuffer = InlineArray<64, UInt8>(repeating: 0)
+                    for i in 0..<numberLength {
+                        stackBuffer[i] = sourceSpan._loadByteUnchecked(i)
+                    }
+                    // stackBuffer[numberLength] is guaranteed 0 (NUL-terminated for C-locale strtod_l/strtof_l).
+                    let nullTerminatedSpan = stackBuffer.span.bytes.extracting(first: numberLength)
+                    return try Self.parseFloatingPointFromBuffer(nullTerminatedSpan, hasExponent: hasExponent, originalSource: bytes)
+                } else {
                     let nullTerminatedBuffer = UnsafeMutableRawBufferPointer.allocate(
                         byteCount: numberLength + 1,
                         alignment: 1
@@ -1549,14 +1550,10 @@ extension JSONParserDecoder {
                     defer {
                         nullTerminatedBuffer.deallocate()
                     }
-                    let span = bytes.extracting(unchecked: startIndex..<endIndex)
-                    span.withUnsafeBytes(nullTerminatedBuffer.copyMemory(from:))
+                    sourceSpan.withUnsafeBytes(nullTerminatedBuffer.copyMemory(from:))
                     nullTerminatedBuffer[numberLength] = 0
                     let nullTerminatedSpan = RawSpan(_unsafeBytes: UnsafeRawBufferPointer(nullTerminatedBuffer)).extracting(first: numberLength)
                     return try Self.parseFloatingPointFromBuffer(nullTerminatedSpan, hasExponent: hasExponent, originalSource: bytes)
-                } else {
-                    let numberBuffer = bytes.extracting(startIndex ..< endIndex)
-                    return try Self.parseFloatingPointFromBuffer(numberBuffer, hasExponent: hasExponent, originalSource: bytes)
                 }
             }
             
@@ -2086,46 +2083,13 @@ extension JSONParserDecoder {
 
             @inlinable
             @_lifetime(self: copy self)
-            internal mutating func skipEscapeSequence() throws(JSONError) {
-                let firstChar = self.read()
-                assert(firstChar == ._backslash, "Expected to have a backslash first")
-
-                guard let ascii = self.read() else {
-                    throw JSONError.unexpectedEndOfFile
-                }
-
-                if ascii == UInt8(ascii: "u") {
-                    try skipUnicodeHexSequence()
-                }
-            }
-
-            @usableFromInline
-            @inline(__always)
-            internal static func noByteMatches(_ asciiByte: UInt8, in hexString: UInt32) -> Bool {
-                assert(asciiByte & 0x80 == 0)
-                let t0 = UInt32(0x01010101) &* UInt32(asciiByte)
-                let t1 = ((hexString ^ t0) & 0x7f7f7f7f) &+ 0x7f7f7f7f
-                let t2 = ((hexString | t1) & 0x80808080) ^ 0x80808080
-                return t2 == 0
-            }
-
-            @inlinable
-            @_lifetime(self: copy self)
-            internal mutating func skipUnicodeHexSequence() throws(JSONError) {
-                try requireRemainingBytes(4)
-                let hs = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: readOffset, as: UInt32.self)
-                guard Self.noByteMatches(UInt8(ascii: "\""), in: hs) else {
-                    let hexString = _withUnprotectedUnsafeBytes(of: hs) { String(decoding: $0, as: UTF8.self) }
-                    throw JSONError.invalidHexDigitSequence(hexString, location: sourceLocation)
-                }
-                self.moveReaderIndex(forwardBy: 4)
-            }
-
-            @inlinable
-            @_lifetime(self: copy self)
             mutating func skipUTF8StringTillNextUnescapedQuote() throws(JSONError) {
                 while try skipUTF8StringTillQuoteOrBackslash() == ._backslash {
-                    try skipEscapeSequence()
+                    // Non-validating fast skip: advance past `\` and its escaped byte so
+                    // malformed `\u` sequences like `\u005\"` cannot swallow a following `\`
+                    // and misclassify the escaped `"` as a closing quote.
+                    try requireRemainingBytes(2)
+                    moveReaderIndex(forwardBy: 2)
                 }
             }
 
@@ -2627,26 +2591,46 @@ extension JSONParserDecoder.ParserState.DocumentReader {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder.ParserState {
-    func typeDescription(primitive: JSONPrimitive) -> String {
-        switch primitive {
-        case .string: "string"
-        case .dictionary: "object"
-        case .array: "array"
-        case .bool: "boolean"
-        case .null: "null"
-        case .number: "number"
-        }
-    }
-    
     @usableFromInline
     @inline(never)
     func decodingError(expectedTypeDescription: String) -> CodingError.Decoding {
-        var decoder = JSONParserDecoder(state: self)
-        do {
-            let primitive = try decoder.decodeJSONPrimitive()
-            return CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: typeDescription(primitive: primitive), at: self.codingPath)
+        var reader = self.reader
+        do throws(JSONError) {
+            let byte = try reader.consumeWhitespaceAndPeek()
+            let actualValueDescription: String
+            switch byte {
+            case ._quote:
+                actualValueDescription = "string"
+            case ._openbrace:
+                actualValueDescription = "object"
+            case ._openbracket:
+                actualValueDescription = "array"
+            case UInt8(ascii: "t"), UInt8(ascii: "f"):
+                actualValueDescription = "boolean"
+            case UInt8(ascii: "n"):
+                actualValueDescription = "null"
+            case ._minus, _asciiNumbers:
+                actualValueDescription = "number"
+            default:
+                throw JSONError.unexpectedCharacter(ascii: byte, location: reader.sourceLocation)
+            }
+
+            let start = reader.readOffset
+            let remainingDepth = max(0, JSONParserDecoder.maximumRecursionDepth - self.depth)
+            let allASCII = try reader.validateAndSkipValue(
+                maxDepth: remainingDepth,
+                allowTrailingCommas: true
+            )
+            if !allASCII && !reader.utf8Validated {
+                try reader.validateUTF8(from: start, to: reader.readOffset)
+            }
+            return CodingError.typeMismatch(
+                expectedTypeDescription: expectedTypeDescription,
+                actualValueDescription: actualValueDescription,
+                at: self.codingPath
+            )
         } catch {
-            return error
+            return error.at(self.codingPath)
         }
     }
 }

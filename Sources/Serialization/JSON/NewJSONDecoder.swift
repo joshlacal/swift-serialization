@@ -12,6 +12,12 @@
 
 #if canImport(Darwin)
 import Darwin
+#if canImport(stdlib_h)
+import stdlib_h
+#endif
+#if canImport(xlocale)
+import xlocale
+#endif
 #elseif canImport(Bionic)
 import Bionic
 #elseif canImport(Glibc)
@@ -174,6 +180,12 @@ protocol PrevalidatedJSONNumberBufferConvertible {
     static func _fastFloatCompute(mantissa: UInt64, exponent: Int, isNegative: Bool, isTruncated: Bool) -> Self?
 }
 
+#if !canImport(Darwin) && (canImport(Glibc) || canImport(Bionic) || canImport(Musl))
+nonisolated(unsafe) private let _cNumericLocale: locale_t? = newlocale(Int32(LC_NUMERIC_MASK), "C", nil)
+#elseif canImport(ucrt)
+nonisolated(unsafe) private let _cNumericLocale: _locale_t? = _create_locale(LC_NUMERIC, "C")
+#endif
+
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Double : PrevalidatedJSONNumberBufferConvertible {
     @inlinable
@@ -186,12 +198,32 @@ extension Double : PrevalidatedJSONNumberBufferConvertible {
         _FastFloatParser.computeDouble(mantissa: mantissa, exponent: exponent, isNegative: isNegative, isTruncated: isTruncated)
     }
 
+    /// Parses a prevalidated, NUL-terminated JSON number slice using the C locale.
     @usableFromInline
     init?(prevalidatedBuffer buffer: borrowing RawSpan) {
         let decodedValue = buffer.withUnsafeBytes { buff -> Double? in
             guard let base = buff.baseAddress else { return nil }
             var endPtr: UnsafeMutablePointer<CChar>? = nil
+            #if canImport(Darwin) && canImport(xlocale)
+            // On Darwin, passing nil as locale_t to xlocale convenience functions selects the C locale.
+            let decodedValue = strtod_l(base, &endPtr, nil)
+            #elseif canImport(Glibc) || canImport(Bionic) || canImport(Musl)
+            let decodedValue: Double
+            if let cLocale = _cNumericLocale {
+                decodedValue = strtod_l(base, &endPtr, cLocale)
+            } else {
+                decodedValue = strtod(base, &endPtr)
+            }
+            #elseif canImport(ucrt)
+            let decodedValue: Double
+            if let cLocale = _cNumericLocale {
+                decodedValue = _strtod_l(base, &endPtr, cLocale)
+            } else {
+                decodedValue = strtod(base, &endPtr)
+            }
+            #else
             let decodedValue = strtod(base, &endPtr)
+            #endif
             if let endPtr, base.advanced(by: buff.count) == endPtr {
                 return decodedValue
             }
@@ -214,12 +246,32 @@ extension Float : PrevalidatedJSONNumberBufferConvertible {
         _FastFloatParser.computeFloat(mantissa: mantissa, exponent: exponent, isNegative: isNegative, isTruncated: isTruncated)
     }
 
+    /// Parses a prevalidated, NUL-terminated JSON number slice using the C locale.
     @usableFromInline
-    init?(prevalidatedBuffer buffer: RawSpan) {
+    init?(prevalidatedBuffer buffer: borrowing RawSpan) {
         let decodedValue = buffer.withUnsafeBytes { buff -> Float? in
             guard let base = buff.baseAddress else { return nil }
             var endPtr: UnsafeMutablePointer<CChar>? = nil
+            #if canImport(Darwin) && canImport(xlocale)
+            // On Darwin, passing nil as locale_t to xlocale convenience functions selects the C locale.
+            let decodedValue = strtof_l(base, &endPtr, nil)
+            #elseif canImport(Glibc) || canImport(Bionic) || canImport(Musl)
+            let decodedValue: Float
+            if let cLocale = _cNumericLocale {
+                decodedValue = strtof_l(base, &endPtr, cLocale)
+            } else {
+                decodedValue = strtof(base, &endPtr)
+            }
+            #elseif canImport(ucrt)
+            let decodedValue: Float
+            if let cLocale = _cNumericLocale {
+                decodedValue = _strtof_l(base, &endPtr, cLocale)
+            } else {
+                decodedValue = strtof(base, &endPtr)
+            }
+            #else
             let decodedValue = strtof(base, &endPtr)
+            #endif
             if let endPtr, base.advanced(by: buff.count) == endPtr {
                 return decodedValue
             } else {

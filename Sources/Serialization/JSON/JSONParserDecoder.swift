@@ -1989,45 +1989,39 @@ extension JSONParserDecoder: CommonDecoder {
         }
     }
     
-    struct JSONParserStringByteIterator: JSONByteIterator, ~Copyable, ~Escapable {
-        var state: ParserState
-        var foundCloseQuote = false
-        
-        @_lifetime(copy state)
-        init(state: ParserState) {
-            self.state = state
+    struct JSONSpanByteIterator: JSONByteIterator, ~Copyable, ~Escapable {
+        var bytes: RawSpan
+        var offset: Int = 0
+
+        @_lifetime(copy bytes)
+        init(bytes: RawSpan) {
+            self.bytes = bytes
         }
-        
+
         mutating func nextByte() throws(JSONError) -> UInt8? {
-            if foundCloseQuote { return nil }
-            
-            guard let nextChar = state.reader.read() else {
-                throw .unexpectedEndOfFile
-            }
-            guard nextChar != ._quote else {
-                foundCloseQuote = true
-                return nil
-            }
-            
-            return nextChar
+            guard offset < bytes.byteCount else { return nil }
+            let byte = bytes._loadByteUnchecked(offset)
+            offset &+= 1
+            return byte
         }
-        
-        mutating func finish() throws(JSONError) {
-            if !foundCloseQuote {
-                while true {
-                    guard let byte = state.reader.peek() else {
-                        // Unterminated string: previously this spun forever at EOF.
-                        throw .unexpectedEndOfFile
-                    }
-                    if byte == ._quote { break }
-                    state.reader.moveReaderIndex(forwardBy: 1)
-                }
-                state.reader.moveReaderIndex(forwardBy: 1) // Skip end quote.
-                foundCloseQuote = true
-            }
-        }
+
+        mutating func finish() throws(JSONError) {}
     }
-    
+
+    struct JSONStringByteIterator: JSONByteIterator {
+        var iterator: String.UTF8View.Iterator
+
+        init(string: String) {
+            self.iterator = string.utf8.makeIterator()
+        }
+
+        mutating func nextByte() throws(JSONError) -> UInt8? {
+            self.iterator.next()
+        }
+
+        mutating func finish() throws(JSONError) {}
+    }
+
     @_lifetime(self: copy self)
     public mutating func decodeBytes<V: DecodingBytesVisitor>(visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
         do throws(_JSONDecodingError) {
@@ -2037,11 +2031,19 @@ extension JSONParserDecoder: CommonDecoder {
             switch byte {
             case ._quote:
                 state.reader.moveReaderIndex(forwardBy: 1) // consume quote
-                var b64Iterator = JSONBase64ByteIterator(iterator: JSONParserStringByteIterator(state: self.state))
-                let result = try visitor.visitBytes(&b64Iterator) ^^ .decodingError
-                try b64Iterator.finish() // already throws _JSONDecodingError (base64 validation + string end)
-                self.state.copyRelevantState(from: b64Iterator.iterator.state)
-                return result
+                let parsed = try state.reader.parsedStringContentAndTrailingQuote()
+                switch parsed {
+                case .span(let span):
+                    var b64Iterator = JSONBase64ByteIterator(iterator: JSONSpanByteIterator(bytes: span.span.bytes))
+                    let result = try visitor.visitBytes(&b64Iterator) ^^ .decodingError
+                    try b64Iterator.finish()
+                    return result
+                case .string(let string, _):
+                    var b64Iterator = JSONBase64ByteIterator(iterator: JSONStringByteIterator(string: string))
+                    let result = try visitor.visitBytes(&b64Iterator) ^^ .decodingError
+                    try b64Iterator.finish()
+                    return result
+                }
             case ._openbracket:
                 guard state.depth < Self.maximumRecursionDepth else {
                     throw .json(JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation))
