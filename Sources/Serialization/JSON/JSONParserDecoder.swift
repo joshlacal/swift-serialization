@@ -1096,6 +1096,24 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder {
+    /// Decodes a `JSONDecodable` value via its concrete `JSONParserDecoder` entry point,
+    /// allowing models defined in other modules to specialize once in their defining module
+    /// without `@inlinable`.
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func decode<T: JSONDecodable & ~Copyable>(_ type: T.Type) throws(CodingError.Decoding) -> T {
+        try T.decode(from: &self)
+    }
+
+    /// Decodes a `JSONDecodable` value using return-type inference via its concrete
+    /// `JSONParserDecoder` entry point.
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func decode<T: JSONDecodable & ~Copyable>() throws(CodingError.Decoding) -> T {
+        try T.decode(from: &self)
+    }
     
     @inlinable
     @_lifetime(self: copy self)

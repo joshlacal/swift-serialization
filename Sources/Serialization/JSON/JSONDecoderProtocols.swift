@@ -16,6 +16,26 @@
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public protocol JSONDecodable: ~Copyable {
     static func decode<D: JSONDecoderProtocol & ~Escapable>(from decoder: inout D) throws(CodingError.Decoding) -> Self
+
+    static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Self
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+extension JSONDecodable where Self: ~Copyable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    public static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Self {
+        try _decodeFromGenericDecoder(from: &decoder)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @usableFromInline
+    internal static func _decodeFromGenericDecoder<D: JSONDecoderProtocol & ~Escapable>(
+        from decoder: inout D
+    ) throws(CodingError.Decoding) -> Self {
+        try Self.decode(from: &decoder)
+    }
 }
 
 /// Types that can be decoded from JSON with a context.
@@ -347,7 +367,7 @@ extension JSONDecoderProtocol where Self: ~Escapable {
     @inline(__always)
     @_alwaysEmitIntoClient
     public mutating func decode<T: JSONDecodable & ~Copyable>() throws(CodingError.Decoding) -> T {
-        try T.decode(from: &self)
+        try self.decode(T.self)
     }
     
     /// Convenience: decode using an explicit context (inout version for stateful contexts).
