@@ -42,7 +42,7 @@ extension NewJSONEncoder {
 
         let (storage, count) = bytes.deconstruct()
         guard let pointer = storage.baseAddress else { return Data() }
-        return Data(bytesNoCopy: pointer, count: count, deallocator: .custom({ptr, _ in ptr.deallocate() }))
+        return Data(bytesNoCopy: pointer, count: count, deallocator: .free)
     }
 
     public func encode(_ value: borrowing some JSONEncodable & CommonEncodable & ~Copyable) throws(CodingError.Encoding) -> Data {
@@ -57,7 +57,7 @@ extension NewJSONEncoder {
 
         let (storage, count) = bytes.deconstruct()
         guard let pointer = storage.baseAddress else { return Data() }
-        return Data(bytesNoCopy: pointer, count: count, deallocator: .custom({ptr, _ in ptr.deallocate() }))
+        return Data(bytesNoCopy: pointer, count: count, deallocator: .free)
     }
 }
 

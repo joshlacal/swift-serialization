@@ -30,8 +30,8 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     
     @inlinable
     @_lifetime(immortal)
-    internal init(pretty: Bool, withoutEscapingSlashes: Bool) {
-        self.data = .init()
+    internal init(pretty: Bool, withoutEscapingSlashes: Bool, initialCapacity: Int = 0) {
+        self.data = initialCapacity > 0 ? GrowableEncodingBytes(capacity: initialCapacity) : GrowableEncodingBytes()
         self.pretty = pretty
         self.withoutEscapingSlashes = withoutEscapingSlashes
     }
@@ -144,6 +144,286 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
         data._appendUnchecked(._quote)
     }
     
+    /// 200-byte lookup table of two-digit ASCII decimal pairs ("00"..."99").
+    @usableFromInline
+    internal static let digitPairsTable: StaticString = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+
+    @usableFromInline
+    internal static let pow10UInt64: InlineArray<20, UInt64> = [
+        1,
+        10,
+        100,
+        1_000,
+        10_000,
+        100_000,
+        1_000_000,
+        10_000_000,
+        100_000_000,
+        1_000_000_000,
+        10_000_000_000,
+        100_000_000_000,
+        1_000_000_000_000,
+        10_000_000_000_000,
+        100_000_000_000_000,
+        1_000_000_000_000_000,
+        10_000_000_000_000_000,
+        100_000_000_000_000_000,
+        1_000_000_000_000_000_000,
+        10_000_000_000_000_000_000,
+    ]
+
+    /// Exact decimal digit count for any positive `UInt64` (`value >= 1`), using `clz` + static 10^k table.
+    @usableFromInline
+    @inline(__always)
+    internal static func _decimalDigitCount(_ value: UInt64) -> Int {
+        assert(value > 0)
+        let bitWidth = 64 &- value.leadingZeroBitCount
+        let approx = (bitWidth &* 1233) &>> 12
+        return approx &+ (value >= Self.pow10UInt64[approx] ? 1 : 0)
+    }
+
+    /// Writes a `UInt8` directly into `data`, assuming at least 3 bytes of free capacity are reserved.
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func _writeUInt8Reserved(_ value: UInt8) {
+        let currentCount = data._count
+        let dst = data._freePointer
+        if value < 10 {
+            dst.storeBytes(of: UInt8(ascii: "0") &+ value, toByteOffset: 0, as: UInt8.self)
+            data._count = currentCount &+ 1
+        } else if value < 100 {
+            let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
+            dst.copyMemory(from: table.advanced(by: Int(value) &<< 1), byteCount: 2)
+            data._count = currentCount &+ 2
+        } else {
+            let hundreds: UInt8 = value >= 200 ? 2 : 1
+            let rem = Int(value &- (hundreds &* 100))
+            let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
+            dst.storeBytes(of: UInt8(ascii: "0") &+ hundreds, toByteOffset: 0, as: UInt8.self)
+            dst.advanced(by: 1).copyMemory(from: table.advanced(by: rem &<< 1), byteCount: 2)
+            data._count = currentCount &+ 3
+        }
+    }
+
+    /// Writes a `UInt64` directly into `data`, assuming at least 20 bytes of free capacity are reserved.
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func _writeUInt64Reserved(_ value: UInt64) {
+        let currentCount = data._count
+        if _fastPath(value < 100) {
+            let dst = data._freePointer
+            if value < 10 {
+                dst.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: value), toByteOffset: 0, as: UInt8.self)
+                data._count = currentCount &+ 1
+            } else {
+                let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
+                dst.copyMemory(from: table.advanced(by: Int(truncatingIfNeeded: value) &<< 1), byteCount: 2)
+                data._count = currentCount &+ 2
+            }
+            return
+        }
+        _writeLargeUInt64Reserved(value)
+    }
+
+    /// Formats `value >= 100` directly into `data`, assuming at least 20 bytes of free capacity are reserved.
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func _writeLargeUInt64Reserved(_ value: UInt64) {
+        let currentCount = data._count
+        let dst = data._freePointer
+        let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
+        if value < 10_000 {
+            let q = Int(truncatingIfNeeded: value / 100)
+            let r = Int(truncatingIfNeeded: value) &- q &* 100
+            if q < 10 {
+                dst.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: q), toByteOffset: 0, as: UInt8.self)
+                dst.advanced(by: 1).copyMemory(from: table.advanced(by: r &<< 1), byteCount: 2)
+                data._count = currentCount &+ 3
+            } else {
+                dst.copyMemory(from: table.advanced(by: q &<< 1), byteCount: 2)
+                dst.advanced(by: 2).copyMemory(from: table.advanced(by: r &<< 1), byteCount: 2)
+                data._count = currentCount &+ 4
+            }
+            return
+        }
+        let digitCount = Self._decimalDigitCount(value)
+        var pos = digitCount
+        var v = value
+        while v >= 100 {
+            let q = v / 100
+            let r = Int(truncatingIfNeeded: v &- q &* 100)
+            v = q
+            pos &-= 2
+            dst.advanced(by: pos).copyMemory(from: table.advanced(by: r &<< 1), byteCount: 2)
+        }
+        if v >= 10 {
+            dst.copyMemory(from: table.advanced(by: Int(truncatingIfNeeded: v) &<< 1), byteCount: 2)
+        } else {
+            dst.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: v), toByteOffset: 0, as: UInt8.self)
+        }
+        data._count = currentCount &+ digitCount
+    }
+
+    /// Writes `value` (`0 <= value < 10^19`) as exactly 19 zero-padded ASCII digits, assuming >= 19 bytes reserved.
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func _writeZeroPadded19DigitsReserved(_ value: UInt64) {
+        let currentCount = data._count
+        let dst = data._freePointer
+        let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
+        var v = value
+        var pos = 19
+        for _ in 0..<9 {
+            let q = v / 100
+            let r = Int(truncatingIfNeeded: v &- q &* 100)
+            v = q
+            pos &-= 2
+            dst.advanced(by: pos).copyMemory(from: table.advanced(by: r &<< 1), byteCount: 2)
+        }
+        dst.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: v), toByteOffset: 0, as: UInt8.self)
+        data._count = currentCount &+ 19
+    }
+
+    /// Writes a `UInt128` directly into `data`, assuming at least 39 bytes of free capacity are reserved.
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func _writeUInt128Reserved(_ value: UInt128) {
+        if value <= UInt128(UInt64.max) {
+            _writeUInt64Reserved(UInt64(truncatingIfNeeded: value))
+            return
+        }
+        let ten19: UInt128 = 10_000_000_000_000_000_000
+        let (q1, r1) = value.quotientAndRemainder(dividingBy: ten19)
+        if q1 <= UInt128(UInt64.max) {
+            _writeUInt64Reserved(UInt64(truncatingIfNeeded: q1))
+            _writeZeroPadded19DigitsReserved(UInt64(truncatingIfNeeded: r1))
+        } else {
+            let (q2, r2) = q1.quotientAndRemainder(dividingBy: ten19)
+            _writeUInt64Reserved(UInt64(truncatingIfNeeded: q2))
+            _writeZeroPadded19DigitsReserved(UInt64(truncatingIfNeeded: r2))
+            _writeZeroPadded19DigitsReserved(UInt64(truncatingIfNeeded: r1))
+        }
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: UInt64) {
+        let currentCount = data._count
+        if _fastPath(value < 100) {
+            data.reserveCapacity(currentCount &+ 2)
+            let dst = data._freePointer
+            if value < 10 {
+                dst.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: value), toByteOffset: 0, as: UInt8.self)
+                data._count = currentCount &+ 1
+            } else {
+                let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
+                dst.copyMemory(from: table.advanced(by: Int(truncatingIfNeeded: value) &<< 1), byteCount: 2)
+                data._count = currentCount &+ 2
+            }
+            return
+        }
+        data.reserveCapacity(currentCount &+ 20)
+        _writeLargeUInt64Reserved(value)
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: Int64) {
+        if _fastPath(value >= 0) {
+            writeInteger(UInt64(bitPattern: value))
+        } else {
+            data.reserveCapacity(data._count &+ 20)
+            data._appendUnchecked(._minus)
+            _writeUInt64Reserved(0 &- UInt64(bitPattern: value))
+        }
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: Int) {
+        writeInteger(Int64(value))
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: Int8) {
+        writeInteger(Int64(value))
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: Int16) {
+        writeInteger(Int64(value))
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: Int32) {
+        writeInteger(Int64(value))
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: UInt) {
+        writeInteger(UInt64(value))
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: UInt8) {
+        data.reserveCapacity(data._count &+ 3)
+        _writeUInt8Reserved(value)
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: UInt16) {
+        writeInteger(UInt64(value))
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: UInt32) {
+        writeInteger(UInt64(value))
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: UInt128) {
+        if _fastPath(value <= UInt128(UInt64.max)) {
+            writeInteger(UInt64(truncatingIfNeeded: value))
+            return
+        }
+        data.reserveCapacity(data._count &+ 40)
+        _writeUInt128Reserved(value)
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeInteger(_ value: Int128) {
+        if _fastPath(value >= 0) {
+            writeInteger(UInt128(bitPattern: value))
+        } else {
+            data.reserveCapacity(data._count &+ 40)
+            data._appendUnchecked(._minus)
+            _writeUInt128Reserved(0 &- UInt128(bitPattern: value))
+        }
+    }
+
     @usableFromInline
     internal static let controlEscapeTable: StaticString = """
     \\u0000\0 \\u0001\0 \\u0002\0 \\u0003\0 \
@@ -486,33 +766,228 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
         }
     }
 
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func _writeCompactKeyUnchecked(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool) {
+        if !first {
+            data._appendUnchecked(._comma)
+        }
+        data._appendUnchecked(._quote)
+        if let base, count > 0 {
+            data._appendUnchecked(from: UnsafeRawPointer(base), count: count)
+        }
+        data._appendUnchecked(._quote)
+        data._appendUnchecked(._colon)
+    }
+
+    /// Fused key emitter operating on raw UTF-8 key bytes (avoids redundant `UTF8Span` unwraps).
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeObjectKeyBuffer(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool, checkForEscapes: Bool) {
+        if _fastPath(!pretty && !checkForEscapes) {
+            let extra = first ? 3 : 4
+            data.reserveCapacity(data._count &+ count &+ extra)
+            _writeCompactKeyUnchecked(base, count: count, first: first)
+            return
+        }
+        prepareForObjectKey(first: first)
+        serializeQuotedBuffer(base, count: count, checkForEscapes: checkForEscapes)
+        prepareForObjectValue()
+    }
+
     /// Fused key emitter for compact JSON objects: writes optional `,`, `"`, key bytes, `"`, `:`
     /// with a single capacity check when `!pretty && !checkForEscapes`.
     @inlinable
     @inline(__always)
     @_lifetime(self: copy self)
     mutating func writeObjectKey(_ key: UTF8Span, first: Bool, checkForEscapes: Bool) {
-        if _fastPath(!pretty && !checkForEscapes) {
-            let byteSpan = key.span
-            let count = byteSpan.count
-            let extra = first ? 3 : 4
-            data.reserveCapacity(data._count &+ count &+ extra)
-            if !first {
-                data._appendUnchecked(._comma)
-            }
-            data._appendUnchecked(._quote)
-            if count > 0 {
-                byteSpan.withUnsafeBufferPointer { buf in
-                    data._appendUnchecked(from: UnsafeRawPointer(buf.baseAddress!), count: count)
-                }
-            }
-            data._appendUnchecked(._quote)
-            data._appendUnchecked(._colon)
+        let byteSpan = key.span
+        let count = byteSpan.count
+        if count == 0 {
+            writeObjectKeyBuffer(nil, count: 0, first: first, checkForEscapes: checkForEscapes)
             return
         }
-        prepareForObjectKey(first: first)
-        serializeStringSpan(key, checkForEscapes: checkForEscapes)
-        prepareForObjectValue()
+        byteSpan.withUnsafeBufferPointer { buf in
+            self.writeObjectKeyBuffer(buf.baseAddress, count: count, first: first, checkForEscapes: checkForEscapes)
+        }
+    }
+
+    /// Direct `StaticString` key emitter avoiding `UTF8Span` construction when `hasPointerRepresentation`.
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeObjectKey(_ key: StaticString, first: Bool, checkForEscapes: Bool) {
+        if _fastPath(key.hasPointerRepresentation) {
+            writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: first, checkForEscapes: checkForEscapes)
+            return
+        }
+        key.withUTF8SpanForCodable { span in
+            self.writeObjectKey(span, first: first, checkForEscapes: checkForEscapes)
+        }
+    }
+
+    /// Direct `String` key emitter avoiding `String.utf8Span` when contiguous UTF-8 storage is available.
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeObjectKey(_ key: borrowing String, first: Bool, checkForEscapes: Bool) {
+        let done: Void? = key.utf8.withContiguousStorageIfAvailable { buf in
+            self.writeObjectKeyBuffer(buf.baseAddress, count: buf.count, first: first, checkForEscapes: checkForEscapes)
+        }
+        if done != nil { return }
+        writeObjectKey(key.utf8Span, first: first, checkForEscapes: checkForEscapes)
+    }
+
+    // MARK: - Fused StaticString Key + Primitive Field Writers (Item 13)
+    //
+    // Kept `@usableFromInline` (not `@inline(__always)`) so caller struct `encode(to:)` methods stay
+    // compact enough for Swift to inline every `DictionaryEncoder.encode(field:value:)` call site,
+    // constant-folding `field.staticString` and `first` while keeping SIMD `findFirstEscapedByte`
+    // inlined once inside `NewCodable`.
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, boolValue value: Bool) {
+        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
+            let keyLen = key.utf8CodeUnitCount
+            let extra = first ? 3 : 4
+            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 5)
+            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+            if value {
+                let lit: StaticString = "true"
+                data._appendUnchecked(from: UnsafeRawPointer(lit.utf8Start), count: 4)
+            } else {
+                let lit: StaticString = "false"
+                data._appendUnchecked(from: UnsafeRawPointer(lit.utf8Start), count: 5)
+            }
+            return
+        }
+        writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
+        if value { write("true") } else { write("false") }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, uint64Value value: UInt64) {
+        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
+            let keyLen = key.utf8CodeUnitCount
+            let extra = first ? 3 : 4
+            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 20)
+            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+            _writeUInt64Reserved(value)
+            return
+        }
+        writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
+        writeInteger(value)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, int64Value value: Int64) {
+        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
+            let keyLen = key.utf8CodeUnitCount
+            let extra = first ? 3 : 4
+            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 20)
+            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+            if _fastPath(value >= 0) {
+                _writeUInt64Reserved(UInt64(bitPattern: value))
+            } else {
+                data._appendUnchecked(._minus)
+                _writeUInt64Reserved(0 &- UInt64(bitPattern: value))
+            }
+            return
+        }
+        writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
+        writeInteger(value)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, uint128Value value: UInt128) {
+        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
+            let keyLen = key.utf8CodeUnitCount
+            let extra = first ? 3 : 4
+            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 40)
+            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+            _writeUInt128Reserved(value)
+            return
+        }
+        writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
+        writeInteger(value)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, int128Value value: Int128) {
+        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
+            let keyLen = key.utf8CodeUnitCount
+            let extra = first ? 3 : 4
+            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 40)
+            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+            if _fastPath(value >= 0) {
+                _writeUInt128Reserved(UInt128(bitPattern: value))
+            } else {
+                data._appendUnchecked(._minus)
+                _writeUInt128Reserved(0 &- UInt128(bitPattern: value))
+            }
+            return
+        }
+        writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
+        writeInteger(value)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, stringValue value: borrowing String) {
+        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
+            let keyLen = key.utf8CodeUnitCount
+            let extra = first ? 3 : 4
+            let done: Void? = value.utf8.withContiguousStorageIfAvailable { buf in
+                let valLen = buf.count
+                if valLen == 0 || buf.baseAddress == nil {
+                    self.data.reserveCapacity(self.data._count &+ keyLen &+ extra &+ 2)
+                    self._writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+                    self.data._appendUnchecked(._quote)
+                    self.data._appendUnchecked(._quote)
+                    return
+                }
+                let ptr = buf.baseAddress.unsafelyUnwrapped
+                let escapeSlash = !self.withoutEscapingSlashes
+                let firstEscape = Self.findFirstEscapedByte(in: ptr, count: valLen, from: 0, escapeSlash: escapeSlash)
+                if _fastPath(firstEscape == valLen) {
+                    self.data.reserveCapacity(self.data._count &+ keyLen &+ extra &+ valLen &+ 2)
+                    self._writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+                    self.data._appendUnchecked(._quote)
+                    self.data._appendUnchecked(from: UnsafeRawPointer(ptr), count: valLen)
+                    self.data._appendUnchecked(._quote)
+                    return
+                }
+                self.data.reserveCapacity(self.data._count &+ keyLen &+ extra)
+                self._writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+                self.serializeQuotedBufferSlowPath(ptr, count: valLen, firstEscape: firstEscape, escapeSlash: escapeSlash)
+            }
+            if done != nil { return }
+        }
+        writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
+        serializeString(value, checkForEscapes: true)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writeObjectFieldNil(_ key: StaticString, first: Bool, checkForEscapes: Bool) {
+        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
+            let keyLen = key.utf8CodeUnitCount
+            let extra = first ? 3 : 4
+            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 4)
+            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+            let lit: StaticString = "null"
+            data._appendUnchecked(from: UnsafeRawPointer(lit.utf8Start), count: 4)
+            return
+        }
+        writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
+        write("null")
     }
     
     @inlinable

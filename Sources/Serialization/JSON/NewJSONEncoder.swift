@@ -74,6 +74,8 @@ public struct NewJSONEncoder {
         internal var withoutEscapingSlashes: Bool
         @usableFromInline
         internal var pretty: Bool
+        @usableFromInline
+        internal var initialCapacity: Int
         
         // WORKAROUND: Nontrivial (existential container) field to work around
         // sil_movechecking_bug_missed_copy compiler bug.
@@ -83,12 +85,14 @@ public struct NewJSONEncoder {
         public init(assumesTopLevelDictionary: Bool = false,
                     nonConformingFloatEncodingStrategy: NonConformingFloatEncodingStrategy = .throw,
                     withoutEscapingSlashes: Bool = false,
-                    pretty: Bool = false
+                    pretty: Bool = false,
+                    initialCapacity: Int = 0
         ) {
             self.assumesTopLevelDictionary = assumesTopLevelDictionary
             self.nonConformingFloatEncodingStrategy = nonConformingFloatEncodingStrategy
             self.withoutEscapingSlashes = withoutEscapingSlashes
             self.pretty = pretty
+            self.initialCapacity = initialCapacity
         }
     }
     
@@ -304,7 +308,11 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     @inlinable
     @_lifetime(immortal)
     internal init(options: Options, topCodingPathNode: UnsafeMutablePointer<CodingPathNode>) {
-        let writer = JSONWriter(pretty: options.pretty, withoutEscapingSlashes: options.withoutEscapingSlashes)
+        let writer = JSONWriter(
+            pretty: options.pretty,
+            withoutEscapingSlashes: options.withoutEscapingSlashes,
+            initialCapacity: options.initialCapacity
+        )
         self.state = State(writer: writer, options: options, depth: 0, topCodingPathNode: topCodingPathNode)
     }
     
@@ -325,7 +333,9 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     
     @inlinable
     consuming func takeBytes() -> GrowableEncodingBytes {
-        return self.state.writer.data
+        var data = self.state.writer.data
+        data._releaseIfEmpty()
+        return data
     }
     
     @inlinable
@@ -346,62 +356,62 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int8) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int16) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int32) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int64) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Int128) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt8) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt16) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt32) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt64) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: UInt128) throws(CodingError.Encoding) {
-        value.withDecimalDescriptionSpan { self.state.writer.serializeSimpleStringContentsSpan($0) }
+        self.state.writer.writeInteger(value)
     }
     
     @usableFromInline
@@ -478,25 +488,52 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     ///
     /// Validation uses the strict `NewJSONDecoder` grammar: malformed JSON, invalid UTF-8, trailing commas,
     /// and any non-whitespace bytes after the value are rejected. Leading and trailing JSON whitespace is
-    /// accepted and trimmed from the output.
+    /// accepted and trimmed from the output. Validation runs in-place over `bytes` with zero heap allocations.
     /// - Throws: `CodingError.Encoding` (`invalidValue`) if `bytes` is not a single well-formed JSON value.
     @_lifetime(self: copy self)
     public mutating func encodeValidatedRawJSON(_ bytes: RawSpan) throws(CodingError.Encoding) {
-        let captured: _RawJSONValidationCapture
-        do {
-            captured = try NewJSONDecoder().decode(_RawJSONValidationCapture.self, from: bytes)
+        var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: bytes)
+        let start: Int
+        let end: Int
+        do throws(JSONError) {
+            _ = try reader.consumeWhitespaceAndPeek()
+            start = reader.readOffset
+            let allASCII = try reader.validateAndSkipValue(
+                maxDepth: JSONParserDecoder.maximumRecursionDepth,
+                allowTrailingCommas: false
+            )
+            end = reader.readOffset
+            if !allASCII {
+                let rawSlice = bytes.extracting(unchecked: start..<end)
+                let byteSpan = Span<UInt8>(_bytes: rawSlice)
+                do {
+                    _ = try UTF8Span(validating: byteSpan)
+                } catch {
+                    throw JSONError.cannotConvertInputStringDataToUTF8(
+                        location: .countingLinesAndColumns(upTo: start, in: bytes)
+                    )
+                }
+            }
+            if let nonWhitespace = try reader.consumeWhitespaceAndPeek(allowingEOF: true) {
+                throw JSONError.unexpectedCharacter(
+                    context: "after top-level values",
+                    ascii: nonWhitespace,
+                    location: reader.sourceLocation
+                )
+            }
         } catch {
+            let decodingError = error.at(.init([]))
 #if hasFeature(Embedded)
             throw CodingError.invalidEncodedValue(valueDescription: "invalid raw JSON", at: self.codingPath)
 #else
             throw CodingError.invalidEncodedValue(
                 valueDescription: "invalid raw JSON",
                 at: self.codingPath,
-                debugDescription: String(describing: error)
+                debugDescription: String(describing: decodingError)
             )
 #endif
         }
-        try self.encodeUncheckedRawJSON(captured.bytes.span)
+        self.state.writer.write(buffer: bytes.extracting(unchecked: start..<end))
     }
 
     /// Validates `bytes` as exactly one complete JSON value and writes it; see the `RawSpan` overload.
@@ -536,6 +573,47 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     public mutating func encodeBytes(_ span: RawSpan) throws(CodingError.Encoding) {
         // NOTE: Bytes are always encoded as an array of numbers (as musli does). Open question: add a bytes
         // encoding strategy (e.g. base64 by default) as an encoder option or a per-call parameter?
+        let byteCount = span.byteCount
+        if _fastPath(!state.writer.pretty) {
+            guard state.depth < JSONWriter.maximumRecursionDepth else {
+                throw JSONError.tooManyNestedArraysOrDictionaries().at(self.codingPath, encodingValueDescription: "bytes")
+            }
+            // Worst-case compact size: '[' + up to 4 bytes per UInt8 ("255,") + ']' (for byteCount > 0, max is 4*N + 1).
+            let (scaled, mulOverflow) = byteCount.multipliedReportingOverflow(by: 4)
+            if !mulOverflow {
+                let (withBrackets, brOverflow) = scaled.addingReportingOverflow(2)
+                if !brOverflow {
+                    let (needed, addOverflow) = state.writer.data._count.addingReportingOverflow(withBrackets)
+                    if !addOverflow {
+                        state.writer.data.reserveCapacity(needed)
+                        state.writer.data._appendUnchecked(._openbracket)
+                        if byteCount > 0 {
+                            span.withUnsafeBytes { rawBuf in
+                                let ptr = rawBuf.baseAddress.unsafelyUnwrapped.assumingMemoryBound(to: UInt8.self)
+                                state.writer._writeUInt8Reserved(ptr[0])
+                                var i = 1
+                                while i < byteCount {
+                                    state.writer.data._appendUnchecked(._comma)
+                                    state.writer._writeUInt8Reserved(ptr[i])
+                                    i &+= 1
+                                }
+                            }
+                        }
+                        state.writer.data._appendUnchecked(._closebracket)
+                        return
+                    }
+                }
+            }
+            // Overflow fallback (unrealistic byteCount > ~2^61): fall through to incremental writer.
+        } else if byteCount > 0 {
+            let (scaled, mulOverflow) = byteCount.multipliedReportingOverflow(by: 4)
+            if !mulOverflow {
+                let (needed, addOverflow) = state.writer.data._count.addingReportingOverflow(scaled)
+                if !addOverflow {
+                    state.writer.data.reserveCapacity(needed)
+                }
+            }
+        }
         
         do {
             try state.writer.prepareForArray(depth: state.depth)
@@ -549,18 +627,18 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             state.writer.finishArray()
         }
         
-        try span.withUnsafeBytes { bytes throws(CodingError.Encoding) in
+        span.withUnsafeBytes { bytes in
             var byteIter = bytes.makeIterator()
             guard let first = byteIter.next() else {
                 return
             }
             
             state.writer.prepareForArrayElement(first: true)
-            try self.encode(first)
+            state.writer.writeInteger(first)
             
             while let byte = byteIter.next() {
                 state.writer.prepareForArrayElement(first: false)
-                try self.encode(byte)
+                state.writer.writeInteger(byte)
             }
         }
     }
@@ -804,9 +882,14 @@ extension JSONDirectEncoder {
         @inlinable
         @_lifetime(self: copy self)
         public mutating func encode(key: UTF8Span, checkForEscapes: Bool, valueEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
-            innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes)
-            encodedFirstKey = true
             try key.span.withUnsafeBufferPointer { keyBuffer throws(CodingError.Encoding) in
+                innerEncoder.state.writer.writeObjectKeyBuffer(
+                    keyBuffer.baseAddress,
+                    count: keyBuffer.count,
+                    first: !encodedFirstKey,
+                    checkForEscapes: checkForEscapes
+                )
+                encodedFirstKey = true
                 innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
                 defer {
                     innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
@@ -947,9 +1030,401 @@ extension JSONDirectEncoder.DictionaryEncoder {
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
     public mutating func encode(field: some JSONOptimizedEncodingField, valueEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
+        let staticKey = field.staticString
+        if _fastPath(staticKey.hasPointerRepresentation) {
+            let keyBuffer = UnsafeBufferPointer(start: staticKey.utf8Start, count: staticKey.utf8CodeUnitCount)
+            innerEncoder.state.writer.writeObjectKeyBuffer(
+                keyBuffer.baseAddress,
+                count: keyBuffer.count,
+                first: !encodedFirstKey,
+                checkForEscapes: false
+            )
+            encodedFirstKey = true
+            innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
+            defer {
+                innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
+            }
+            try valueEncoder(&innerEncoder)
+            return
+        }
         try field.withUTF8Span { span throws(CodingError.Encoding) in
             try self.encode(key: span, checkForEscapes: false, valueEncoder: valueEncoder)
         }
+    }
+
+    // MARK: - Direct Primitive Field Overloads (Item 13: Zero CodingPathNode Churn & Zero Double UTF8Span Unwrap)
+
+    // --- JSONOptimizedEncodingField (StaticString, checkForEscapes: false) ---
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: borrowing String) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, stringValue: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Bool) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, boolValue: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Int) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, int64Value: Int64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Int8) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, int64Value: Int64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Int16) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, int64Value: Int64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Int32) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, int64Value: Int64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Int64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, int64Value: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Int128) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, int128Value: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: UInt) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, uint64Value: UInt64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: UInt8) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, uint64Value: UInt64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: UInt16) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, uint64Value: UInt64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: UInt32) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, uint64Value: UInt64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: UInt64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, uint64Value: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: UInt128) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, uint128Value: value)
+        encodedFirstKey = true
+    }
+
+    // Optional primitive fields on JSONOptimizedEncodingField (non-throwing, skips CodingPathNode).
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: borrowing String?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writeObjectFieldNil(field.staticString, first: !encodedFirstKey, checkForEscapes: false)
+        case .some(let v):
+            innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, stringValue: v)
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Bool?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writeObjectFieldNil(field.staticString, first: !encodedFirstKey, checkForEscapes: false)
+        case .some(let v):
+            innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, boolValue: v)
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Int?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writeObjectFieldNil(field.staticString, first: !encodedFirstKey, checkForEscapes: false)
+        case .some(let v):
+            innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, int64Value: Int64(v))
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Int32?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writeObjectFieldNil(field.staticString, first: !encodedFirstKey, checkForEscapes: false)
+        case .some(let v):
+            innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, int64Value: Int64(v))
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Int64?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writeObjectFieldNil(field.staticString, first: !encodedFirstKey, checkForEscapes: false)
+        case .some(let v):
+            innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, int64Value: v)
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: UInt32?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writeObjectFieldNil(field.staticString, first: !encodedFirstKey, checkForEscapes: false)
+        case .some(let v):
+            innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, uint64Value: UInt64(v))
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: UInt64?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writeObjectFieldNil(field.staticString, first: !encodedFirstKey, checkForEscapes: false)
+        case .some(let v):
+            innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, uint64Value: v)
+        }
+        encodedFirstKey = true
+    }
+
+    // --- Explicit StaticString keys (no default on checkForEscapes to avoid literal ambiguity with String) ---
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: StaticString, checkForEscapes: Bool, value: borrowing String) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes, stringValue: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: StaticString, checkForEscapes: Bool, value: Bool) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes, boolValue: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: StaticString, checkForEscapes: Bool, value: Int) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes, int64Value: Int64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: StaticString, checkForEscapes: Bool, value: Int64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes, int64Value: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: StaticString, checkForEscapes: Bool, value: UInt64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectField(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes, uint64Value: value)
+        encodedFirstKey = true
+    }
+
+    // --- General EncodingField / String / UTF8Span keys with non-throwing primitives ---
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: UTF8Span, checkForEscapes: Bool = true, value: borrowing String) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes)
+        encodedFirstKey = true
+        innerEncoder.state.writer.serializeString(value, checkForEscapes: true)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: UTF8Span, checkForEscapes: Bool = true, value: Bool) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes)
+        encodedFirstKey = true
+        if value { innerEncoder.state.writer.write("true") } else { innerEncoder.state.writer.write("false") }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: UTF8Span, checkForEscapes: Bool = true, value: Int) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes)
+        encodedFirstKey = true
+        innerEncoder.state.writer.writeInteger(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: UTF8Span, checkForEscapes: Bool = true, value: Int64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes)
+        encodedFirstKey = true
+        innerEncoder.state.writer.writeInteger(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: UTF8Span, checkForEscapes: Bool = true, value: UInt64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes)
+        encodedFirstKey = true
+        innerEncoder.state.writer.writeInteger(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: String, value: borrowing String) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: true)
+        encodedFirstKey = true
+        innerEncoder.state.writer.serializeString(value, checkForEscapes: true)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: String, value: Bool) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: true)
+        encodedFirstKey = true
+        if value { innerEncoder.state.writer.write("true") } else { innerEncoder.state.writer.write("false") }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: String, value: Int) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: true)
+        encodedFirstKey = true
+        innerEncoder.state.writer.writeInteger(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: String, value: Int64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: true)
+        encodedFirstKey = true
+        innerEncoder.state.writer.writeInteger(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: String, value: UInt64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: true)
+        encodedFirstKey = true
+        innerEncoder.state.writer.writeInteger(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some EncodingField, value: borrowing String) throws(CodingError.Encoding) {
+        field.withUTF8Span { span in
+            self.innerEncoder.state.writer.writeObjectKey(span, first: !self.encodedFirstKey, checkForEscapes: true)
+        }
+        encodedFirstKey = true
+        innerEncoder.state.writer.serializeString(value, checkForEscapes: true)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some EncodingField, value: Bool) throws(CodingError.Encoding) {
+        field.withUTF8Span { span in
+            self.innerEncoder.state.writer.writeObjectKey(span, first: !self.encodedFirstKey, checkForEscapes: true)
+        }
+        encodedFirstKey = true
+        if value { innerEncoder.state.writer.write("true") } else { innerEncoder.state.writer.write("false") }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some EncodingField, value: Int) throws(CodingError.Encoding) {
+        field.withUTF8Span { span in
+            self.innerEncoder.state.writer.writeObjectKey(span, first: !self.encodedFirstKey, checkForEscapes: true)
+        }
+        encodedFirstKey = true
+        innerEncoder.state.writer.writeInteger(value)
     }
     
     /// Convenience: encode a JSONEncodable value for a key.
@@ -1095,6 +1570,28 @@ extension JSONDirectEncoder {
     @_lifetime(self: copy self)
     public mutating func encodeBytes(_ bytes: some Sequence<UInt8>, count: Int?) throws(CodingError.Encoding) {
         // NOTE: Always encodes an array of numbers; see the bytes-encoding-strategy open question on encodeBytes(_: RawSpan).
+        var encodeError: CodingError.Encoding?
+        let done: Void? = bytes.withContiguousStorageIfAvailable { buf in
+            do throws(CodingError.Encoding) {
+                try self.encodeBytes(RawSpan(_unsafeElements: buf))
+            } catch {
+                encodeError = error
+            }
+        }
+        if let encodeError { throw encodeError }
+        if done != nil { return }
+        if let count, count > 0 {
+            let (scaled, mulOverflow) = count.multipliedReportingOverflow(by: 4)
+            if !mulOverflow {
+                let (withBrackets, brOverflow) = scaled.addingReportingOverflow(2)
+                if !brOverflow {
+                    let (needed, addOverflow) = state.writer.data._count.addingReportingOverflow(withBrackets)
+                    if !addOverflow {
+                        state.writer.data.reserveCapacity(needed)
+                    }
+                }
+            }
+        }
         try self.encodeArray { arrayEncoder throws(CodingError.Encoding) in
             for byte in bytes {
                 try arrayEncoder.encode(byte)
@@ -1179,13 +1676,3 @@ extension JSONDirectEncoder {
     }
 }
 #endif
-
-/// Captures one complete JSON value's raw bytes through the strict decoder; used by `encodeValidatedRawJSON`.
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-internal struct _RawJSONValidationCapture: JSONDecodable {
-    let bytes: [UInt8]
-
-    static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> _RawJSONValidationCapture {
-        _RawJSONValidationCapture(bytes: try decoder.decodeRawJSONBytes())
-    }
-}

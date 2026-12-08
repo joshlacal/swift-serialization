@@ -10,6 +10,21 @@
 //
 //===----------------------------------------------------------------------===//
 
+#if !hasFeature(Embedded)
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Bionic)
+import Bionic
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(ucrt)
+import ucrt
+#elseif canImport(WASILibc)
+import WASILibc
+#endif
+#endif
 
 // MARK: - GrowableEncodingBytes
 
@@ -66,6 +81,12 @@ extension GrowableEncodingBytes {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension GrowableEncodingBytes {
 //    @export(implementation)
+    /// Consumes this buffer and transfers ownership of its backing storage to the caller.
+    ///
+    /// When `storage.baseAddress` is non-`nil`, the caller owns the allocation and must release it
+    /// exactly once using C `free(_:)` (for example `Data(bytesNoCopy: pointer, count: count, deallocator: .free)`)
+    /// on platforms with libc, or ``GrowableEncodingBytes/deallocate(_:)`` on all platforms.
+    /// When `storage.baseAddress` is `nil`, no allocation exists and nothing should be freed.
     @inlinable
     public consuming func deconstruct() -> (
         storage: UnsafeMutableRawBufferPointer, count: Int
@@ -76,6 +97,24 @@ extension GrowableEncodingBytes {
         )
         discard self
         return unsafe result
+    }
+
+    /// Releases a buffer pointer previously obtained from ``deconstruct()``.
+    ///
+    /// On platforms with C libc (Darwin, Linux, Android, Windows, WASI), this calls C `free(_:)`,
+    /// matching Foundation's `Data.Deallocator.free`.
+    @inlinable
+    public static func deallocate(_ pointer: UnsafeMutableRawPointer) {
+        unsafe Self._deallocate(pointer)
+    }
+
+    /// Frees any pre-allocated backing storage if no bytes were written, leaving `_pointer == nil`.
+    @inlinable
+    @inline(__always)
+    internal mutating func _releaseIfEmpty() {
+        if _slowPath(self._count == 0 && (unsafe self._pointer != nil)) {
+            self.reallocate(capacity: 0)
+        }
     }
 }
 
@@ -108,8 +147,15 @@ extension GrowableEncodingBytes {
     @usableFromInline
     internal static func _allocate(size: Int) -> UnsafeMutableRawPointer {
         assert(size > 0)
-        // Mirror malloc behavior of allocating with an alignment large enough for all primitive integers
+        #if !hasFeature(Embedded) && (canImport(Darwin) || canImport(Bionic) || canImport(Glibc) || canImport(Musl) || canImport(ucrt) || canImport(WASILibc))
+        guard let ptr = malloc(size) else {
+            fatalError("GrowableEncodingBytes failed to allocate \(size) bytes")
+        }
+        return ptr
+        #else
+        // Fallback when C malloc is unavailable (e.g. Embedded Swift without libc).
         return UnsafeMutableRawPointer.allocate(byteCount: size, alignment: MemoryLayout<UInt128>.alignment)
+        #endif
     }
     
     @usableFromInline
@@ -120,17 +166,26 @@ extension GrowableEncodingBytes {
     ) {
         assert(newCapacity > 0)
         assert(initializedCount <= newCapacity)
-        // NOTE: Allocate+copy+free rather than realloc: the buffer comes from `UnsafeMutableRawPointer.allocate`
-        // with explicit alignment, which has no portable in-place growth API. Open question: worth a platform realloc fast path?
+        #if !hasFeature(Embedded) && (canImport(Darwin) || canImport(Bionic) || canImport(Glibc) || canImport(Musl) || canImport(ucrt) || canImport(WASILibc))
+        guard let newPointer = realloc(pointer, newCapacity) else {
+            fatalError("GrowableEncodingBytes failed to reallocate to \(newCapacity) bytes")
+        }
+        unsafe pointer = newPointer
+        #else
         let newPointer = unsafe Self._allocate(size: newCapacity)
         unsafe newPointer.copyMemory(from: pointer, byteCount: initializedCount)
         unsafe Self._deallocate(pointer)
         unsafe pointer = newPointer
+        #endif
     }
     
     @usableFromInline
     internal static func _deallocate(_ pointer: UnsafeMutableRawPointer) {
+        #if !hasFeature(Embedded) && (canImport(Darwin) || canImport(Bionic) || canImport(Glibc) || canImport(Musl) || canImport(ucrt) || canImport(WASILibc))
+        free(pointer)
+        #else
         unsafe pointer.deallocate()
+        #endif
     }
     
     @usableFromInline
