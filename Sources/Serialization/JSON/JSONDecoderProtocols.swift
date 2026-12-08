@@ -92,6 +92,18 @@ public protocol JSONDictionaryDecoder: CommonStructDecoder, CommonDictionaryDeco
     @_lifetime(self: copy self)
     mutating func withWrappingDecoder<T>(_ closure: (inout ValueDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T
 
+    /// Wraps the remaining fields of this object in a `ValueDecoder` (like
+    /// ``withWrappingDecoder(_:)``), skipping the single field most recently matched by
+    /// ``peekField(key:decodeValue:)`` so the inner decoder does not re-scan or re-match
+    /// the discriminator.
+    ///
+    /// Use this when the inner decoder ignores the peeked discriminator (for example,
+    /// typed union members that already dispatched on `"$type"`). Callers that require
+    /// the discriminator to remain visible (such as unknown-type fallbacks or
+    /// `withRawJSONBytes`) must use ``withWrappingDecoder(_:)``.
+    @_lifetime(self: copy self)
+    mutating func withWrappingDecoderSkippingPeekedField<T>(_ closure: (inout ValueDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T
+
     /// Scans top-level keys of the current object for a field matching `key`,
     /// skipping non-matching values without allocating intermediate trees.
     ///
@@ -140,6 +152,13 @@ public extension JSONDictionaryDecoder where Self: ~Escapable {
             try closure(key, &valueDecoder)
             return false
         }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    mutating func withWrappingDecoderSkippingPeekedField<T>(_ closure: (inout ValueDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
+        try self.withWrappingDecoder(closure)
     }
 }
 

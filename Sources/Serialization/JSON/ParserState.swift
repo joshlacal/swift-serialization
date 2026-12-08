@@ -258,11 +258,7 @@ extension JSONParserDecoder {
                 // document is accepted. Everything else (leading/double commas, numbers,
                 // escapes, control characters, UTF-8) is validated strictly.
                 _ = try reader.consumeWhitespaceAndPeek()
-                let start = reader.readOffset
-                let allASCII = try reader.validateAndSkipValue(maxDepth: remainingDepth, allowTrailingCommas: true)
-                if !allASCII && !reader.utf8Validated {
-                    try reader.validateUTF8(from: start, to: reader.readOffset)
-                }
+                try reader.validateAndSkipValue(maxDepth: remainingDepth, allowTrailingCommas: true)
             } catch {
                 throw error.at(self.codingPath)
             }
@@ -611,10 +607,18 @@ extension JSONParserDecoder {
                 guard checkRemainingBytes(len) else {
                     throw JSONError.unexpectedEndOfFile
                 }
-                let cmp = bytes.extracting(unchecked: readOffset..<(readOffset &+ len)).withUnsafeBytes { buff in
-                    memcmp(buff.baseAddress!, str.utf8Start, len)
+                guard len > 0 else {
+                    return true
                 }
-                guard cmp == 0 else {
+                let matched = bytes.extracting(unchecked: readOffset..<(readOffset &+ len)).withUnsafeBytes { buff in
+                    guard let base = buff.baseAddress else { return false }
+                    return DecodingFieldUTF8SpanRawByteEquivalanceComparator._rawBytesEqual(
+                        str.utf8Start,
+                        base.assumingMemoryBound(to: UInt8.self),
+                        count: len
+                    )
+                }
+                guard matched else {
                     return false
                 }
                 self.moveReaderIndex(forwardBy: len)
@@ -722,8 +726,105 @@ extension JSONParserDecoder {
                 return result
             }
 
+            @usableFromInline
+            internal struct _EscapedStringBuffer: ~Copyable {
+                var stackBase: UnsafeMutablePointer<UInt8>
+                var stackCapacity: Int
+                var stackCount: Int
+                var heap: UniqueArray<UInt8>
+                var usingHeap: Bool
+
+                @inline(__always)
+                init(stackBase: UnsafeMutablePointer<UInt8>, stackCapacity: Int) {
+                    self.stackBase = stackBase
+                    self.stackCapacity = stackCapacity
+                    self.stackCount = 0
+                    self.heap = UniqueArray<UInt8>()
+                    self.usingHeap = false
+                }
+
+                @inline(never)
+                mutating func _spillToHeap(additionalBytes: Int) {
+                    let needed = stackCount &+ additionalBytes
+                    let cap = max((needed &* 2) &+ 128, 1024)
+                    heap.reserveCapacity(cap)
+                    if stackCount > 0 {
+                        heap.append(copying: UnsafeRawBufferPointer(start: stackBase, count: stackCount))
+                    }
+                    usingHeap = true
+                }
+
+                @inline(__always)
+                mutating func append(_ byte: UInt8) {
+                    if _fastPath(!usingHeap) {
+                        if _fastPath(stackCount < stackCapacity) {
+                            stackBase[stackCount] = byte
+                            stackCount &+= 1
+                            return
+                        }
+                        _spillToHeap(additionalBytes: 1)
+                    }
+                    heap.append(byte)
+                }
+
+                @inline(__always)
+                mutating func appendUnicodeScalar(_ scalar: Unicode.Scalar) {
+                    let v = scalar.value
+                    if v < 0x80 {
+                        append(UInt8(truncatingIfNeeded: v))
+                    } else if v < 0x800 {
+                        append(UInt8(truncatingIfNeeded: 0xC0 | (v &>> 6)))
+                        append(UInt8(truncatingIfNeeded: 0x80 | (v & 0x3F)))
+                    } else if v < 0x10000 {
+                        append(UInt8(truncatingIfNeeded: 0xE0 | (v &>> 12)))
+                        append(UInt8(truncatingIfNeeded: 0x80 | ((v &>> 6) & 0x3F)))
+                        append(UInt8(truncatingIfNeeded: 0x80 | (v & 0x3F)))
+                    } else {
+                        append(UInt8(truncatingIfNeeded: 0xF0 | (v &>> 18)))
+                        append(UInt8(truncatingIfNeeded: 0x80 | ((v &>> 12) & 0x3F)))
+                        append(UInt8(truncatingIfNeeded: 0x80 | ((v &>> 6) & 0x3F)))
+                        append(UInt8(truncatingIfNeeded: 0x80 | (v & 0x3F)))
+                    }
+                }
+
+                @inline(__always)
+                mutating func append(copying span: RawSpan) {
+                    let n = span.byteCount
+                    guard n > 0 else { return }
+                    if _fastPath(!usingHeap) {
+                        if _fastPath(stackCount &+ n <= stackCapacity) {
+                            span.withUnsafeBytes { src in
+                                if let base = src.baseAddress {
+                                    memcpy(stackBase + stackCount, base, n)
+                                }
+                            }
+                            stackCount &+= n
+                            return
+                        }
+                        _spillToHeap(additionalBytes: n)
+                    }
+                    span.withUnsafeBytes { src in
+                        heap.append(copying: src)
+                    }
+                }
+
+                @inline(__always)
+                func makeString(isKnownASCII: Bool) -> String {
+                    if _fastPath(!usingHeap) {
+                        let span = Span<UInt8>(_unsafeStart: stackBase, count: stackCount)
+                        return String(copying: UTF8Span(unchecked: span, isKnownASCII: isKnownASCII))
+                    } else {
+                        return String(copying: UTF8Span(unchecked: heap.span, isKnownASCII: isKnownASCII))
+                    }
+                }
+            }
+
             @_lifetime(self: copy self)
-            internal mutating func _parseUnicodeSequence(into string: inout UniqueArray<UInt8>, allowNulls: Bool = true) throws(JSONError) {
+            internal mutating func _parseUnicodeSequence(
+                into output: inout _EscapedStringBuffer,
+                allASCII: inout Bool,
+                allowNulls: Bool = true
+            ) throws(JSONError) {
                 let startIndex = readOffset
                 let bitPattern = try _parseUnicodeHexSequence(allowNulls: allowNulls)
 
@@ -741,46 +842,49 @@ extension JSONParserDecoder {
 
                     let encodedScalar = UTF16.EncodedScalar([leadingSurrogateBitPattern, trailingSurrogateBitPattern])
                     let unicode = UTF16.decode(encodedScalar)
-                    UTF8.encode(unicode) { codeUnit in
-                        string.append(codeUnit)
-                    }
+                    allASCII = false
+                    output.appendUnicodeScalar(unicode)
                 } else {
                     guard let unicode = Unicode.Scalar(bitPattern) else {
                         throw .couldNotCreateUnicodeScalarFromUInt32(location: .countingLinesAndColumns(upTo: startIndex, in: bytes), unicodeScalarValue: UInt32(bitPattern))
                     }
-                    UTF8.encode(unicode) { codeUnit in
-                        string.append(codeUnit)
+                    if bitPattern >= 0x80 {
+                        allASCII = false
                     }
+                    output.appendUnicodeScalar(unicode)
                 }
             }
 
             @_lifetime(self: copy self)
-            internal mutating func _parseEscapeSequence(into string: inout UniqueArray<UInt8>) throws(JSONError) {
-                while let next = read() {
-                    switch next {
-                    case UInt8(ascii: "\""):
-                        return string.append(.init(ascii: "\""))
-                    case UInt8(ascii: "\\"):
-                        return string.append(.init(ascii: "\\"))
-                    case UInt8(ascii: "/"):
-                        return string.append(.init(ascii: "/"))
-                    case UInt8(ascii: "b"):
-                        return string.append(0x08) // \b
-                    case UInt8(ascii: "f"):
-                        return string.append(0x0C) // \f
-                    case UInt8(ascii: "n"):
-                        return string.append(0x0A) // \n
-                    case UInt8(ascii: "r"):
-                        return string.append(0x0D) // \r
-                    case UInt8(ascii: "t"):
-                        return string.append(0x09) // \t
-                    case UInt8(ascii: "u"):
-                        return try _parseUnicodeSequence(into: &string)
-                    default:
-                        throw .unexpectedEscapedCharacter(ascii: next, location: .countingLinesAndColumns(upTo: readOffset, in: bytes))
-                    }
+            internal mutating func _parseEscapeSequence(
+                into output: inout _EscapedStringBuffer,
+                allASCII: inout Bool
+            ) throws(JSONError) {
+                guard let next = read() else {
+                    throw .unexpectedEndOfFile
                 }
-                throw .unexpectedEndOfFile
+                switch next {
+                case UInt8(ascii: "\""):
+                    output.append(.init(ascii: "\""))
+                case UInt8(ascii: "\\"):
+                    output.append(.init(ascii: "\\"))
+                case UInt8(ascii: "/"):
+                    output.append(.init(ascii: "/"))
+                case UInt8(ascii: "b"):
+                    output.append(0x08) // \b
+                case UInt8(ascii: "f"):
+                    output.append(0x0C) // \f
+                case UInt8(ascii: "n"):
+                    output.append(0x0A) // \n
+                case UInt8(ascii: "r"):
+                    output.append(0x0D) // \r
+                case UInt8(ascii: "t"):
+                    output.append(0x09) // \t
+                case UInt8(ascii: "u"):
+                    try _parseUnicodeSequence(into: &output, allASCII: &allASCII)
+                default:
+                    throw .unexpectedEscapedCharacter(ascii: next, location: .countingLinesAndColumns(upTo: readOffset, in: bytes))
+                }
             }
 
             /// Validates an escape sequence without allocating output bytes (used by strict raw-slice validation).
@@ -815,32 +919,64 @@ extension JSONParserDecoder {
                 }
             }
 
+            /// Decodes an escaped JSON string into a single `String` using a 512-byte stack fast-path
+            /// buffer (0 intermediate heap allocations for <= 512 B strings) that spills once to a
+            /// pre-sized `UniqueArray<UInt8>` for longer strings. Validates UTF-8 only on non-ASCII
+            /// literal chunks when `utf8Validated == false`.
+            @usableFromInline
+            @inline(never)
             @_lifetime(self: copy self)
-            internal mutating func _slowpath_continueParsingString(into output: inout UniqueArray<UInt8>) throws(JSONError) {
-                let startOffset = self.readOffset
-                var chunkStart = startOffset
+            internal mutating func _decodeEscapedString(
+                startIndex: Int,
+                stopByte: UInt8,
+                firstChunkIsASCII: Bool
+            ) throws(JSONError) -> String {
+                guard stopByte == ._backslash else {
+                    throw .unescapedControlCharacterInString(ascii: stopByte, location: .countingLinesAndColumns(upTo: readOffset, in: bytes))
+                }
 
-                while true {
-                    let byte = try skipUTF8StringTillQuoteOrBackslashOrInvalidCharacter()
-                    switch byte {
-                    case ._backslash, ._quote:
-                        if readOffset > chunkStart {
-                            let span = bytes.extracting(unchecked: chunkStart..<readOffset)
-                            span.withUnsafeBytes {
-                                output.append(copying: $0)
+                let firstEnd = readOffset
+                if !firstChunkIsASCII && !utf8Validated {
+                    try validateUTF8(from: startIndex, to: firstEnd)
+                }
+
+                return try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 512) { tempBuf throws(JSONError) -> String in
+                    var output = _EscapedStringBuffer(stackBase: tempBuf.baseAddress!, stackCapacity: 512)
+                    var allASCII = firstChunkIsASCII
+
+                    if firstEnd > startIndex {
+                        output.append(copying: bytes.extracting(unchecked: startIndex..<firstEnd))
+                    }
+
+                    moveReaderIndex(forwardBy: 1) // consume first backslash
+                    try _parseEscapeSequence(into: &output, allASCII: &allASCII)
+
+                    var chunkStart = self.readOffset
+                    while true {
+                        let (byte, chunkASCII) = try skipUTF8StringTillQuoteOrBackslashOrInvalidCharacterTrackingASCII()
+                        if !chunkASCII {
+                            allASCII = false
+                            if !utf8Validated {
+                                try validateUTF8(from: chunkStart, to: readOffset)
                             }
                         }
-                        moveReaderIndex(forwardBy: 1)
-
-                        if byte == ._backslash {
-                            try _parseEscapeSequence(into: &output)
+                        switch byte {
+                        case ._quote:
+                            if readOffset > chunkStart {
+                                output.append(copying: bytes.extracting(unchecked: chunkStart..<readOffset))
+                            }
+                            moveReaderIndex(forwardBy: 1) // consume closing quote
+                            return output.makeString(isKnownASCII: allASCII)
+                        case ._backslash:
+                            if readOffset > chunkStart {
+                                output.append(copying: bytes.extracting(unchecked: chunkStart..<readOffset))
+                            }
+                            moveReaderIndex(forwardBy: 1) // consume backslash
+                            try _parseEscapeSequence(into: &output, allASCII: &allASCII)
                             chunkStart = self.readOffset
-                        } else if byte == ._quote {
-                            return
+                        default:
+                            throw JSONError.unescapedControlCharacterInString(ascii: byte, location: .countingLinesAndColumns(upTo: readOffset, in: bytes))
                         }
-
-                    default:
-                        throw JSONError.unescapedControlCharacterInString(ascii: byte, location: .countingLinesAndColumns(upTo: readOffset, in: bytes))
                     }
                 }
             }
@@ -897,45 +1033,14 @@ extension JSONParserDecoder {
                 stopByte: UInt8,
                 firstChunkIsASCII: Bool
             ) throws(_JSONDecodingError) -> ParsedString {
-                guard stopByte == ._backslash else {
-                    throw .json(.unescapedControlCharacterInString(ascii: stopByte, location: .countingLinesAndColumns(upTo: readOffset, in: bytes)))
-                }
-
-                let firstSectionSubspan = bytes.extracting(unchecked: startIndex..<readOffset)
-                let firstSectionUTF8Span: UTF8Span
-                if firstChunkIsASCII {
-                    firstSectionUTF8Span = UTF8Span(unchecked: .init(_bytes: firstSectionSubspan), isKnownASCII: true)
-                } else if utf8Validated {
-                    firstSectionUTF8Span = UTF8Span(unchecked: .init(_bytes: firstSectionSubspan), isKnownASCII: false)
-                } else {
-                    do {
-                        firstSectionUTF8Span = try UTF8Span(validating: .init(_bytes: firstSectionSubspan))
-                    } catch {
-                        throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: bytes)))
-                    }
-                }
-
-                moveReaderIndex(forwardBy: 1) // consume backslash
-                let firstStringChunk = String(copying: firstSectionUTF8Span)
-                var buffer = UniqueArray<UInt8>()
-
-                try _parseEscapeSequence(into: &buffer) ^^ .jsonError
-                try _slowpath_continueParsingString(into: &buffer) ^^ .jsonError
-
-                do {
-                    let span = buffer.span
-                    let utf8Span: UTF8Span = if utf8Validated {
-                        UTF8Span(unchecked: span, isKnownASCII: false)
-                    } else {
-                        try UTF8Span(validating: span)
-                    }
-                    let output = firstStringChunk + String(copying: utf8Span)
-                    let subspan = bytes.extracting(unchecked: Range(uncheckedBounds: (startIndex, readOffset - 1)))
-                    let fullContentsSpan = UTF8Span(unchecked: .init(_bytes: subspan))
-                    return .string(output, fullContentsSpan)
-                } catch {
-                    throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: bytes)))
-                }
+                let output = try _decodeEscapedString(
+                    startIndex: startIndex,
+                    stopByte: stopByte,
+                    firstChunkIsASCII: firstChunkIsASCII
+                ) ^^ .jsonError
+                let subspan = bytes.extracting(unchecked: Range(uncheckedBounds: (startIndex, readOffset - 1)))
+                let fullContentsSpan = UTF8Span(unchecked: .init(_bytes: subspan))
+                return .string(output, fullContentsSpan)
             }
 
             @inlinable
@@ -975,35 +1080,12 @@ extension JSONParserDecoder {
                 firstChunkIsASCII: Bool,
                 output: inout String
             ) throws(JSONError) -> RawSpan {
-                guard stopByte == ._backslash else {
-                    throw JSONError.unescapedControlCharacterInString(ascii: stopByte, location: .countingLinesAndColumns(upTo: readOffset, in: bytes))
-                }
-
-                let firstSubspan = bytes.extracting(unchecked: startIndex..<readOffset)
-                let firstStringChunk: String
-                if firstChunkIsASCII {
-                    firstStringChunk = String(copying: UTF8Span(unchecked: .init(_bytes: firstSubspan), isKnownASCII: true))
-                } else if utf8Validated {
-                    firstStringChunk = String(copying: UTF8Span(unchecked: .init(_bytes: firstSubspan), isKnownASCII: false))
-                } else {
-                    guard let s = String._tryFromUTF8(firstSubspan) else {
-                        throw JSONError.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: bytes))
-                    }
-                    firstStringChunk = s
-                }
-
-                moveReaderIndex(forwardBy: 1) // consume backslash
-                var remainingBytes = UniqueArray<UInt8>()
-                try _parseEscapeSequence(into: &remainingBytes)
-                try _slowpath_continueParsingString(into: &remainingBytes)
-
-                do {
-                    let utf8Span = try UTF8Span(validating: remainingBytes.span)
-                    output = firstStringChunk + String(copying: utf8Span)
-                    return bytes.extracting(unchecked: startIndex..<(readOffset - 1))
-                } catch {
-                    throw JSONError.cannotConvertInputStringDataToUTF8(location: self.sourceLocation)
-                }
+                output = try _decodeEscapedString(
+                    startIndex: startIndex,
+                    stopByte: stopByte,
+                    firstChunkIsASCII: firstChunkIsASCII
+                )
+                return bytes.extracting(unchecked: startIndex..<(readOffset - 1))
             }
 
             // MARK: - Numbers (SWAR 8-Digit Integer + Clinger/Eisel-Lemire Float64)
@@ -2094,18 +2176,20 @@ extension JSONParserDecoder {
             }
 
             /// Strictly skips string contents after opening quote through closing quote,
-            /// validating control characters (< 0x20) and escape sequences without heap allocations.
-            /// Returns `true` if all bytes inside the string were 7-bit ASCII.
+            /// validating control characters (< 0x20), escape sequences, and UTF-8 on non-ASCII
+            /// string chunks (when input is not already UTF-8-validated) without heap allocations.
             @inlinable
             @_lifetime(self: copy self)
-            mutating func skipStringStrictReturningIsASCII() throws(JSONError) -> Bool {
-                var allASCII = true
+            mutating func skipStringStrict() throws(JSONError) {
                 while true {
+                    let chunkStart = readOffset
                     let (byte, chunkASCII) = try skipUTF8StringTillQuoteOrBackslashOrInvalidCharacterTrackingASCII()
-                    if !chunkASCII { allASCII = false }
+                    if _slowPath(!chunkASCII && !utf8Validated) {
+                        try validateUTF8(from: chunkStart, to: readOffset)
+                    }
                     if _fastPath(byte == ._quote) {
                         moveReaderIndex(forwardBy: 1) // consume closing quote
-                        return allASCII
+                        return
                     } else if byte == ._backslash {
                         moveReaderIndex(forwardBy: 1) // consume backslash
                         try _validateEscapeSequence()
@@ -2254,14 +2338,16 @@ extension JSONParserDecoder {
 
             /// Strictly validates and skips a single JSON value with zero heap allocations and no recursion,
             /// using a 512-bit stack bitset and SIMD16 string/whitespace scanning.
-            /// Returns `true` if all bytes in the skipped value are 7-bit ASCII (so UTF-8 validation is already proven).
+            /// Non-ASCII string chunks are UTF-8-validated in place when `utf8Validated == false`; all
+            /// non-string JSON tokens are strictly 7-bit ASCII, so the entire skipped value is guaranteed
+            /// valid UTF-8 on return.
+            @discardableResult
             @inlinable
             @_lifetime(self: copy self)
             mutating func validateAndSkipValue(maxDepth: Int, allowTrailingCommas: Bool) throws(JSONError) -> Bool {
                 let limit = min(max(maxDepth, 0), 512)
                 var kindBits = InlineArray<8, UInt64>(repeating: 0)
                 var depth = 0
-                var allASCII = true
 
                 mainLoop: while true {
                     // Expect a JSON value.
@@ -2269,7 +2355,7 @@ extension JSONParserDecoder {
                     switch byte {
                     case ._quote:
                         moveReaderIndex(forwardBy: 1)
-                        if !(try skipStringStrictReturningIsASCII()) { allASCII = false }
+                        try skipStringStrict()
                     case ._openbrace:
                         guard depth < limit else {
                             throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
@@ -2289,7 +2375,7 @@ extension JSONParserDecoder {
                                 throw JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: next, location: sourceLocation)
                             }
                             moveReaderIndex(forwardBy: 1)
-                            if !(try skipStringStrictReturningIsASCII()) { allASCII = false }
+                            try skipStringStrict()
                             let colon = try consumeWhitespaceAndPeek()
                             try expectObjectKeyValueColon(colon)
                             moveReaderIndex(forwardBy: 1)
@@ -2343,7 +2429,7 @@ extension JSONParserDecoder {
                                     throw JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: keyStart, location: sourceLocation)
                                 }
                                 moveReaderIndex(forwardBy: 1)
-                                if !(try skipStringStrictReturningIsASCII()) { allASCII = false }
+                                try skipStringStrict()
                                 let colon = try consumeWhitespaceAndPeek()
                                 try expectObjectKeyValueColon(colon)
                                 moveReaderIndex(forwardBy: 1)
@@ -2376,14 +2462,15 @@ extension JSONParserDecoder {
                         }
                     }
 
-                    return allASCII
+                    return true
                 }
             }
 
             /// Strictly validates and skips the remainder of an already-opened JSON object
             /// (`midContainer == true`), leaving `readOffset` positioned AT the closing `}`
             /// (NOT past it) so the enclosing `DictionaryDecoder._finish()` consumes `}` cleanly.
-            /// Returns `true` if all bytes in the object were 7-bit ASCII.
+            /// Non-ASCII string chunks are UTF-8-validated in place when `utf8Validated == false`.
+            @discardableResult
             @inlinable
             @_lifetime(self: copy self)
             mutating func validateAndSkipRestOfObjectLeavingCloseBrace(maxDepth: Int, allowTrailingCommas: Bool) throws(JSONError) -> Bool {
@@ -2397,14 +2484,13 @@ extension JSONParserDecoder {
                 var kindBits = InlineArray<8, UInt64>(repeating: 0)
                 kindBits[0] = 1 // outer container at depth 0 is an object
                 var depth = 1
-                var allASCII = true
 
                 // Parse first key and colon of the outer object.
                 guard first == ._quote else {
                     throw JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: first, location: sourceLocation)
                 }
                 moveReaderIndex(forwardBy: 1)
-                if !(try skipStringStrictReturningIsASCII()) { allASCII = false }
+                try skipStringStrict()
                 let firstColon = try consumeWhitespaceAndPeek()
                 try expectObjectKeyValueColon(firstColon)
                 moveReaderIndex(forwardBy: 1)
@@ -2414,7 +2500,7 @@ extension JSONParserDecoder {
                     switch byte {
                     case ._quote:
                         moveReaderIndex(forwardBy: 1)
-                        if !(try skipStringStrictReturningIsASCII()) { allASCII = false }
+                        try skipStringStrict()
                     case ._openbrace:
                         guard depth < limit else {
                             throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
@@ -2434,7 +2520,7 @@ extension JSONParserDecoder {
                                 throw JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: next, location: sourceLocation)
                             }
                             moveReaderIndex(forwardBy: 1)
-                            if !(try skipStringStrictReturningIsASCII()) { allASCII = false }
+                            try skipStringStrict()
                             let colon = try consumeWhitespaceAndPeek()
                             try expectObjectKeyValueColon(colon)
                             moveReaderIndex(forwardBy: 1)
@@ -2481,7 +2567,7 @@ extension JSONParserDecoder {
                                     }
                                     if depth == 1 {
                                         // Leave readOffset AT the outer closing brace!
-                                        return allASCII
+                                        return true
                                     }
                                     moveReaderIndex(forwardBy: 1)
                                     depth &-= 1
@@ -2491,7 +2577,7 @@ extension JSONParserDecoder {
                                     throw JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: keyStart, location: sourceLocation)
                                 }
                                 moveReaderIndex(forwardBy: 1)
-                                if !(try skipStringStrictReturningIsASCII()) { allASCII = false }
+                                try skipStringStrict()
                                 let colon = try consumeWhitespaceAndPeek()
                                 try expectObjectKeyValueColon(colon)
                                 moveReaderIndex(forwardBy: 1)
@@ -2499,7 +2585,7 @@ extension JSONParserDecoder {
                             } else if sep == ._closebrace {
                                 if depth == 1 {
                                     // Leave readOffset AT the outer closing brace!
-                                    return allASCII
+                                    return true
                                 }
                                 moveReaderIndex(forwardBy: 1)
                                 depth &-= 1
@@ -2528,7 +2614,7 @@ extension JSONParserDecoder {
                         }
                     }
 
-                    return allASCII
+                    return true
                 }
             }
         }
@@ -2615,15 +2701,11 @@ extension JSONParserDecoder.ParserState {
                 throw JSONError.unexpectedCharacter(ascii: byte, location: reader.sourceLocation)
             }
 
-            let start = reader.readOffset
             let remainingDepth = max(0, JSONParserDecoder.maximumRecursionDepth - self.depth)
-            let allASCII = try reader.validateAndSkipValue(
+            try reader.validateAndSkipValue(
                 maxDepth: remainingDepth,
                 allowTrailingCommas: true
             )
-            if !allASCII && !reader.utf8Validated {
-                try reader.validateUTF8(from: start, to: reader.readOffset)
-            }
             return CodingError.typeMismatch(
                 expectedTypeDescription: expectedTypeDescription,
                 actualValueDescription: actualValueDescription,

@@ -83,6 +83,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         public typealias KeyDecoder = JSONPrimitiveDecoder
         
         internal var dictionary: OrderedDictionary<String, JSONPrimitive>
+        internal var lastPeekedKey: String? = nil
         
         internal let options: Options
         internal let depth: Int
@@ -216,6 +217,19 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             var subDecoder = JSONPrimitiveDecoder(value: .dictionary(Array(self.dictionary)), options: self.options, codingPath: self.codingPath, depth: self.depth)
             let result = try closure(&subDecoder)
             self.dictionary.removeAll()
+            self.lastPeekedKey = nil
+            return result
+        }
+
+        public mutating func withWrappingDecoderSkippingPeekedField<T>(_ closure: (inout ValueDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
+            var remaining = self.dictionary
+            if let key = self.lastPeekedKey {
+                remaining.removeValue(forKey: key)
+            }
+            var subDecoder = JSONPrimitiveDecoder(value: .dictionary(Array(remaining)), options: self.options, codingPath: self.codingPath, depth: self.depth)
+            let result = try closure(&subDecoder)
+            self.dictionary.removeAll()
+            self.lastPeekedKey = nil
             return result
         }
 
@@ -223,6 +237,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             key: StaticString,
             decodeValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> T
         ) throws(CodingError.Decoding) -> T? {
+            self.lastPeekedKey = nil
             let keyStr = key.description
             guard let val = dictionary[keyStr] else { return nil }
             var valueDecoder = JSONPrimitiveDecoder(
@@ -231,7 +246,9 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
                 codingPath: self.codingPath.appending(keyStr),
                 depth: self.depth
             )
-            return try valueDecoderClosure(&valueDecoder)
+            let result = try valueDecoderClosure(&valueDecoder)
+            self.lastPeekedKey = keyStr
+            return result
         }
         
         public func prepareIntermediateValueStorage() -> JSONIntermediateKeyValueStorage {

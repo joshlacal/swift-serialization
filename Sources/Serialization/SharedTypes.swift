@@ -340,32 +340,73 @@ public struct DecodingFieldUTF8SpanRawByteEquivalanceComparator: DecodingFieldUT
     }
     
     @_alwaysEmitIntoClient
+    @_transparent
+    internal static func _rawBytesEqual(
+        _ lhs: UnsafePointer<UInt8>,
+        _ rhs: UnsafePointer<UInt8>,
+        count len: Int
+    ) -> Bool {
+        if len >= 8 {
+            if len <= 16 {
+                let l0 = UnsafeRawPointer(lhs).loadUnaligned(as: UInt64.self)
+                let r0 = UnsafeRawPointer(rhs).loadUnaligned(as: UInt64.self)
+                let l1 = UnsafeRawPointer(lhs).loadUnaligned(fromByteOffset: len &- 8, as: UInt64.self)
+                let r1 = UnsafeRawPointer(rhs).loadUnaligned(fromByteOffset: len &- 8, as: UInt64.self)
+                return ((l0 ^ r0) | (l1 ^ r1)) == 0
+            }
+            return memcmp(lhs, rhs, len) == 0
+        }
+        if len >= 4 {
+            let l0 = UnsafeRawPointer(lhs).loadUnaligned(as: UInt32.self)
+            let r0 = UnsafeRawPointer(rhs).loadUnaligned(as: UInt32.self)
+            let l1 = UnsafeRawPointer(lhs).loadUnaligned(fromByteOffset: len &- 4, as: UInt32.self)
+            let r1 = UnsafeRawPointer(rhs).loadUnaligned(fromByteOffset: len &- 4, as: UInt32.self)
+            return ((l0 ^ r0) | (l1 ^ r1)) == 0
+        }
+        if len == 3 {
+            return lhs[0] == rhs[0] && lhs[1] == rhs[1] && lhs[2] == rhs[2]
+        }
+        if len == 2 {
+            return lhs[0] == rhs[0] && lhs[1] == rhs[1]
+        }
+        if len == 1 {
+            return lhs[0] == rhs[0]
+        }
+        return true
+    }
+
+    @_alwaysEmitIntoClient
     @inline(__always)
     public func matchesSpan(_ span: UTF8Span) -> Bool {
-        guard self.buffer.count == span.count else { return false }
-        // Two empty keys are equal; this also avoids handing a possibly-nil base address to memcmp.
-        guard !self.buffer.isEmpty else { return true }
+        let len = self.buffer.count
+        guard len == span.count else { return false }
+        // Two empty keys are equal; this also avoids handing a possibly-nil base address to loads/memcmp.
+        guard len > 0 else { return true }
 
         return span.span.withUnsafeBufferPointer { buf2 in
             guard let lhs = self.buffer.baseAddress, let rhs = buf2.baseAddress else { return false }
-            return memcmp(lhs, rhs, self.buffer.count) == 0
+            return Self._rawBytesEqual(lhs, rhs, count: len)
         }
     }
     
     @_alwaysEmitIntoClient
-    @inline(__always)
+    @_transparent
     public static func ~= (lhs: StaticString, rhs: Self) -> Bool {
         // `utf8Start`/`utf8CodeUnitCount` trap for a single-scalar (non-pointer) StaticString.
         guard _fastPath(lhs.hasPointerRepresentation) else {
+            if lhs.isASCII {
+                return rhs.buffer.count == 1 && rhs.buffer[0] == UInt8(truncatingIfNeeded: lhs.unicodeScalar.value)
+            }
             return lhs.withUTF8SpanForCodable { (span: UTF8Span) -> Bool in rhs.matchesSpan(span) }
         }
-        guard lhs.utf8CodeUnitCount == rhs.buffer.count else {
+        let len = lhs.utf8CodeUnitCount
+        guard len == rhs.buffer.count else {
             return false
         }
-        guard let rhsBase = rhs.buffer.baseAddress, lhs.utf8CodeUnitCount > 0 else {
+        guard let rhsBase = rhs.buffer.baseAddress, len > 0 else {
             return true // both empty
         }
-        return memcmp(lhs.utf8Start, rhsBase, lhs.utf8CodeUnitCount) == 0
+        return Self._rawBytesEqual(lhs.utf8Start, rhsBase, count: len)
     }
 }
 
