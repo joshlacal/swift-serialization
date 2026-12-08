@@ -18,6 +18,9 @@ import stdlib_h
 #if canImport(xlocale)
 import xlocale
 #endif
+#if canImport(_xlocale_stdlib_h)
+import _xlocale_stdlib_h
+#endif
 #elseif canImport(Bionic)
 import Bionic
 #elseif canImport(Glibc)

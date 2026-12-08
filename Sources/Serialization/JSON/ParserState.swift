@@ -2234,13 +2234,153 @@ extension JSONParserDecoder {
                 }
             }
 
+            /// Packs four 16-lane byte masks (64 bytes total) into a 64-bit bitmask
+            /// where bit `i` (`0..<64`) is 1 iff byte `i` matched.
+            /// Uses `.evenHalf` instead of `SIMD8(truncatingIfNeeded:)` so Swift 6.4.2
+            /// never outlines a `bl` call inside hot loops: lowers to pure inline NEON
+            /// `4 and.16b + 7 usra.8h + 3 uzp1.16b + xtn.8b + fmov` (16 instructions, zero spills).
+            @inlinable
+            @inline(__always)
+            internal static func simd64MaskToBitmask(
+                _ m0: SIMDMask<SIMD16<Int8>>,
+                _ m1: SIMDMask<SIMD16<Int8>>,
+                _ m2: SIMDMask<SIMD16<Int8>>,
+                _ m3: SIMDMask<SIMD16<Int8>>
+            ) -> UInt64 {
+                #if _endian(little)
+                let bitMask = unsafeBitCast(SIMD2<UInt64>(repeating: 0x8040_2010_0804_0201), to: SIMD16<UInt8>.self)
+                let w0 = unsafeBitCast(unsafeBitCast(m0, to: SIMD16<UInt8>.self) & bitMask, to: SIMD8<UInt16>.self)
+                let w1 = unsafeBitCast(unsafeBitCast(m1, to: SIMD16<UInt8>.self) & bitMask, to: SIMD8<UInt16>.self)
+                let w2 = unsafeBitCast(unsafeBitCast(m2, to: SIMD16<UInt8>.self) & bitMask, to: SIMD8<UInt16>.self)
+                let w3 = unsafeBitCast(unsafeBitCast(m3, to: SIMD16<UInt8>.self) & bitMask, to: SIMD8<UInt16>.self)
+                let b0 = unsafeBitCast(w0 &+ (w0 &>> 8), to: SIMD16<UInt8>.self).evenHalf
+                let b1 = unsafeBitCast(w1 &+ (w1 &>> 8), to: SIMD16<UInt8>.self).evenHalf
+                let b2 = unsafeBitCast(w2 &+ (w2 &>> 8), to: SIMD16<UInt8>.self).evenHalf
+                let b3 = unsafeBitCast(w3 &+ (w3 &>> 8), to: SIMD16<UInt8>.self).evenHalf
+                let q0 = unsafeBitCast(SIMD16<UInt8>(lowHalf: b0, highHalf: b1), to: SIMD8<UInt16>.self)
+                let q1 = unsafeBitCast(SIMD16<UInt8>(lowHalf: b2, highHalf: b3), to: SIMD8<UInt16>.self)
+                let c0 = unsafeBitCast(q0 &+ (q0 &>> 8), to: SIMD16<UInt8>.self).evenHalf
+                let c1 = unsafeBitCast(q1 &+ (q1 &>> 8), to: SIMD16<UInt8>.self).evenHalf
+                let r = unsafeBitCast(SIMD16<UInt8>(lowHalf: c0, highHalf: c1), to: SIMD8<UInt16>.self)
+                let out = unsafeBitCast(r &+ (r &>> 8), to: SIMD16<UInt8>.self).evenHalf
+                return unsafeBitCast(out, to: UInt64.self)
+                #else
+                var result: UInt64 = 0
+                for i in 0..<16 { if m0[i] { result |= UInt64(1) &<< i } }
+                for i in 0..<16 { if m1[i] { result |= UInt64(1) &<< (i &+ 16) } }
+                for i in 0..<16 { if m2[i] { result |= UInt64(1) &<< (i &+ 32) } }
+                for i in 0..<16 { if m3[i] { result |= UInt64(1) &<< (i &+ 48) } }
+                return result
+                #endif
+            }
+
+            /// Packs a single 16-lane byte mask into bits `0..<16` of a `UInt64`
+            /// (with upper 48 bits guaranteed zero), avoiding any outlined helper calls.
+            @inlinable
+            @inline(__always)
+            internal static func simd16MaskToBitmask(_ m: SIMDMask<SIMD16<Int8>>) -> UInt64 {
+                #if _endian(little)
+                let bitMask = unsafeBitCast(SIMD2<UInt64>(repeating: 0x8040_2010_0804_0201), to: SIMD16<UInt8>.self)
+                let lanes = unsafeBitCast(unsafeBitCast(m, to: SIMD16<UInt8>.self) & bitMask, to: SIMD2<UInt64>.self)
+                let mul: UInt64 = 0x0101_0101_0101_0101
+                let lo = (lanes[0] &* mul) &>> 56
+                let hi = ((lanes[1] &* mul) &>> 56) &<< 8
+                return lo | hi
+                #else
+                var result: UInt64 = 0
+                for i in 0..<16 { if m[i] { result |= UInt64(1) &<< i } }
+                return result
+                #endif
+            }
+
+            /// Computes the 64-bit prefix-XOR string-interior mask for a 64-byte chunk.
+            /// Given `unescapedQuotes` (1-bits at unescaped `"` bytes) and `prevInString`
+            /// (`0` if entering outside a string, `~0` if entering inside a string),
+            /// returns a mask whose bit `i` is `1` for opening `"` and interior bytes,
+            /// and `0` for closing `"` and bytes outside strings.
+            @inlinable
+            @inline(__always)
+            internal static func prefixXorInString(_ unescapedQuotes: UInt64, prevInString: UInt64) -> UInt64 {
+                var m = unescapedQuotes
+                m ^= m &<< 1
+                m ^= m &<< 2
+                m ^= m &<< 4
+                m ^= m &<< 8
+                m ^= m &<< 16
+                m ^= m &<< 32
+                return m ^ prevInString
+            }
+
+            /// Computes the 16-bit prefix-XOR string-interior mask (in bits `0..<16`, upper bits 0)
+            /// for a 16-byte chunk.
+            @inlinable
+            @inline(__always)
+            internal static func prefixXorInString16(_ unescapedQuotes: UInt64, prevInString: UInt64) -> UInt64 {
+                var m = unescapedQuotes
+                m ^= m &<< 1
+                m ^= m &<< 2
+                m ^= m &<< 4
+                m ^= m &<< 8
+                return (m ^ prevInString) & 0xFFFF
+            }
+
+            /// Computes which byte positions in a 64-byte chunk are escaped by an immediately
+            /// preceding odd run of backslashes (using 2-byte `\` escape rules), carrying
+            /// `prevEscaped` (`0` or `1`) across chunk boundaries.
+            @inlinable
+            @inline(__always)
+            internal static func computeEscapedMask(
+                backslashes bsMask: UInt64,
+                prevEscaped: UInt64
+            ) -> (escaped: UInt64, nextPrevEscaped: UInt64) {
+                let evenBits: UInt64 = 0x5555_5555_5555_5555
+                let bsEff = bsMask & ~prevEscaped
+                let starts = bsEff & ~(bsEff &<< 1)
+                let evenSum = bsEff &+ (starts & evenBits)
+                let evenSpan = evenSum ^ bsEff
+                let followsEff = (bsEff &<< 1) | prevEscaped
+                let escaped = followsEff & (evenSpan ^ evenBits)
+                let nextPrevEscaped = (bsEff & ~escaped) &>> 63
+                return (escaped, nextPrevEscaped)
+            }
+
+            /// Computes which byte positions in a 16-byte chunk (bits `0..<16`, upper bits 0)
+            /// are escaped by an immediately preceding odd run of backslashes, carrying
+            /// `prevEscaped` (`0` or `1`) across chunk boundaries.
+            @inlinable
+            @inline(__always)
+            internal static func computeEscapedMask16(
+                backslashes bsMask: UInt64,
+                prevEscaped: UInt64
+            ) -> (escaped: UInt64, nextPrevEscaped: UInt64) {
+                let evenBits: UInt64 = 0x5555_5555_5555_5555
+                let bsEff = bsMask & ~prevEscaped
+                let starts = bsEff & ~(bsEff &<< 1)
+                let evenSum = bsEff &+ (starts & evenBits)
+                let evenSpan = evenSum ^ bsEff
+                let followsEff = ((bsEff &<< 1) | prevEscaped) & 0xFFFF
+                let escaped = followsEff & (evenSpan ^ evenBits)
+                let nextPrevEscaped = (bsEff & ~escaped) &>> 15
+                return (escaped, nextPrevEscaped)
+            }
+
             @usableFromInline
             @inline(never)
             @_lifetime(self: copy self)
             internal mutating func fastSkipContainer(openByte: UInt8, maxDepth: Int) throws(JSONError) {
-                guard maxDepth > 0 else {
+                guard _fastPath(maxDepth > 0) else {
                     throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
                 }
+                assert(openByte == ._openbrace || openByte == ._openbracket)
+                let end = endOffset
+                var offset = readOffset &+ 1
+
+                // Fast path for empty containers (`{}` / `[]`): '{'+2 == '}', '['+2 == ']'.
+                if _fastPath(offset < end), bytes._loadByteUnchecked(offset) == (openByte &+ 2) {
+                    readOffset = offset &+ 1
+                    return
+                }
+
                 let limit = min(maxDepth, 512)
                 // 512-bit stack bitset: bit = 1 for '{', bit = 0 for '['.
                 var kindBits = InlineArray<8, UInt64>(repeating: 0)
@@ -2248,78 +2388,362 @@ extension JSONParserDecoder {
                 if openByte == ._openbrace {
                     kindBits[0] = 1
                 }
-                moveReaderIndex(forwardBy: 1)
-                let end = endOffset
 
-                // Note: (b | 0x20) == 0x7B matches ONLY '[' (0x5B) and '{' (0x7B);
-                //       (b | 0x20) == 0x7D matches ONLY ']' (0x5D) and '}' (0x7D).
+                // Cross-block string/escape carry state:
+                // - `prevInString` is `0` outside a string or `~0` inside a string.
+                // - `prevEscaped` is `0` or `1`; invariant: `prevEscaped == 1 => prevInString == ~0`.
+                var prevInString: UInt64 = 0
+                var prevEscaped: UInt64 = 0
+
                 let vQuote = SIMD16<UInt8>(repeating: ._quote)
+                let vBackslash = SIMD16<UInt8>(repeating: ._backslash)
                 let vOr20 = SIMD16<UInt8>(repeating: 0x20)
                 let vOpen = SIMD16<UInt8>(repeating: 0x7B)
                 let vClose = SIMD16<UInt8>(repeating: 0x7D)
 
-                while depth > 0 {
-                    // SIMD16 jump over plain non-structural bytes (whitespace, digits, colons, commas, literals).
-                    while (end &- readOffset) >= 16 {
-                        let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: readOffset, as: SIMD16<UInt8>.self)
-                        let vCase = v | vOr20
-                        let m = (v .== vQuote) .| (vCase .== vOpen) .| (vCase .== vClose)
-                        let mask = Self.simd16MaskToNibbleBitmask(m)
-                        if mask == 0 {
-                            readOffset &+= 16
+                // Branchless 64-byte SIMD chunk loop: skips over quotes, strings, and escaped
+                // characters without exiting the SIMD loop on every `"`.
+                while (end &- offset) >= 64 {
+                    let v0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
+                    let v1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 16, as: SIMD16<UInt8>.self)
+                    let v2 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 32, as: SIMD16<UInt8>.self)
+                    let v3 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 48, as: SIMD16<UInt8>.self)
+
+                    let mQ0 = v0 .== vQuote
+                    let mQ1 = v1 .== vQuote
+                    let mQ2 = v2 .== vQuote
+                    let mQ3 = v3 .== vQuote
+
+                    let mBS0 = v0 .== vBackslash
+                    let mBS1 = v1 .== vBackslash
+                    let mBS2 = v2 .== vBackslash
+                    let mBS3 = v3 .== vBackslash
+
+                    let c0 = v0 | vOr20
+                    let c1 = v1 | vOr20
+                    let c2 = v2 | vOr20
+                    let c3 = v3 | vOr20
+                    let mB0 = (c0 .== vOpen) .| (c0 .== vClose)
+                    let mB1 = (c1 .== vOpen) .| (c1 .== vClose)
+                    let mB2 = (c2 .== vOpen) .| (c2 .== vClose)
+                    let mB3 = (c3 .== vOpen) .| (c3 .== vClose)
+
+                    let qMask = Self.simd64MaskToBitmask(mQ0, mQ1, mQ2, mQ3)
+                    let anyBS = unsafeBitCast((mBS0 .| mBS1) .| (mBS2 .| mBS3), to: SIMD2<UInt64>.self)
+
+                    let stringMask: UInt64
+                    let nextPrevInString: UInt64
+                    let nextPrevEscaped: UInt64
+
+                    if _fastPath(((anyBS[0] | anyBS[1]) | prevEscaped) == 0) {
+                        stringMask = Self.prefixXorInString(qMask, prevInString: prevInString)
+                        nextPrevInString = UInt64(bitPattern: Int64(bitPattern: stringMask) &>> 63)
+                        nextPrevEscaped = 0
+                    } else {
+                        let bsMask = Self.simd64MaskToBitmask(mBS0, mBS1, mBS2, mBS3)
+                        let (escaped, nextEsc) = Self.computeEscapedMask(backslashes: bsMask, prevEscaped: prevEscaped)
+                        let unescapedQuotes = qMask & ~escaped
+                        let candidateStringMask = Self.prefixXorInString(unescapedQuotes, prevInString: prevInString)
+                        // Guard: if any backslash occurred outside a string (malformed JSON such as `{\"a\":1}`),
+                        // fall back to sequential scanning for this 64-byte chunk so `\` outside a string
+                        // cannot falsely escape a following `"`.
+                        if _slowPath((bsMask & ~candidateStringMask) != 0) {
+                            let res = try _fastSkipContainerScalarRange(
+                                startOffset: offset,
+                                scanEnd: offset &+ 64,
+                                initialDepth: depth,
+                                limit: limit,
+                                kindBits: &kindBits,
+                                initialPrevInString: prevInString,
+                                initialPrevEscaped: prevEscaped
+                            )
+                            if res.finished {
+                                return
+                            }
+                            offset = res.offset
+                            depth = res.depth
+                            prevInString = res.prevInString
+                            prevEscaped = res.prevEscaped
                             continue
                         }
-                        readOffset &+= mask.trailingZeroBitCount &>> 2
-                        break
+                        stringMask = candidateStringMask
+                        nextPrevInString = UInt64(bitPattern: Int64(bitPattern: stringMask) &>> 63)
+                        nextPrevEscaped = nextEsc
                     }
 
-                    guard readOffset < end else {
-                        throw JSONError.unexpectedEndOfFile
+                    let braceMask = Self.simd64MaskToBitmask(mB0, mB1, mB2, mB3)
+                    var structMask = braceMask & ~stringMask
+
+                    while structMask != 0 {
+                        let tz = structMask.trailingZeroBitCount
+                        structMask &= structMask &- 1
+                        let pos = offset &+ tz
+                        let b = bytes._loadByteUnchecked(pos)
+                        if b == ._openbrace {
+                            guard _fastPath(depth < limit) else {
+                                readOffset = pos
+                                throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
+                            }
+                            kindBits[depth &>> 6] |= (UInt64(1) &<< (depth & 63))
+                            depth &+= 1
+                        } else if b == ._openbracket {
+                            guard _fastPath(depth < limit) else {
+                                readOffset = pos
+                                throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
+                            }
+                            kindBits[depth &>> 6] &= ~(UInt64(1) &<< (depth & 63))
+                            depth &+= 1
+                        } else if b == ._closebrace {
+                            depth &-= 1
+                            guard _fastPath((kindBits[depth &>> 6] & (UInt64(1) &<< (depth & 63))) != 0) else {
+                                readOffset = pos
+                                throw JSONError.unexpectedCharacter(context: "mismatched closing brace", ascii: b, location: sourceLocation)
+                            }
+                            if depth == 0 {
+                                readOffset = pos &+ 1
+                                return
+                            }
+                        } else {
+                            // Only '{', '[', '}', ']' match braceMask.
+                            depth &-= 1
+                            guard _fastPath((kindBits[depth &>> 6] & (UInt64(1) &<< (depth & 63))) == 0) else {
+                                readOffset = pos
+                                throw JSONError.unexpectedCharacter(context: "mismatched closing bracket", ascii: b, location: sourceLocation)
+                            }
+                            if depth == 0 {
+                                readOffset = pos &+ 1
+                                return
+                            }
+                        }
                     }
-                    let b = bytes._loadByteUnchecked(readOffset)
-                    switch b {
-                    case ._quote:
-                        moveReaderIndex(forwardBy: 1)
-                        try skipUTF8StringTillNextUnescapedQuote()
-                        moveReaderIndex(forwardBy: 1)
-                    case ._openbrace:
-                        guard depth < limit else {
-                            throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
+
+                    prevInString = nextPrevInString
+                    prevEscaped = nextPrevEscaped
+                    offset &+= 64
+                }
+
+                // Branchless 16-byte SIMD chunk loop for both small containers (< 64 bytes on entry)
+                // and the < 64-byte tail following the 64-byte main loop.
+                while (end &- offset) >= 16 {
+                    let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
+                    let mQ = v .== vQuote
+                    let mBS = v .== vBackslash
+                    let c = v | vOr20
+                    let mB = (c .== vOpen) .| (c .== vClose)
+
+                    let qMask = Self.simd16MaskToBitmask(mQ)
+                    let anyBS = unsafeBitCast(mBS, to: SIMD2<UInt64>.self)
+
+                    let stringMask: UInt64
+                    let nextPrevInString: UInt64
+                    let nextPrevEscaped: UInt64
+
+                    if _fastPath(((anyBS[0] | anyBS[1]) | prevEscaped) == 0) {
+                        stringMask = Self.prefixXorInString16(qMask, prevInString: prevInString)
+                        nextPrevInString = 0 &- (stringMask &>> 15)
+                        nextPrevEscaped = 0
+                    } else {
+                        let bsMask = Self.simd16MaskToBitmask(mBS)
+                        let (escaped, nextEsc) = Self.computeEscapedMask16(backslashes: bsMask, prevEscaped: prevEscaped)
+                        let unescapedQuotes = qMask & ~escaped
+                        let candidateStringMask = Self.prefixXorInString16(unescapedQuotes, prevInString: prevInString)
+                        if _slowPath((bsMask & ~candidateStringMask) != 0) {
+                            let res = try _fastSkipContainerScalarRange(
+                                startOffset: offset,
+                                scanEnd: offset &+ 16,
+                                initialDepth: depth,
+                                limit: limit,
+                                kindBits: &kindBits,
+                                initialPrevInString: prevInString,
+                                initialPrevEscaped: prevEscaped
+                            )
+                            if res.finished {
+                                return
+                            }
+                            offset = res.offset
+                            depth = res.depth
+                            prevInString = res.prevInString
+                            prevEscaped = res.prevEscaped
+                            continue
                         }
-                        let word = depth &>> 6
-                        let mask: UInt64 = 1 &<< (depth & 63)
-                        kindBits[word] |= mask
-                        depth &+= 1
-                        moveReaderIndex(forwardBy: 1)
-                    case ._openbracket:
-                        guard depth < limit else {
-                            throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
+                        stringMask = candidateStringMask
+                        nextPrevInString = 0 &- (stringMask &>> 15)
+                        nextPrevEscaped = nextEsc
+                    }
+
+                    let braceMask = Self.simd16MaskToBitmask(mB)
+                    var structMask = braceMask & ~stringMask
+
+                    while structMask != 0 {
+                        let tz = structMask.trailingZeroBitCount
+                        structMask &= structMask &- 1
+                        let pos = offset &+ tz
+                        let b = bytes._loadByteUnchecked(pos)
+                        if b == ._openbrace {
+                            guard _fastPath(depth < limit) else {
+                                readOffset = pos
+                                throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
+                            }
+                            kindBits[depth &>> 6] |= (UInt64(1) &<< (depth & 63))
+                            depth &+= 1
+                        } else if b == ._openbracket {
+                            guard _fastPath(depth < limit) else {
+                                readOffset = pos
+                                throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
+                            }
+                            kindBits[depth &>> 6] &= ~(UInt64(1) &<< (depth & 63))
+                            depth &+= 1
+                        } else if b == ._closebrace {
+                            depth &-= 1
+                            guard _fastPath((kindBits[depth &>> 6] & (UInt64(1) &<< (depth & 63))) != 0) else {
+                                readOffset = pos
+                                throw JSONError.unexpectedCharacter(context: "mismatched closing brace", ascii: b, location: sourceLocation)
+                            }
+                            if depth == 0 {
+                                readOffset = pos &+ 1
+                                return
+                            }
+                        } else {
+                            // Only '{', '[', '}', ']' match braceMask.
+                            depth &-= 1
+                            guard _fastPath((kindBits[depth &>> 6] & (UInt64(1) &<< (depth & 63))) == 0) else {
+                                readOffset = pos
+                                throw JSONError.unexpectedCharacter(context: "mismatched closing bracket", ascii: b, location: sourceLocation)
+                            }
+                            if depth == 0 {
+                                readOffset = pos &+ 1
+                                return
+                            }
                         }
-                        let word = depth &>> 6
-                        let mask: UInt64 = 1 &<< (depth & 63)
-                        kindBits[word] &= ~mask
-                        depth &+= 1
-                        moveReaderIndex(forwardBy: 1)
-                    case ._closebrace:
-                        depth &-= 1
-                        let word = depth &>> 6
-                        let mask: UInt64 = 1 &<< (depth & 63)
-                        guard (kindBits[word] & mask) != 0 else {
-                            throw JSONError.unexpectedCharacter(context: "mismatched closing brace", ascii: b, location: sourceLocation)
-                        }
-                        moveReaderIndex(forwardBy: 1)
-                    case ._closebracket:
-                        depth &-= 1
-                        let word = depth &>> 6
-                        let mask: UInt64 = 1 &<< (depth & 63)
-                        guard (kindBits[word] & mask) == 0 else {
-                            throw JSONError.unexpectedCharacter(context: "mismatched closing bracket", ascii: b, location: sourceLocation)
-                        }
-                        moveReaderIndex(forwardBy: 1)
-                    default:
-                        moveReaderIndex(forwardBy: 1)
+                    }
+
+                    prevInString = nextPrevInString
+                    prevEscaped = nextPrevEscaped
+                    offset &+= 16
+                }
+
+                // Remaining < 16 bytes scalar tail.
+                if offset < end {
+                    let res = try _fastSkipContainerScalarRange(
+                        startOffset: offset,
+                        scanEnd: end,
+                        initialDepth: depth,
+                        limit: limit,
+                        kindBits: &kindBits,
+                        initialPrevInString: prevInString,
+                        initialPrevEscaped: prevEscaped
+                    )
+                    if res.finished {
+                        return
                     }
                 }
+
+                readOffset = end
+                throw JSONError.unexpectedEndOfFile
+            }
+
+            @usableFromInline
+            internal struct _ScalarSkipResult {
+                @usableFromInline var finished: Bool
+                @usableFromInline var offset: Int
+                @usableFromInline var depth: Int
+                @usableFromInline var prevInString: UInt64
+                @usableFromInline var prevEscaped: UInt64
+                @inlinable init(finished: Bool, offset: Int, depth: Int, prevInString: UInt64, prevEscaped: UInt64) {
+                    self.finished = finished
+                    self.offset = offset
+                    self.depth = depth
+                    self.prevInString = prevInString
+                    self.prevEscaped = prevEscaped
+                }
+            }
+
+            /// Outlined sequential byte-by-byte scanner for the `< 16`-byte tail and the rare
+            /// malformed bare-backslash-outside-string fallback. Taking state by value keeps
+            /// `offset`, `depth`, `prevInString`, and `prevEscaped` in CPU registers inside
+            /// `fastSkipContainer`'s hot 64-byte and 16-byte SIMD loops.
+            @usableFromInline
+            @inline(never)
+            @_lifetime(self: copy self)
+            internal mutating func _fastSkipContainerScalarRange(
+                startOffset: Int,
+                scanEnd: Int,
+                initialDepth: Int,
+                limit: Int,
+                kindBits: inout InlineArray<8, UInt64>,
+                initialPrevInString: UInt64,
+                initialPrevEscaped: UInt64
+            ) throws(JSONError) -> _ScalarSkipResult {
+                var inString = initialPrevInString != 0
+                var escaped = initialPrevEscaped != 0
+                var cur = startOffset
+                var depth = initialDepth
+                while cur < scanEnd {
+                    let b = bytes._loadByteUnchecked(cur)
+                    if inString {
+                        if escaped {
+                            escaped = false
+                        } else if b == ._backslash {
+                            escaped = true
+                        } else if b == ._quote {
+                            inString = false
+                        }
+                        cur &+= 1
+                    } else {
+                        switch b {
+                        case ._quote:
+                            inString = true
+                            cur &+= 1
+                        case ._openbrace:
+                            guard _fastPath(depth < limit) else {
+                                readOffset = cur
+                                throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
+                            }
+                            kindBits[depth &>> 6] |= (UInt64(1) &<< (depth & 63))
+                            depth &+= 1
+                            cur &+= 1
+                        case ._openbracket:
+                            guard _fastPath(depth < limit) else {
+                                readOffset = cur
+                                throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
+                            }
+                            kindBits[depth &>> 6] &= ~(UInt64(1) &<< (depth & 63))
+                            depth &+= 1
+                            cur &+= 1
+                        case ._closebrace:
+                            depth &-= 1
+                            guard _fastPath((kindBits[depth &>> 6] & (UInt64(1) &<< (depth & 63))) != 0) else {
+                                readOffset = cur
+                                throw JSONError.unexpectedCharacter(context: "mismatched closing brace", ascii: b, location: sourceLocation)
+                            }
+                            cur &+= 1
+                            if depth == 0 {
+                                readOffset = cur
+                                return _ScalarSkipResult(finished: true, offset: cur, depth: 0, prevInString: 0, prevEscaped: 0)
+                            }
+                        case ._closebracket:
+                            depth &-= 1
+                            guard _fastPath((kindBits[depth &>> 6] & (UInt64(1) &<< (depth & 63))) == 0) else {
+                                readOffset = cur
+                                throw JSONError.unexpectedCharacter(context: "mismatched closing bracket", ascii: b, location: sourceLocation)
+                            }
+                            cur &+= 1
+                            if depth == 0 {
+                                readOffset = cur
+                                return _ScalarSkipResult(finished: true, offset: cur, depth: 0, prevInString: 0, prevEscaped: 0)
+                            }
+                        default:
+                            cur &+= 1
+                        }
+                    }
+                }
+                return _ScalarSkipResult(
+                    finished: false,
+                    offset: cur,
+                    depth: depth,
+                    prevInString: inString ? ~UInt64(0) : 0,
+                    prevEscaped: escaped ? 1 : 0
+                )
             }
 
             /// Outlined slow path: validates that `bytes[start..<end]` is well-formed UTF-8.
