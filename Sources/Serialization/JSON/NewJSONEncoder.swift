@@ -159,7 +159,10 @@ extension UnsafeMutablePointer<JSONDirectEncoder.CodingPathNode> {
         // Invariant: every push in encodeDictionary/encodeArray is paired with exactly one unwind, so the root is never unwound.
         case .root: fatalError("Can't unwind coding path past root")
         case .array(_, parent: let ptr): self = ptr
-        case .dictionary(_, parent: let ptr): self = ptr
+        case .emptyDictionary(parent: let ptr),
+             .dictionary(_, parent: let ptr),
+             .ownedDictionary(_, parent: let ptr):
+            self = ptr
         }
     }
 }
@@ -170,14 +173,19 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     enum CodingPathNode {
         case root
         case array(Int, parent: UnsafeMutablePointer<CodingPathNode>)
-        // NOTE: If/when CodingPathNode can be ~Escapable, `.dictionary` could hold a `String` instead of a raw
-        // UTF-8 buffer, avoiding both retain/release and the `.utf8Span` cost. Blocked on language support.
+        case emptyDictionary(parent: UnsafeMutablePointer<CodingPathNode>)
+        // Borrowed UTF-8 key bytes; valid ONLY within a scoped `withUnsafeBufferPointer` in
+        // `DictionaryEncoder.encode(key:checkForEscapes:valueEncoder:)` and cleared via `defer`
+        // before that scope exits.
         case dictionary(UnsafeBufferPointer<UInt8>, parent: UnsafeMutablePointer<CodingPathNode>)
+        // Owned key storage for paths where key encoding finishes in a separate closure before
+        // value encoding begins (e.g. `DictionaryKeyEncoder`).
+        case ownedDictionary(String, parent: UnsafeMutablePointer<CodingPathNode>)
         
         @inlinable
         @inline(__always)
         static func newDictionaryNode(withParent parent: UnsafeMutablePointer<CodingPathNode>) -> Self {
-            .dictionary(UnsafeBufferPointer(_empty: ()), parent: parent)
+            .emptyDictionary(parent: parent)
         }
         
         @inlinable
@@ -186,24 +194,50 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             .array(-1, parent: parent)
         }
 
+        /// Sets a borrowed UTF-8 key buffer on a dictionary node.
+        ///
+        /// The caller must keep `key`'s backing storage alive for as long as this node holds `key`
+        /// and must call `clearDictionaryKey()` before `key` becomes invalid.
         @inlinable
         @inline(__always)
-        mutating func setDictionaryKey(_ key: UTF8Span) {
-            guard case .dictionary(_, let parent) = self else {
-                // Invariant: only DictionaryEncoder/DictionaryKeyEncoder call this, and they only exist while a dictionary node is on top.
+        mutating func setBorrowedDictionaryKey(_ key: UnsafeBufferPointer<UInt8>) {
+            switch self {
+            case .emptyDictionary(let parent),
+                 .dictionary(_, let parent),
+                 .ownedDictionary(_, let parent):
+                self = .dictionary(key, parent: parent)
+            case .root, .array:
+                // Invariant: only DictionaryEncoder calls this, and it only exists while a dictionary node is on top.
                 preconditionFailure("Wrong node type")
-            }
-            key.span.withUnsafeBufferPointer {
-                self = .dictionary($0, parent: parent)
             }
         }
 
-        /// Drops the current key of a dictionary node (used when a key has no storage that outlives the call).
+        /// Sets an owned key on a dictionary node so the key safely outlives the key-encoding call.
+        @inlinable
+        @inline(__always)
+        mutating func setOwnedDictionaryKey(_ key: String) {
+            switch self {
+            case .emptyDictionary(let parent),
+                 .dictionary(_, let parent),
+                 .ownedDictionary(_, let parent):
+                self = .ownedDictionary(key, parent: parent)
+            case .root, .array:
+                // Invariant: only DictionaryKeyEncoder calls this, and it only exists while a dictionary node is on top.
+                preconditionFailure("Wrong node type")
+            }
+        }
+
+        /// Drops the current key of a dictionary node (releasing any owned key or clearing any borrowed pointer).
         @inlinable
         @inline(__always)
         mutating func clearDictionaryKey() {
-            if case .dictionary(_, let parent) = self {
-                self = .dictionary(UnsafeBufferPointer(_empty: ()), parent: parent)
+            switch self {
+            case .emptyDictionary:
+                break
+            case .dictionary(_, let parent), .ownedDictionary(_, let parent):
+                self = .emptyDictionary(parent: parent)
+            case .root, .array:
+                break
             }
         }
 
@@ -224,7 +258,9 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             case .array(_, let parent):
                 parent.pointee.printCodingPathAddrs()
                 print("array: \(parent)")
-            case .dictionary(_, let parent):
+            case .emptyDictionary(let parent),
+                 .dictionary(_, let parent),
+                 .ownedDictionary(_, let parent):
                 parent.pointee.printCodingPathAddrs()
                 print("dict: \(parent)")
             }
@@ -233,12 +269,16 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         var pathComponents: [CodingPath.Component] {
             switch self {
             case .root: return []
+            case .emptyDictionary(let parentPtr):
+                return parentPtr.pointee.pathComponents
             case .dictionary(let buffer, let parentPtr):
                 // The buffer holds the key's unescaped UTF-8 (from a validated UTF8Span), not JSON text, so no parsing is needed.
                 var components = parentPtr.pointee.pathComponents
-                if buffer.baseAddress != nil {
-                    components.append(.stringKey(String(decoding: buffer, as: UTF8.self)))
-                }
+                components.append(.stringKey(String(decoding: buffer, as: UTF8.self)))
+                return components
+            case .ownedDictionary(let key, let parentPtr):
+                var components = parentPtr.pointee.pathComponents
+                components.append(.stringKey(key))
                 return components
             case .array(let index, let parentPtr):
                 var components = parentPtr.pointee.pathComponents
@@ -540,7 +580,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         }
 
         var dictionaryNode: InlineArray = [
-            CodingPathNode.dictionary(UnsafeBufferPointer(_empty: ()), parent: state.currentTopCodingPathNode)
+            CodingPathNode.emptyDictionary(parent: state.currentTopCodingPathNode)
         ]
         var nodeSpan = dictionaryNode.mutableSpan
         state.currentTopCodingPathNode = nodeSpan.withUnsafeMutableBufferPointer {
@@ -742,6 +782,10 @@ extension JSONDirectEncoder {
         @_lifetime(self: copy self)
         public mutating func encodeKey(keyEncoder: (inout JSONDirectEncoder.DictionaryKeyEncoder) throws(CodingError.Encoding) -> Void, valueEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
             innerEncoder.state.writer.prepareForObjectKey(first: !encodedFirstKey)
+            innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
+            defer {
+                innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
+            }
             try DictionaryKeyEncoder.withWrapper(&innerEncoder, closure: keyEncoder)
             
             encodedFirstKey = true
@@ -762,8 +806,13 @@ extension JSONDirectEncoder {
         public mutating func encode(key: UTF8Span, checkForEscapes: Bool, valueEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
             innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes)
             encodedFirstKey = true
-            innerEncoder.state.currentTopCodingPathNode.pointee.setDictionaryKey(key)
-            try valueEncoder(&innerEncoder)
+            try key.span.withUnsafeBufferPointer { keyBuffer throws(CodingError.Encoding) in
+                innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
+                defer {
+                    innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
+                }
+                try valueEncoder(&innerEncoder)
+            }
         }
         
         @inlinable
@@ -792,25 +841,26 @@ extension JSONDirectEncoder {
         @_lifetime(self: copy self)
         public mutating func encodeString(_ string: String) throws(CodingError.Encoding) {
             try innerEncoder.encodeString(string)
-            innerEncoder.state.currentTopCodingPathNode.pointee.setDictionaryKey(string.utf8Span)
+            innerEncoder.state.currentTopCodingPathNode.pointee.setOwnedDictionaryKey(string)
         }
         
         @inlinable
         @_lifetime(self: copy self)
         public mutating func encodeString(_ span: UTF8Span) throws(CodingError.Encoding) {
             try innerEncoder.encodeString(span)
-            innerEncoder.state.currentTopCodingPathNode.pointee.setDictionaryKey(span)
+            innerEncoder.state.currentTopCodingPathNode.pointee.setOwnedDictionaryKey(String(copying: span))
         }
         
         // Integer keys are written as quoted decimal strings, matching Foundation's JSONEncoder.
-        // The coding path omits the key because the decimal digits have no storage that outlives this call.
         @usableFromInline
         @_lifetime(self: copy self)
         internal mutating func _encodeIntegerKey<T: FixedWidthInteger>(_ value: T) {
             innerEncoder.state.writer.write(ascii: 0x22)
-            value.withDecimalDescriptionSpan { self.innerEncoder.state.writer.serializeSimpleStringContentsSpan($0) }
+            value.withDecimalDescriptionUTF8Span { span in
+                self.innerEncoder.state.writer.serializeSimpleStringContentsSpan(span)
+                self.innerEncoder.state.currentTopCodingPathNode.pointee.setOwnedDictionaryKey(String(copying: span))
+            }
             innerEncoder.state.writer.write(ascii: 0x22)
-            innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
         }
 
         @inlinable
