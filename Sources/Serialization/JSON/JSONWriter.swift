@@ -1018,8 +1018,8 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     
     @inlinable
     @_lifetime(self: copy self)
-    mutating func finishArray() {
-        if _slowPath(pretty) {
+    mutating func finishArray(empty: Bool) {
+        if _slowPath(pretty && !empty) {
             write(ascii: ._newline)
             decAndWriteIndent()
         }
@@ -1034,17 +1034,16 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
         }
         
         self.write(ascii: ._openbrace)
-        if _slowPath(pretty) {
-            self.write(ascii: ._newline)
-            incIndent()
-        }
     }
     
     @inlinable
     @_lifetime(self: copy self)
     mutating func prepareForObjectKey(first: Bool) {
         if _slowPath(pretty) {
-            if !first {
+            if first {
+                self.write(ascii: ._newline)
+                incIndent()
+            } else {
                 self.write(",\n")
             }
             writeIndent()
@@ -1065,8 +1064,8 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     
     @inlinable
     @_lifetime(self: copy self)
-    mutating func finishObject() {
-        if _slowPath(pretty) {
+    mutating func finishObject(empty: Bool) {
+        if _slowPath(pretty && !empty) {
             self.write(ascii: ._newline)
             decAndWriteIndent()
         }
@@ -1088,8 +1087,17 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     
     @inlinable
     @_lifetime(self: copy self)
+    mutating func decIndent() {
+        assert(indent > 0, "JSONWriter indent underflow")
+        if _fastPath(indent > 0) {
+            indent &-= 1
+        }
+    }
+    
+    @inlinable
+    @_lifetime(self: copy self)
     mutating func decAndWriteIndent() {
-        indent &-= 1
+        decIndent()
         writeIndent()
     }
     
@@ -1097,7 +1105,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     @_lifetime(self: copy self)
     mutating func writeIndent() {
         switch indent {
-        case 0:  break
+        case ...0: break
         case 1:  self.write("  ")
         case 2:  self.write("    ")
         case 3:  self.write("      ")

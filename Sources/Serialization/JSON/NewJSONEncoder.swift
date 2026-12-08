@@ -621,10 +621,11 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             throw error.at(self.codingPath, encodingValueDescription: "bytes")
         }
         
+        var isEmpty = true
         state.depth &+= 1
         defer {
             state.depth &-= 1
-            state.writer.finishArray()
+            state.writer.finishArray(empty: isEmpty)
         }
         
         span.withUnsafeBytes { bytes in
@@ -633,6 +634,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
                 return
             }
             
+            isEmpty = false
             state.writer.prepareForArrayElement(first: true)
             state.writer.writeInteger(first)
             
@@ -671,8 +673,12 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         do {
             try closure(&encoder)
         } catch {
+            let wroteAnyKey = encoder.encodedFirstKey
             self = encoder.takeEncoder()
             state.depth -= 1
+            if wroteAnyKey && self.state.writer.pretty {
+                self.state.writer.decIndent()
+            }
             
             withExtendedLifetime(nodeSpan) {
                 state.currentTopCodingPathNode.unwindToParent()
@@ -681,9 +687,10 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             throw error
         }
         
+        let isEmpty = !encoder.encodedFirstKey
         self = encoder.takeEncoder()
         state.depth -= 1
-        self.state.writer.finishObject()
+        self.state.writer.finishObject(empty: isEmpty)
         
         withExtendedLifetime(nodeSpan) {
             state.currentTopCodingPathNode.unwindToParent()
@@ -713,8 +720,12 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         do {
             try closure(&encoder)
         } catch {
+            let wroteAnyValue = encoder.encodedFirstValue
             self = encoder.takeEncoder()
             state.depth -= 1
+            if wroteAnyValue && self.state.writer.pretty {
+                self.state.writer.decIndent()
+            }
             
             withExtendedLifetime(nodeSpan) {
                 state.currentTopCodingPathNode.unwindToParent()
@@ -723,9 +734,10 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             throw error
         }
         
+        let isEmpty = !encoder.encodedFirstValue
         self = encoder.takeEncoder()
         state.depth -= 1
-        self.state.writer.finishArray()
+        self.state.writer.finishArray(empty: isEmpty)
         
         withExtendedLifetime(nodeSpan) {
             state.currentTopCodingPathNode.unwindToParent()
@@ -750,11 +762,14 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             try state.writer.prepareForObject(depth: state.depth)
         } catch {
             state.depth -= 1
+            if state.writer.pretty {
+                state.writer.decIndent()
+            }
             throw error.at(self.codingPath, encodingValueDescription: "associated values for enum case named \(String(copying: name))")
         }
-        state.writer.finishObject()
+        state.writer.finishObject(empty: true)
         state.depth -= 1
-        state.writer.finishObject()
+        state.writer.finishObject(empty: false)
     }
     
     @_lifetime(self: copy self)
@@ -773,10 +788,18 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         state.writer.prepareForObjectValue()
         
         // Note: encodeStructFields will handle its own depth increment/decrement
-        try self.encodeStructFields(count: associatedValueCount, associatedValueClosure)
+        do {
+            try self.encodeStructFields(count: associatedValueCount, associatedValueClosure)
+        } catch {
+            state.depth -= 1
+            if state.writer.pretty {
+                state.writer.decIndent()
+            }
+            throw error
+        }
         
         state.depth -= 1
-        state.writer.finishObject()
+        state.writer.finishObject(empty: false)
     }
     
     @inlinable
@@ -860,13 +883,12 @@ extension JSONDirectEncoder {
         @_lifetime(self: copy self)
         public mutating func encodeKey(keyEncoder: (inout JSONDirectEncoder.DictionaryKeyEncoder) throws(CodingError.Encoding) -> Void, valueEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
             innerEncoder.state.writer.prepareForObjectKey(first: !encodedFirstKey)
+            encodedFirstKey = true
             innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
             defer {
                 innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
             }
             try DictionaryKeyEncoder.withWrapper(&innerEncoder, closure: keyEncoder)
-            
-            encodedFirstKey = true
             
             innerEncoder.state.writer.prepareForObjectValue()
             try valueEncoder(&innerEncoder)
