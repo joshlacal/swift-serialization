@@ -32,6 +32,18 @@ internal import BasicContainers
 
 // NOTE: Embedded Swift: open question whether to avoid any `final class` internals there, since Embedded does not pay the same typed-throws overhead. No class-based internals exist in this file today.
 
+/// Streaming UTF-8 JSON decoder backing ``NewJSONDecoder``.
+///
+/// - Note: **Duplicate-key policy (fork deviation from upstream `d8815e97`):**
+///   The `[Key: Value]` fast paths (`decode([Key: Value].self, sizeHint:)` for both
+///   `JSONDecodable` and `CommonDecodable`) keep the **first occurrence** of duplicate keys while
+///   still decoding and validating subsequent duplicate values, matching ``JSONPrimitiveDecoder``,
+///   Swift Foundation's `JSONDecoder`, and Petrel's iOS 18↔26 backend parity contract. Pristine
+///   upstream `swiftlang/swift-serialization` (`d8815e97`) overwrote with `result[key] = value`
+///   (last-occurrence-wins).
+///   Field-iteration loops on ``DictionaryDecoder`` (`decodeEachField`, `decodeEachKeyAndValue`,
+///   `decodeEachKey`) yield every key-value pair in wire order without deduplicating so struct and
+///   custom decoders choose their own duplicate policy (first-wins, last-wins, or rejection).
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @usableFromInline
@@ -179,6 +191,9 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
         
+        /// Iterates every key-value pair in wire order, including duplicate keys, so struct and
+        /// custom decoders decide their own duplicate-field policy (first-wins, last-wins, or
+        /// rejection).
         @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeEachField(_ fieldDecoderClosure: (inout FieldDecoder) throws(CodingError.Decoding) -> Void, andValue valueDecoderClosure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
@@ -919,6 +934,8 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 }
                 try prepareForDictValue() ^^ .jsonError
                 let value = try self.decode(Value.self) ^^ .decodingError
+                // Fork policy (vs. upstream d8815e97 last-wins `result[key] = value`):
+                // keep the first occurrence after decoding/validating duplicate values.
                 if result.index(forKey: key) == nil {
                     result[key] = value
                 }
@@ -1849,6 +1866,8 @@ extension JSONParserDecoder: CommonDecoder {
                 }
                 try prepareForDictValue() ^^ .jsonError
                 let value = try self.decode(Value.self) ^^ .decodingError
+                // Fork policy (vs. upstream d8815e97 last-wins `result[key] = value`):
+                // keep the first occurrence after decoding/validating duplicate values.
                 if result.index(forKey: key) == nil {
                     result[key] = value
                 }

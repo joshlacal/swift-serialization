@@ -146,6 +146,12 @@ public struct DictionaryPairsCodingStrategy<KeyStrategy: CommonCodingStrategy, V
 ///     let schedule: [UInt8: [Date]]
 ///     // Encodes as: {"1": ["2026-02-14T10:00:00Z"], "42": ["2026-11-11T11:11:00Z"]}
 ///
+/// Duplicate keys keep the **first occurrence** (while still decoding and validating subsequent
+/// duplicate values). This intentionally differs from upstream `swiftlang/swift-serialization`
+/// (`d8815e97`), which used last-occurrence-wins (`result[key!] = value`), to match
+/// ``JSONParserDecoder``, ``JSONPrimitiveDecoder``, Swift Foundation's `JSONDecoder`, and Petrel's
+/// iOS 18↔26 backend parity contract.
+///
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct DictionaryCodingStrategy<KeyStrategy: CommonCodingStrategy, ValueStrategy: CommonCodingStrategy>: CommonCodingStrategy, JSONCodingStrategy where KeyStrategy.Value: Hashable & Copyable, ValueStrategy.Value: Copyable {
     public typealias Value = [KeyStrategy.Value: ValueStrategy.Value]

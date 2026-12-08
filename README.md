@@ -161,6 +161,16 @@ Swift Serialization targets the following platforms:
 - WebAssembly (WASI)
 - [Embedded Swift](https://github.com/swiftlang/swift-evolution/blob/main/visions/embedded-swift.md)
 
+## Fork Notes
+
+### Duplicate Object Keys
+
+This local fork (based on upstream `swiftlang/swift-serialization` commit `d8815e97`) standardizes `[Key: Value]` dictionary decoding on **first-occurrence-wins**:
+
+- **Dictionary decoding (`[Key: Value]`):** `NewJSONDecoder` / `JSONParserDecoder` fast paths, `JSONPrimitiveDecoder`, `CommonDecoder`'s default dictionary implementation, `DictionaryCodingStrategy`, and `AdaptorDecoder` bridging (`JSONPrimitive.makeDictionary` and `CommonCodablePrimitive.makeDictionary`) all keep the **first occurrence** of a duplicate key (including a leading `null` for optional values) while still validating subsequent duplicate entries (`JSONDecodable`, `CommonDecodable`, and `DictionaryCodingStrategy` decode and validate every duplicate value; `AdaptorDecoder` syntactically validates every entry before `makeDictionary` keeps the first occurrence). This matches Swift Foundation's `JSONDecoder` and preserves Petrel's iOS 18↔26 backend parity contract.
+- **Intentional deviation from upstream (`d8815e97`):** Pristine upstream `swiftlang/swift-serialization` (`d8815e97`) used last-occurrence-wins (`result[key] = value`) on `JSONParserDecoder` fast paths, `CommonDecoder`'s default dictionary decode, `DictionaryCodingStrategy`, and `CommonCodablePrimitive.makeDictionary`, whereas `JSONPrimitiveDecoder` and `JSONPrimitive.makeDictionary` kept the first occurrence.
+- **Struct / field-iteration loops (`decodeEachField`, `decodeEachKeyAndValue`, `decodeEachKey`):** `NewJSONDecoder` (`JSONParserDecoder`) yields every key-value pair in wire order without deduplicating, so struct and custom decoders decide their own duplicate policy (first-wins, last-wins, or rejection). (`peekField` matches the first occurrence; `JSONPrimitiveDecoder.StructDecoder` collapses duplicate keys to the first occurrence when building its internal `OrderedDictionary`, while `JSONPrimitive` itself preserves all wire pairs.)
+
 ## Benchmarks
 
 Benchmarks live in the separate `Benchmarks` package, which uses [package-benchmark](https://github.com/ordo-one/benchmark):

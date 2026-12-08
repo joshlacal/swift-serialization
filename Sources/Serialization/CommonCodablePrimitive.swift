@@ -494,6 +494,8 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         }
     }
     
+    // Fork deviation from upstream d8815e97 (which used last-wins `result[pair.key] = pair.value`):
+    // keep the first occurrence to match JSONPrimitive.makeDictionary and Foundation JSONDecoder.
     func makeDictionary(context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> [String : CommonCodablePrimitive] {
         if case .dictionary(let keyValuePairs) = self {
             var result: [String: CommonCodablePrimitive] = [:]

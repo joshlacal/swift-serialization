@@ -16,6 +16,17 @@ internal import CollectionsInternal
 internal import OrderedCollections
 #endif
 
+/// Decoder reading from an already-materialized ``JSONPrimitive`` value tree.
+///
+/// - Note: **Duplicate-key policy:** `[Key: Value]` dictionary decoding keeps the **first
+///   occurrence** (decoding and validating every pair before collapsing duplicates), matching
+///   ``JSONParserDecoder`` in this fork (which intentionally differs from upstream
+///   `swiftlang/swift-serialization` `d8815e97` last-occurrence-wins on its parser fast paths),
+///   Swift Foundation's `JSONDecoder`, and Petrel's iOS 18↔26 backend parity contract.
+///   ``StructDecoder`` also collapses duplicate keys to the first occurrence via
+///   `OrderedDictionary` on construction, so its `decodeEachField`, `decodeEachKeyAndValue`, and
+///   `decodeEachKey` loops visit each key once (whereas ``JSONParserDecoder`` yields every pair in
+///   wire order and ``JSONPrimitive`` preserves all wire pairs).
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
     public typealias Options = NewJSONDecoder.Options

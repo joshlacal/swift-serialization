@@ -373,6 +373,13 @@ public extension CommonArrayDecoder where Self: ~Escapable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonDecoder where Self: ~Escapable {
+    /// Decodes a dictionary using first-occurrence-wins semantics for duplicate keys while still
+    /// decoding and validating subsequent duplicate values.
+    ///
+    /// - Note: Fork deviation from upstream `swiftlang/swift-serialization` (`d8815e97`), which
+    ///   used last-occurrence-wins (`accumulatedDictionary[key!] = value`). Aligned to first-wins
+    ///   to match ``JSONParserDecoder``, ``JSONPrimitiveDecoder``, Swift Foundation's
+    ///   `JSONDecoder`, and Petrel's iOS 18↔26 backend parity contract.
     @_lifetime(self: copy self)
     mutating func decode<Key: CodingStringKeyRepresentable, Value: CommonDecodable>(_: [Key:Value].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Key:Value] {
         return try self.decodeDictionary { dictDecoder throws(CodingError.Decoding) in

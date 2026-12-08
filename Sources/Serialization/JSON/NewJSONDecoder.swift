@@ -24,6 +24,31 @@ import ucrt
 import WASILibc
 #endif
 
+/// Decodes JSON values from UTF-8 byte spans into ``JSONDecodable``, ``CommonDecodable``, or
+/// `Decodable` types.
+///
+/// ### Duplicate Object Keys (Fork Policy vs. Upstream)
+///
+/// When decoding `[Key: Value]` dictionaries, duplicate JSON object keys keep the **first
+/// occurrence** (including a leading `null` for optional values) while still validating subsequent
+/// duplicate entries: ``JSONParserDecoder``, ``JSONPrimitiveDecoder``, ``CommonDecoder``'s default
+/// dictionary decode, and ``DictionaryCodingStrategy`` decode and validate every duplicate value
+/// before discarding it, and `AdaptorDecoder` bridging syntactically validates every entry before
+/// keeping the first occurrence. This matches Swift Foundation's `JSONDecoder` and preserves
+/// Petrel's iOS 18↔26 backend parity contract.
+///
+/// This intentionally differs from pristine upstream `swiftlang/swift-serialization`
+/// (`d8815e97`), where `JSONParserDecoder` fast paths, `CommonDecoder`'s default dictionary
+/// decode, `DictionaryCodingStrategy`, and `CommonCodablePrimitive.makeDictionary` used
+/// last-occurrence-wins (`result[key] = value`) while `JSONPrimitiveDecoder` and
+/// `JSONPrimitive.makeDictionary` kept the first occurrence.
+///
+/// For struct and object field-iteration loops (`decodeEachField`, `decodeEachKeyAndValue`,
+/// `decodeEachKey`), `NewJSONDecoder` (``JSONParserDecoder``) yields every key-value pair in wire
+/// order without deduplicating, so struct and custom decoders decide their own duplicate policy
+/// (first-wins, last-wins, or rejection). (`peekField` matches the first occurrence;
+/// ``JSONPrimitiveDecoder`` collapses duplicates to the first occurrence when building its
+/// `StructDecoder`.)
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public struct NewJSONDecoder {
     @usableFromInline
