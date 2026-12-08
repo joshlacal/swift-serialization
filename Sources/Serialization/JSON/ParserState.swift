@@ -258,7 +258,7 @@ extension JSONParserDecoder {
         @_lifetime(self: copy self)
         mutating func skipValue() throws(CodingError.Decoding) {
             do throws(JSONError) {
-                let remainingDepth = max(1, JSONParserDecoder.maximumRecursionDepth - self.depth)
+                let remainingDepth = max(0, JSONParserDecoder.maximumRecursionDepth - self.depth)
                 // NewJSONDecoder has no trailing-comma option: every decoding path
                 // (prepareForArrayElement, prepareForDictKey, decodeEachField, ...) accepts a
                 // single trailing comma, as upstream swift-foundation does. Skipped values use
@@ -2190,7 +2190,10 @@ extension JSONParserDecoder {
             @inline(never)
             @_lifetime(self: copy self)
             internal mutating func fastSkipContainer(openByte: UInt8, maxDepth: Int) throws(JSONError) {
-                let limit = min(max(maxDepth, 1), 512)
+                guard maxDepth > 0 else {
+                    throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
+                }
+                let limit = min(maxDepth, 512)
                 // 512-bit stack bitset: bit = 1 for '{', bit = 0 for '['.
                 var kindBits = InlineArray<8, UInt64>(repeating: 0)
                 var depth = 1
@@ -2291,7 +2294,7 @@ extension JSONParserDecoder {
             @inlinable
             @_lifetime(self: copy self)
             mutating func validateAndSkipValue(maxDepth: Int, allowTrailingCommas: Bool) throws(JSONError) -> Bool {
-                let limit = min(max(maxDepth, 1), 512)
+                let limit = min(max(maxDepth, 0), 512)
                 var kindBits = InlineArray<8, UInt64>(repeating: 0)
                 var depth = 0
                 var allASCII = true

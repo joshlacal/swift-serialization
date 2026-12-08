@@ -384,7 +384,9 @@ public extension CommonDecoder where Self: ~Escapable {
                 key = try keyDecoder.decodeString(Key.codingStringKeyVisitor)
             } andValue: { valueDecoder throws(CodingError.Decoding) in
                 let value = try valueDecoder.decode(Value.self)
-                accumulatedDictionary[key!] = value
+                if accumulatedDictionary.index(forKey: key!) == nil {
+                    accumulatedDictionary[key!] = value
+                }
             }
             
             return accumulatedDictionary

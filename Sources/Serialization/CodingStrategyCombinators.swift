@@ -183,7 +183,9 @@ public struct DictionaryCodingStrategy<KeyStrategy: CommonCodingStrategy, ValueS
                 key = try keyDecoder.decode(using: keyStrategy)
             } andValue: { valueDecoder throws(CodingError.Decoding) in
                 let value = try valueDecoder.decode(using: valueStrategy)
-                result[key!] = value
+                if result.index(forKey: key!) == nil {
+                    result[key!] = value
+                }
             }
 
             return result

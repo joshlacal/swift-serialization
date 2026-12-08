@@ -498,7 +498,9 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         if case .dictionary(let keyValuePairs) = self {
             var result: [String: CommonCodablePrimitive] = [:]
             for pair in keyValuePairs {
-                result[pair.key] = pair.value
+                if result.index(forKey: pair.key) == nil {
+                    result[pair.key] = pair.value
+                }
             }
             return result
         }

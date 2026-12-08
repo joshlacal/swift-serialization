@@ -82,7 +82,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         init(elements: some Sequence<(key: String, value: JSONPrimitive)>, options: Options, codingPath: CodingPath, depth: Int = 0) throws(CodingError.Decoding) {
             // Check depth limit before creating container
             guard depth < JSONPrimitiveDecoder.maximumRecursionDepth else {
-                throw CodingError.Decoding(kind: .dataCorrupted, debugDescription: "Too many nested arrays or dictionaries")
+                throw CodingError.dataCorrupted(at: codingPath, debugDescription: "Too many nested arrays or dictionaries")
             }
             
             // NOTE: Duplicate keys collapse to the FIRST occurrence here, so field-iteration APIs
@@ -100,7 +100,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         init(dictionary: OrderedDictionary<String, JSONPrimitive>, options: Options, codingPath: CodingPath, depth: Int = 0) throws(CodingError.Decoding) {
             // Check depth limit before creating container
             guard depth < JSONPrimitiveDecoder.maximumRecursionDepth else {
-                throw CodingError.Decoding(kind: .dataCorrupted, debugDescription: "Too many nested arrays or dictionaries")
+                throw CodingError.dataCorrupted(at: codingPath, debugDescription: "Too many nested arrays or dictionaries")
             }
             
             self.dictionary = dictionary
@@ -262,7 +262,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         init(array: [JSONPrimitive], options: NewJSONDecoder.Options, codingPath: CodingPath, depth: Int = 0) throws(CodingError.Decoding) {
             // Check depth limit before creating container
             guard depth < JSONPrimitiveDecoder.maximumRecursionDepth else {
-                throw CodingError.Decoding(kind: .dataCorrupted, debugDescription: "Too many nested arrays or dictionaries")
+                throw CodingError.dataCorrupted(at: codingPath, debugDescription: "Too many nested arrays or dictionaries")
             }
             
             self.array = array
@@ -321,6 +321,10 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         _ caseDecoder: (inout FieldDecoder) throws(CodingError.Decoding) -> Void,
         associatedValues valueDecoder: (inout StructDecoder) throws(CodingError.Decoding) -> T
     ) throws(CodingError.Decoding) -> T {
+        guard self.depth < Self.maximumRecursionDepth else {
+            throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
+        }
+
         guard case let .dictionary(elements) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
         }
@@ -341,7 +345,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             throw caseValue.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath.appending(caseName))
         }
 
-        var structDecoder = try StructDecoder(elements: associatedElements, options: self.options, codingPath: self.codingPath.appending(caseName), depth: self.depth)
+        var structDecoder = try StructDecoder(elements: associatedElements, options: self.options, codingPath: self.codingPath.appending(caseName), depth: self.depth + 1)
         return try valueDecoder(&structDecoder)
     }
         
@@ -796,6 +800,9 @@ extension JSONPrimitiveDecoder: CommonDecoder {
                 try iterator.finish()
                 return result
             case .array(let array):
+                guard self.depth < Self.maximumRecursionDepth else {
+                    throw .decoding(CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries"))
+                }
                 var iterator = JSONPrimitiveArrayByteIterator(iterator: array.makeIterator())
                 let result = try visitor.visitBytes(&iterator) ^^ .decodingError
                 // Validate any elements the visitor did not read, so `[1, 2, "x"]` is never accepted.
