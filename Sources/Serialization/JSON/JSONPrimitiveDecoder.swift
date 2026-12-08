@@ -349,9 +349,12 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         guard case let .dictionary(elements) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
         }
+        guard self.depth < Self.maximumRecursionDepth else {
+            throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
+        }
         
         let options = self.options
-        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: self.codingPath.appending(""), depth: self.depth)
+        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: self.codingPath.appending(""), depth: self.depth + 1)
         let mapped = try elements.map { pair throws(CodingError.Decoding) in
             decoder.codingPath.replaceLast(with: pair.key)
             decoder.value = pair.value
@@ -364,9 +367,12 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         guard case let .array(array) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "array", at: self.codingPath)
         }
+        guard self.depth < Self.maximumRecursionDepth else {
+            throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
+        }
         
         let options = self.options
-        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: self.codingPath.appending(index: -1), depth: self.depth)
+        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: self.codingPath.appending(index: -1), depth: self.depth + 1)
         return try array.map { el throws(CodingError.Decoding) in
             decoder.codingPath.incrementLast()
             decoder.value = el
@@ -378,9 +384,12 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         guard case let .array(array) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "array", at: self.codingPath)
         }
+        guard self.depth < Self.maximumRecursionDepth else {
+            throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
+        }
         
         let options = self.options
-        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: self.codingPath.appending(index: -1), depth: self.depth)
+        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: self.codingPath.appending(index: -1), depth: self.depth + 1)
         return try array.map { el throws(CodingError.Decoding) in
             decoder.codingPath.incrementLast()
             decoder.value = el
@@ -686,9 +695,12 @@ extension JSONPrimitiveDecoder: CommonDecoder {
         guard case let .dictionary(elements) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
         }
+        guard self.depth < Self.maximumRecursionDepth else {
+            throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
+        }
         
         let options = self.options
-        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: codingPath.appending(""), depth: self.depth)
+        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: codingPath.appending(""), depth: self.depth + 1)
         let mapped = try elements.map { pair throws(CodingError.Decoding) in
             decoder.codingPath.replaceLast(with: pair.key)
             decoder.value = pair.value
@@ -701,9 +713,12 @@ extension JSONPrimitiveDecoder: CommonDecoder {
         guard case let .array(array) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "array", at: self.codingPath)
         }
+        guard self.depth < Self.maximumRecursionDepth else {
+            throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
+        }
         
         let options = self.options
-        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: codingPath.appending(index: -1), depth: self.depth)
+        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: codingPath.appending(index: -1), depth: self.depth + 1)
         return try array.map { el throws(CodingError.Decoding) in
             decoder.codingPath.incrementLast()
             decoder.value = el

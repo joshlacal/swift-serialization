@@ -516,6 +516,11 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         public func matches(_ key: StaticString) -> Bool {
             switch string {
             case .span(let span):
+                guard _fastPath(key.hasPointerRepresentation) else {
+                    return key.withUTF8SpanForCodable { keySpan in
+                        DecodingFieldUTF8SpanRawByteEquivalanceComparator(span).matchesSpan(keySpan)
+                    }
+                }
                 return span.span.withUnsafeBufferPointer { buff in
                     guard key.utf8CodeUnitCount == buff.count else {
                         return false
@@ -833,6 +838,12 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode<Key: CodingStringKeyRepresentable, Value: JSONDecodable>(_: [Key:Value].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Key:Value] {
+        guard state.depth < Self.maximumRecursionDepth else {
+            throw JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation).at(self.codingPath)
+        }
+        state.depth += 1
+        defer { state.depth -= 1 }
+
         do throws(_JSONDecodingError) {
             try parseDictionaryBeginning() ^^ .jsonError
             
@@ -845,12 +856,25 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 result.reserveCapacity(sizeHint)
             }
             
-            // NOTE: values decoded on this fast path do not push their key onto the coding path, so errors report the
-            
-            // enclosing container's path. Open question: is a per-element coding-path push acceptable on this hot path?
+            var dictionaryNode: InlineArray = [
+                CodingPathNode.newDictionaryNode(withParent: state.currentTopCodingPathNode)
+            ]
+            var nodeSpan = dictionaryNode.mutableSpan
+            state.currentTopCodingPathNode = nodeSpan.withUnsafeMutableBufferPointer {
+                $0.baseAddress!
+            }
+            defer {
+                withExtendedLifetime(nodeSpan) {
+                    state.currentTopCodingPathNode.unwindToParent()
+                }
+            }
             
             repeat {
+                let keyStart = state.reader.readOffset
                 let parsed = try state.reader.parsedStringContentAndTrailingQuote()
+                let rawKeyEnd = state.reader.readOffset &- 1
+                let rawKeyBuf = state.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
+                state.currentTopCodingPathNode.pointee.setDictionaryKey(rawKeyBuf)
                 let key = switch parsed {
                 case .span(let span):
                     try Key.codingStringKeyVisitor.visitUTF8Bytes(span) ^^ .decodingError
@@ -859,7 +883,9 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 }
                 try prepareForDictValue() ^^ .jsonError
                 let value = try self.decode(Value.self) ^^ .decodingError
-                result[key] = value
+                if result.index(forKey: key) == nil {
+                    result[key] = value
+                }
             } while try prepareForDictKey(first: false) ^^ .jsonError
             
             return result
@@ -918,6 +944,12 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode<Element: JSONDecodable>(_: [Element].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Element] {
+        guard state.depth < Self.maximumRecursionDepth else {
+            throw JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation).at(self.codingPath)
+        }
+        state.depth += 1
+        defer { state.depth -= 1 }
+
         do throws(_JSONDecodingError) {
             try parseArrayBeginning() ^^ .jsonError
             
@@ -956,7 +988,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             case .json(let error):
                 throw error.at(self.codingPath)
             case .decoding(let error):
-                throw error
+                throw error.addingIfNecessary(codingPath: self.codingPath)
             }
         }
     }
@@ -1711,6 +1743,12 @@ extension JSONParserDecoder: CommonDecoder {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode<Key: CodingStringKeyRepresentable, Value: CommonDecodable>(_: [Key:Value].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Key:Value] {
+        guard state.depth < Self.maximumRecursionDepth else {
+            throw JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation).at(self.codingPath)
+        }
+        state.depth += 1
+        defer { state.depth -= 1 }
+
         do throws(_JSONDecodingError) {
             try parseDictionaryBeginning() ^^ .jsonError
             
@@ -1723,12 +1761,25 @@ extension JSONParserDecoder: CommonDecoder {
                 result.reserveCapacity(sizeHint)
             }
             
-            // NOTE: values decoded on this fast path do not push their key onto the coding path, so errors report the
-            
-            // enclosing container's path. Open question: is a per-element coding-path push acceptable on this hot path?
+            var dictionaryNode: InlineArray = [
+                CodingPathNode.newDictionaryNode(withParent: state.currentTopCodingPathNode)
+            ]
+            var nodeSpan = dictionaryNode.mutableSpan
+            state.currentTopCodingPathNode = nodeSpan.withUnsafeMutableBufferPointer {
+                $0.baseAddress!
+            }
+            defer {
+                withExtendedLifetime(nodeSpan) {
+                    state.currentTopCodingPathNode.unwindToParent()
+                }
+            }
             
             repeat {
+                let keyStart = state.reader.readOffset
                 let parsed = try state.reader.parsedStringContentAndTrailingQuote()
+                let rawKeyEnd = state.reader.readOffset &- 1
+                let rawKeyBuf = state.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
+                state.currentTopCodingPathNode.pointee.setDictionaryKey(rawKeyBuf)
                 let key = switch parsed {
                 case .span(let span):
                     try Key.codingStringKeyVisitor.visitUTF8Bytes(span) ^^ .decodingError
@@ -1737,7 +1788,9 @@ extension JSONParserDecoder: CommonDecoder {
                 }
                 try prepareForDictValue() ^^ .jsonError
                 let value = try self.decode(Value.self) ^^ .decodingError
-                result[key] = value
+                if result.index(forKey: key) == nil {
+                    result[key] = value
+                }
             } while try prepareForDictKey(first: false) ^^ .jsonError
             
             return result
@@ -1754,6 +1807,12 @@ extension JSONParserDecoder: CommonDecoder {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode<Element: CommonDecodable>(_: [Element].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Element] {
+        guard state.depth < Self.maximumRecursionDepth else {
+            throw JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation).at(self.codingPath)
+        }
+        state.depth += 1
+        defer { state.depth -= 1 }
+
         do throws(_JSONDecodingError) {
             try parseArrayBeginning() ^^ .jsonError
             
@@ -1766,10 +1825,22 @@ extension JSONParserDecoder: CommonDecoder {
                 result.reserveCapacity(sizeHint)
             }
             
-            // NOTE: elements decoded on this fast path do not push their index onto the coding path (see the dictionary
-            // fast path above for the open question).
+            var arrayNode: InlineArray = [
+                CodingPathNode.array(-1, parent: state.currentTopCodingPathNode)
+            ]
+            var nodeSpan = arrayNode.mutableSpan
+            state.currentTopCodingPathNode = nodeSpan.withUnsafeMutableBufferPointer {
+                $0.baseAddress!
+            }
+            defer {
+                withExtendedLifetime(nodeSpan) {
+                    state.currentTopCodingPathNode.unwindToParent()
+                }
+            }
             
             repeat {
+                state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+                
                 let value = try self.decode(Element.self) ^^ .decodingError
                 result.append(value)
             } while try prepareForArrayElement(first: false) ^^ .jsonError
@@ -1780,7 +1851,7 @@ extension JSONParserDecoder: CommonDecoder {
             case .json(let error):
                 throw error.at(self.codingPath)
             case .decoding(let error):
-                throw error
+                throw error.addingIfNecessary(codingPath: self.codingPath)
             }
         }
     }
@@ -1879,7 +1950,6 @@ extension JSONParserDecoder: CommonDecoder {
     
     @_lifetime(self: copy self)
     public mutating func decodeBytes<V: DecodingBytesVisitor>(visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
-        // NOTE: errors thrown by the bytes visitor itself are rethrown as-is (without this decoder's coding path).
         do throws(_JSONDecodingError) {
             // NOTE: NewJSONDecoder.Options has no data-decoding strategy; strings are always base64 and arrays are byte
             // lists. Open question: add a configurable strategy?
@@ -1907,7 +1977,7 @@ extension JSONParserDecoder: CommonDecoder {
             case .json(let error):
                 throw error.at(self.codingPath)
             case .decoding(let error):
-                throw error
+                throw error.addingIfNecessary(codingPath: self.codingPath)
             }
         }
     }
@@ -1985,8 +2055,8 @@ extension JSONParserDecoder.StructDecoder: CommonStructDecoder {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
-    // NOTE: KeyDecoder is the full JSONParserDecoder, so a key decoder could ask for a non-string; JSON object keys are
-    // always strings here because the parser only hands it a quoted key. Open question: a dedicated string-only key decoder type.
+    // NOTE: KeyDecoder is the full JSONParserDecoder; the parser requires an opening `"` before invoking the key
+    // closure so non-string JSON keys are rejected. Open question: a dedicated string-only key decoder type.
     public typealias KeyDecoder = JSONParserDecoder
     
     @_lifetime(self: copy self)
@@ -1999,6 +2069,7 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
             if nextChar == ._closebrace {
                 return
             }
+            _ = try parserState.reader.expectBeginningOfObjectKey(nextChar) ^^ .jsonError
             
             // A single decoder value that will be reused for each individual sub-key and sub-value.
             var decoder = JSONParserDecoder(state: self.parserState)
@@ -2010,6 +2081,7 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
                 if decoder.state.reader.readOffset == preKeyOffset {
                     try decoder.state.skipValue() ^^ .decodingError
                 }
+                let postKeyOffset = decoder.state.reader.readOffset
                 self.parserState.copyRelevantState(from: decoder.state)
                 
                 let colon = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
@@ -2017,6 +2089,13 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
                     throw .json(JSONError.unexpectedCharacter(context: "in object", ascii: colon, location: parserState.reader.sourceLocation))
                 }
                 parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
+
+                let keyStart = preKeyOffset &+ 1
+                let rawKeyEnd = postKeyOffset &- 1
+                if rawKeyEnd >= keyStart {
+                    let keyBuf = parserState.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
+                    parserState.currentTopCodingPathNode.pointee.setDictionaryKey(keyBuf)
+                }
                 
                 let preValueOffset = self.parserState.reader.readOffset
                 decoder.state.copyRelevantState(from: self.parserState)
@@ -2046,7 +2125,7 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
             case .json(let error):
                 throw error.at(self.codingPath)
             case .decoding(let error):
-                throw error
+                throw error.addingIfNecessary(codingPath: self.codingPath)
             }
         }
 
@@ -2061,6 +2140,7 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
             if nextChar == ._closebrace {
                 return false
             }
+            _ = try parserState.reader.expectBeginningOfObjectKey(nextChar) ^^ .jsonError
             
             // A single decoder value that will be reused for each individual sub-key and sub-value.
             var decoder = JSONParserDecoder(state: self.parserState)
@@ -2071,6 +2151,7 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
             if decoder.state.reader.readOffset == preKeyOffset {
                 try decoder.state.skipValue() ^^ .decodingError
             }
+            let postKeyOffset = decoder.state.reader.readOffset
             self.parserState.copyRelevantState(from: decoder.state)
             
             let colon = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
@@ -2078,6 +2159,13 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
                 throw .json(JSONError.unexpectedCharacter(context: "in object", ascii: colon, location: parserState.reader.sourceLocation))
             }
             parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
+
+            let keyStart = preKeyOffset &+ 1
+            let rawKeyEnd = postKeyOffset &- 1
+            if rawKeyEnd >= keyStart {
+                let keyBuf = parserState.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
+                parserState.currentTopCodingPathNode.pointee.setDictionaryKey(keyBuf)
+            }
             
             let preValueOffset = self.parserState.reader.readOffset
             decoder.state.copyRelevantState(from: self.parserState)
@@ -2104,7 +2192,7 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
             case .json(let error):
                 throw error.at(self.codingPath)
             case .decoding(let error):
-                throw error
+                throw error.addingIfNecessary(codingPath: self.codingPath)
             }
         }
     }
