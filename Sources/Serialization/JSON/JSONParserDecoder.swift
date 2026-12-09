@@ -622,7 +622,9 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         ///   were skipped here. Callers must not treat a successful `peekField` as proof
         ///   that the object is well-formed.
         @inlinable
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         @_lifetime(self: copy self)
         public mutating func peekField<T: ~Copyable>(
             key: StaticString,
@@ -2101,7 +2103,6 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     }
 
     @usableFromInline
-    @_optimize(size)
     @_lifetime(self: copy self)
     internal mutating func _decodeFixedFloatElements(into dst: UnsafeMutablePointer<Float>, count: Int) throws(CodingError.Decoding) {
         try _decodeFixedTrivialElements(into: dst, count: count) { state, firstByte throws(CodingError.Decoding) in
@@ -2238,7 +2239,6 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     }
 
     @usableFromInline
-    @_optimize(size)
     @_lifetime(self: copy self)
     internal mutating func _decodeFixedInt64Elements(into dst: UnsafeMutablePointer<Int64>, count: Int) throws(CodingError.Decoding) {
         try _decodeFixedTrivialElements(into: dst, count: count) { state, firstByte throws(CodingError.Decoding) in
@@ -2247,7 +2247,6 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     }
 
     @usableFromInline
-    @_optimize(size)
     @_lifetime(self: copy self)
     internal mutating func _decodeFixedIntElements(into dst: UnsafeMutablePointer<Int>, count: Int) throws(CodingError.Decoding) {
         try _decodeFixedTrivialElements(into: dst, count: count) { state, firstByte throws(CodingError.Decoding) in
@@ -2260,7 +2259,6 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     }
 
     @usableFromInline
-    @_optimize(size)
     @_lifetime(self: copy self)
     internal mutating func _decodeFixedInt32Elements(into dst: UnsafeMutablePointer<Int32>, count: Int) throws(CodingError.Decoding) {
         try _decodeFixedTrivialElements(into: dst, count: count) { state, firstByte throws(CodingError.Decoding) in
@@ -2723,7 +2721,9 @@ extension JSONParserDecoder {
     }
 
     @inlinable
+    #if hasFeature(Embedded)
     @_optimize(size)
+    #endif
     @_lifetime(self: copy self)
     public mutating func decodeAny<V: JSONDecodingVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V) throws(CodingError.Decoding) -> V.DecodedValue {
         if midContainer {
@@ -2760,7 +2760,9 @@ extension JSONParserDecoder {
         }
     }
     
+    #if hasFeature(Embedded)
     @_optimize(size)
+    #endif
     @_lifetime(self: copy self)
     public mutating func decodeJSONPrimitive() throws(CodingError.Decoding) -> JSONPrimitive {
         if midContainer {
@@ -2886,7 +2888,9 @@ extension JSONParserDecoder {
     private struct JSONElementVisitor: JSONDecodingVisitor {
         typealias DecodedValue = JSONPrimitive
 
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         func visit(decoder: inout some JSONArrayDecoder & ~Escapable) throws(CodingError.Decoding) -> JSONPrimitive {
             var array = [JSONPrimitive]()
             try decoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
@@ -2896,7 +2900,9 @@ extension JSONParserDecoder {
             return .array(array)
         }
         
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         func visit(decoder: inout some JSONDictionaryDecoder & ~Escapable) throws(CodingError.Decoding) -> JSONPrimitive {
             var elements = [(key: String, value: JSONPrimitive)]()
             try decoder.decodeEachKeyAndValue { key, valueDecoder throws(CodingError.Decoding) in
@@ -2907,32 +2913,44 @@ extension JSONParserDecoder {
         
         var prefersArbitraryPrecisionNumbers: Bool { true }
         
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         func visitArbitraryPrecisionNumber(_ span: UTF8Span) throws(CodingError.Decoding) -> JSONPrimitive {
             .number(.init(extendedPrecisionRepresentation: String(copying: span)))
         }
         
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         func visitArbitraryPrecisionNumber(_ string: String) throws(CodingError.Decoding) -> JSONPrimitive {
             .number(.init(extendedPrecisionRepresentation: string))
         }
         
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         func visitNone() throws(CodingError.Decoding) -> JSONPrimitive {
             .null
         }
         
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         func visit(_ bool: Bool) throws(CodingError.Decoding) -> JSONPrimitive {
             .bool(bool)
         }
         
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> DecodedValue {
             return .string(String(copying: buffer))
         }
         
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         func visitString(_ string: String) throws(CodingError.Decoding) -> DecodedValue {
             .string(string)
         }
@@ -3346,7 +3364,9 @@ extension JSONParserDecoder: CommonDecoder {
         true
     }
     
+    #if hasFeature(Embedded)
     @_optimize(size)
+    #endif
     @_lifetime(self: copy self)
     public mutating func decodeAny<V: CommonDecodingVisitor>(_ visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
         if midContainer {

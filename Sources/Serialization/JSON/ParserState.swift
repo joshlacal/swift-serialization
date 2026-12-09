@@ -721,7 +721,9 @@ extension JSONParserDecoder {
 
         @usableFromInline
         @inline(never)
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         @_lifetime(copy self)
         mutating func _parsedStringContentAfterFirst16StopDecoding(startIndex: Int, stopOffset: Int, stopByte: UInt8) throws(CodingError.Decoding) -> DocumentReader.ParsedString {
             do throws(_JSONDecodingError) {
@@ -815,7 +817,9 @@ extension JSONParserDecoder {
 
         @usableFromInline
         @inline(never)
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         @_lifetime(self: copy self)
         mutating func _decodeStringValueAfterFirst16StopDecoding(startIndex: Int, stopOffset: Int, stopByte: UInt8) throws(CodingError.Decoding) -> String {
             do throws(JSONError) {
@@ -1467,7 +1471,9 @@ extension JSONParserDecoder {
         }
         
         @inlinable
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         @_lifetime(self: copy self)
         mutating func decodeUnhintedNumber<V: JSONDecodingVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V, isNegative: Bool) throws(CodingError.Decoding) -> V.DecodedValue {
             // Check if the visitor wants arbitrary precision numbers
@@ -1490,7 +1496,9 @@ extension JSONParserDecoder {
         }
         
         @inlinable
+        #if hasFeature(Embedded)
         @_optimize(size)
+        #endif
         @_lifetime(self: copy self)
         mutating func decodeUnhintedNumberCommon<V: DecodingNumberVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V, isNegative: Bool) throws(CodingError.Decoding) -> V.DecodedValue {
             do throws(_JSONDecodingError) {
@@ -1831,11 +1839,21 @@ extension JSONParserDecoder {
                         continue
                     }
                     let isWS = (v .== vSpace) .| (v .== vNewline) .| (v .== vReturn) .| (v .== vTab)
+                    #if arch(x86_64)
+                    let notWS = .!isWS
+                    let p = unsafeBitCast(notWS, to: SIMD2<UInt64>.self)
+                    if _fastPath((p[0] | p[1]) == 0) {
+                        offset &+= 16
+                        continue
+                    }
+                    let nonWSMask = Self.simd16MaskToNibbleBitmask(notWS)
+                    #else
                     let nonWSMask = Self.simd16MaskToNibbleBitmask(.!isWS)
                     if nonWSMask == 0 {
                         offset &+= 16
                         continue
                     }
+                    #endif
                     offset &+= nonWSMask.trailingZeroBitCount &>> 2
                     readOffset = offset
                     return bytes._loadByteUnchecked(offset)
@@ -2177,7 +2195,9 @@ extension JSONParserDecoder {
 
             /// Validates an escape sequence without allocating output bytes (used by strict raw-slice validation).
             @usableFromInline
+            #if hasFeature(Embedded)
             @_optimize(size)
+            #endif
             @_lifetime(self: copy self)
             internal mutating func _validateEscapeSequence() throws(JSONError) {
                 guard let next = read() else {
@@ -2209,7 +2229,9 @@ extension JSONParserDecoder {
             }
 
             @inline(never)
+            #if hasFeature(Embedded)
             @_optimize(size)
+            #endif
             @_lifetime(self: copy self)
             private mutating func _consumeNonASCIIInEscapedString(
                 from startPos: Int,
@@ -2345,12 +2367,22 @@ extension JSONParserDecoder {
                                 let v = UnsafeRawPointer(srcBase + pos).loadUnaligned(as: SIMD16<Int8>.self)
                                 UnsafeMutableRawPointer(output.stackBase + output.stackCount).storeBytes(of: v, as: SIMD16<Int8>.self)
                                 let m = (v .< vSpaces) .| (v .== vQuotes) .| (v .== vBackslashes)
+                                #if arch(x86_64)
+                                let p = unsafeBitCast(m, to: SIMD2<UInt64>.self)
+                                if _fastPath((p[0] | p[1]) == 0) {
+                                    pos &+= 16
+                                    output.stackCount &+= 16
+                                    continue
+                                }
+                                let mask = Self.simd16MaskToNibbleBitmask(m)
+                                #else
                                 let mask = Self.simd16MaskToNibbleBitmask(m)
                                 if mask == 0 {
                                     pos &+= 16
                                     output.stackCount &+= 16
                                     continue
                                 }
+                                #endif
                                 let lane = mask.trailingZeroBitCount &>> 2
                                 pos &+= lane
                                 output.stackCount &+= lane
@@ -2361,11 +2393,20 @@ extension JSONParserDecoder {
                                 while (end &- pos) >= 16 {
                                     let v = UnsafeRawPointer(srcBase + pos).loadUnaligned(as: SIMD16<Int8>.self)
                                     let m = (v .< vSpaces) .| (v .== vQuotes) .| (v .== vBackslashes)
+                                    #if arch(x86_64)
+                                    let p = unsafeBitCast(m, to: SIMD2<UInt64>.self)
+                                    if _fastPath((p[0] | p[1]) == 0) {
+                                        pos &+= 16
+                                        continue
+                                    }
+                                    let mask = Self.simd16MaskToNibbleBitmask(m)
+                                    #else
                                     let mask = Self.simd16MaskToNibbleBitmask(m)
                                     if mask == 0 {
                                         pos &+= 16
                                         continue
                                     }
+                                    #endif
                                     pos &+= mask.trailingZeroBitCount &>> 2
                                     break
                                 }
@@ -2467,7 +2508,9 @@ extension JSONParserDecoder {
 
             @usableFromInline
             @inline(never)
+            #if hasFeature(Embedded)
             @_optimize(size)
+            #endif
             @_lifetime(copy self)
             mutating func _slowpath_parsedStringAfterFirstStop(
                 startIndex: Int,
@@ -3149,32 +3192,14 @@ extension JSONParserDecoder {
                 return try parseDouble(firstByte: bytes._loadByteUnchecked(readOffset))
             }
 
-            #if !hasFeature(Embedded)
-            @inline(never)
-            @_lifetime(self: copy self)
-            private mutating func _parseFloatPartsOutlined(firstByte: UInt8) throws(JSONError) -> (
-                mantissa: UInt64,
-                decimalExponent: Int,
-                isNegative: Bool,
-                isTruncated: Bool,
-                startIndex: Int,
-                endIndex: Int,
-                hasExponent: Bool
-            ) {
-                try _parseFloatParts(firstByte: firstByte)
-            }
-            #endif
-
             /// Single-pass concrete RFC 8259 `Float` parser using Clinger + binary32 Eisel-Lemire.
             @usableFromInline
+            #if hasFeature(Embedded)
             @_optimize(size)
+            #endif
             @_lifetime(self: copy self)
             mutating func parseFloat(firstByte: UInt8) throws(JSONError) -> Float {
-                #if hasFeature(Embedded)
                 let p = try _parseFloatParts(firstByte: firstByte)
-                #else
-                let p = try _parseFloatPartsOutlined(firstByte: firstByte)
-                #endif
                 if p.mantissa == 0 {
                     return p.isNegative ? -0.0 : 0.0
                 }
@@ -3426,7 +3451,9 @@ extension JSONParserDecoder {
 
             @discardableResult
             @inlinable
+            #if hasFeature(Embedded)
             @_optimize(size)
+            #endif
             @_lifetime(self: copy self)
             mutating func skipNumber() -> (containsDecimal: Bool, containsExponent: Bool) {
                 // If the next byte cannot start a number, consume nothing; callers detect this
@@ -3605,11 +3632,19 @@ extension JSONParserDecoder {
                     let v1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 16, as: SIMD16<Int8>.self)
                     let m0 = (v0 .< spaces) .| (v0 .== quotes) .| (v0 .== backslashes)
                     let m1 = (v1 .< spaces) .| (v1 .== quotes) .| (v1 .== backslashes)
+                    #if arch(x86_64)
+                    let p = unsafeBitCast(m0 .| m1, to: SIMD2<UInt64>.self)
+                    if _fastPath((p[0] | p[1]) == 0) {
+                        offset &+= 32
+                        continue
+                    }
+                    #else
                     let combined = Self.simd16MaskToNibbleBitmask(m0 .| m1)
                     if combined == 0 {
                         offset &+= 32
                         continue
                     }
+                    #endif
                     let mask0 = Self.simd16MaskToNibbleBitmask(m0)
                     let stopOffset: Int
                     if mask0 != 0 {
@@ -3629,6 +3664,19 @@ extension JSONParserDecoder {
                 if (end &- offset) >= 16 {
                     let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<Int8>.self)
                     let m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
+                    #if arch(x86_64)
+                    let p = unsafeBitCast(m, to: SIMD2<UInt64>.self)
+                    if _slowPath((p[0] | p[1]) != 0) {
+                        let mask = Self.simd16MaskToNibbleBitmask(m)
+                        let stopOffset = offset &+ (mask.trailingZeroBitCount &>> 2)
+                        let stopByte = bytes._loadByteUnchecked(stopOffset)
+                        if _fastPath(stopByte < 0x80) {
+                            readOffset = stopOffset
+                            return (stopByte, true)
+                        }
+                        return try _skipAndValidateNonASCIIString(from: stopOffset)
+                    }
+                    #else
                     let mask = Self.simd16MaskToNibbleBitmask(m)
                     if mask != 0 {
                         let stopOffset = offset &+ (mask.trailingZeroBitCount &>> 2)
@@ -3639,6 +3687,7 @@ extension JSONParserDecoder {
                         }
                         return try _skipAndValidateNonASCIIString(from: stopOffset)
                     }
+                    #endif
                     offset &+= 16
                 }
                 #endif
@@ -3733,11 +3782,20 @@ extension JSONParserDecoder {
                         while (end &- offset) >= 16 {
                             let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<Int8>.self)
                             let m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
+                            #if arch(x86_64)
+                            let p = unsafeBitCast(m, to: SIMD2<UInt64>.self)
+                            if _fastPath((p[0] | p[1]) == 0) {
+                                offset &+= 16
+                                continue
+                            }
+                            let mask = Self.simd16MaskToNibbleBitmask(m)
+                            #else
                             let mask = Self.simd16MaskToNibbleBitmask(m)
                             if mask == 0 {
                                 offset &+= 16
                                 continue
                             }
+                            #endif
                             offset &+= mask.trailingZeroBitCount &>> 2
                             let stop = bytes._loadByteUnchecked(offset)
                             if stop < 0x80 {
@@ -3857,10 +3915,18 @@ extension JSONParserDecoder {
                     let v1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 16, as: SIMD16<UInt8>.self)
                     let m0 = (v0 .< spaces) .| (v0 .== quotes) .| (v0 .== backslashes)
                     let m1 = (v1 .< spaces) .| (v1 .== quotes) .| (v1 .== backslashes)
+                    #if arch(x86_64)
+                    let p = unsafeBitCast(m0 .| m1, to: SIMD2<UInt64>.self)
+                    if _fastPath((p[0] | p[1]) == 0) {
+                        offset &+= 32
+                        continue
+                    }
+                    #else
                     if Self.simd16MaskToNibbleBitmask(m0 .| m1) == 0 {
                         offset &+= 32
                         continue
                     }
+                    #endif
                     let mask0 = Self.simd16MaskToNibbleBitmask(m0)
                     let stopOffset: Int
                     if mask0 != 0 {
@@ -3876,12 +3942,22 @@ extension JSONParserDecoder {
                 if (end &- offset) >= 16 {
                     let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
                     let m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
+                    #if arch(x86_64)
+                    let p = unsafeBitCast(m, to: SIMD2<UInt64>.self)
+                    if _slowPath((p[0] | p[1]) != 0) {
+                        let mask = Self.simd16MaskToNibbleBitmask(m)
+                        let stopOffset = offset &+ (mask.trailingZeroBitCount &>> 2)
+                        readOffset = stopOffset
+                        return (bytes._loadByteUnchecked(stopOffset), false)
+                    }
+                    #else
                     let mask = Self.simd16MaskToNibbleBitmask(m)
                     if mask != 0 {
                         let stopOffset = offset &+ (mask.trailingZeroBitCount &>> 2)
                         readOffset = stopOffset
                         return (bytes._loadByteUnchecked(stopOffset), false)
                     }
+                    #endif
                     offset &+= 16
                 }
                 #endif
@@ -3936,9 +4012,11 @@ extension JSONParserDecoder {
                 let dD = SIMD16<UInt8>(repeating: 0x04)
                 let dP = SIMD16<UInt8>(repeating: 0x13)
                 let dS = SIMD16<UInt8>(repeating: 0x10)
+                #if !arch(wasm32)
                 let sh2 = SIMD4<UInt8>(repeating: 2)
                 let sh4 = SIMD4<UInt8>(repeating: 4)
                 let sh6 = SIMD4<UInt8>(repeating: 6)
+                #endif
 
                 while (fullEnd &- inIdx) >= 16 {
                     let v = UnsafeRawPointer(src + inIdx).loadUnaligned(as: SIMD16<UInt8>.self)
@@ -3954,6 +4032,27 @@ extension JSONParserDecoder {
                     let delta = (u & dU) | (l & dL) | (d & dD) | (p & dP) | (sl & dS)
                     let s = v &+ delta
 
+                    #if arch(wasm32)
+                    // Wasm simd128: pack 4 groups via SIMD4<UInt32> shifts + 1 i8x16.shuffle + 2 extracts.
+                    let u32 = unsafeBitCast(s, to: SIMD4<UInt32>.self)
+                    let merged = ((u32 & 0x0000_003F) &<< 2)
+                        | ((u32 & 0x0000_3000) &>> 12)
+                        | ((u32 & 0x0000_0F00) &<< 4)
+                        | ((u32 & 0x003C_0000) &>> 10)
+                        | ((u32 & 0x0003_0000) &<< 6)
+                        | ((u32 & 0x3F00_0000) &>> 8)
+                    let packed = unsafeBitCast(merged, to: SIMD16<UInt8>.self)
+                    let out = SIMD16<UInt8>(
+                        packed[0], packed[1], packed[2], packed[4],
+                        packed[5], packed[6], packed[8], packed[9],
+                        packed[10], packed[12], packed[13], packed[14],
+                        0, 0, 0, 0
+                    )
+                    let out64 = unsafeBitCast(out, to: SIMD2<UInt64>.self)
+                    let out32 = unsafeBitCast(out, to: SIMD4<UInt32>.self)
+                    UnsafeMutableRawPointer(dst + outIdx).storeBytes(of: out64[0], as: UInt64.self)
+                    UnsafeMutableRawPointer(dst + outIdx + 8).storeBytes(of: out32[2], as: UInt32.self)
+                    #else
                     let ac = s.evenHalf
                     let bd = s.oddHalf
                     let a = ac.evenHalf
@@ -3975,6 +4074,7 @@ extension JSONParserDecoder {
                     dst[outIdx &+ 3] = o0[1]; dst[outIdx &+ 4] = o1[1]; dst[outIdx &+ 5] = o2[1]
                     dst[outIdx &+ 6] = o0[2]; dst[outIdx &+ 7] = o1[2]; dst[outIdx &+ 8] = o2[2]
                     dst[outIdx &+ 9] = o0[3]; dst[outIdx &+ 10] = o1[3]; dst[outIdx &+ 11] = o2[3]
+                    #endif
                     #endif
 
                     inIdx &+= 16
@@ -4100,11 +4200,19 @@ extension JSONParserDecoder {
                     let v1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 16, as: SIMD16<UInt8>.self)
                     let m0 = (v0 .== quotes) .| (v0 .== backslashes)
                     let m1 = (v1 .== quotes) .| (v1 .== backslashes)
+                    #if arch(x86_64)
+                    let p = unsafeBitCast(m0 .| m1, to: SIMD2<UInt64>.self)
+                    if _fastPath((p[0] | p[1]) == 0) {
+                        offset &+= 32
+                        continue
+                    }
+                    #else
                     let combined = Self.simd16MaskToNibbleBitmask(m0 .| m1)
                     if combined == 0 {
                         offset &+= 32
                         continue
                     }
+                    #endif
                     let mask0 = Self.simd16MaskToNibbleBitmask(m0)
                     if mask0 != 0 {
                         let stopOffset = offset &+ (mask0.trailingZeroBitCount &>> 2)
@@ -4120,12 +4228,22 @@ extension JSONParserDecoder {
                 if (end &- offset) >= 16 {
                     let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
                     let m = (v .== quotes) .| (v .== backslashes)
+                    #if arch(x86_64)
+                    let p = unsafeBitCast(m, to: SIMD2<UInt64>.self)
+                    if _slowPath((p[0] | p[1]) != 0) {
+                        let mask = Self.simd16MaskToNibbleBitmask(m)
+                        let stopOffset = offset &+ (mask.trailingZeroBitCount &>> 2)
+                        readOffset = stopOffset
+                        return bytes._loadByteUnchecked(stopOffset)
+                    }
+                    #else
                     let mask = Self.simd16MaskToNibbleBitmask(m)
                     if mask != 0 {
                         let stopOffset = offset &+ (mask.trailingZeroBitCount &>> 2)
                         readOffset = stopOffset
                         return bytes._loadByteUnchecked(stopOffset)
                     }
+                    #endif
                     offset &+= 16
                 }
 
@@ -4779,7 +4897,9 @@ extension JSONParserDecoder {
             @discardableResult
             @usableFromInline
             @inline(never)
+            #if hasFeature(Embedded)
             @_optimize(size)
+            #endif
             @_lifetime(self: copy self)
             internal mutating func _validateAndSkip(midObject: Bool, maxDepth: Int, allowTrailingCommas: Bool) throws(JSONError) -> Bool {
                 var kindBits = InlineArray<8, UInt64>(repeating: 0)
