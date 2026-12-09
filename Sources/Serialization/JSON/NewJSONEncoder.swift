@@ -262,13 +262,21 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         @inlinable
         @inline(__always)
         mutating func setBorrowedDictionaryKey(_ key: UnsafeBufferPointer<UInt8>) {
-            assert(kind >= 2, "Wrong node type")
-            if _slowPath(kind == 4) {
-                ownedKey = nil
-            }
+            assert(kind == 2 || kind == 3, "Wrong node type")
             kind = 3
             borrowedKeyBase = key.baseAddress
             arrayIndexOrCount = key.count
+        }
+
+        /// Clears a borrowed key without touching `ownedKey` (avoids an ARC release barrier
+        /// so LLVM can dead-store-eliminate coding-path tracking around non-throwing fields).
+        @inlinable
+        @inline(__always)
+        mutating func clearBorrowedDictionaryKey() {
+            assert(kind == 2 || kind == 3, "Wrong node type")
+            kind = 2
+            borrowedKeyBase = nil
+            arrayIndexOrCount = 0
         }
 
         /// Sets an owned key on a dictionary node so the key safely outlives the key-encoding call.
@@ -733,11 +741,10 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encodeDictionary(_ closure: (inout DictionaryEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
-        do {
-            try state.writer.prepareForObject(depth: state.depth)
-        } catch {
-            throw error.at(self.codingPath, encodingValueDescription: "dictionary")
+        guard _fastPath(state.depth < JSONWriter.maximumRecursionDepth) else {
+            throw _tooManyNestedError("dictionary")
         }
+        state.writer.write(ascii: ._openbrace)
 
         var dictionaryNode: InlineArray = [
             CodingPathNode.emptyDictionary(parent: state.currentTopCodingPathNode)
@@ -780,11 +787,10 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encodeArray(_ closure: (inout ArrayEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
-        do {
-            try state.writer.prepareForArray(depth: state.depth)
-        } catch {
-            throw error.at(self.codingPath, encodingValueDescription: "array")
+        guard _fastPath(state.depth < JSONWriter.maximumRecursionDepth) else {
+            throw _tooManyNestedError("array")
         }
+        state.writer.write(ascii: ._openbracket)
         
         var arrayNode: InlineArray = [
             CodingPathNode.array(-1, parent: state.currentTopCodingPathNode)
@@ -921,11 +927,18 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     internal mutating func _encodeNonConformingFloatInArray<T: BinaryFloatingPoint>(
         at index: Int,
         value: T,
-        enclosingFieldKey: StaticString? = nil
+        enclosingFieldKey: StaticString? = nil,
+        isPreformattedPrefix: Bool = false
     ) throws(CodingError.Encoding) {
         let dictNode = state.currentTopCodingPathNode
         if let enclosingFieldKey, enclosingFieldKey.hasPointerRepresentation {
-            let keyBuf = UnsafeBufferPointer(start: enclosingFieldKey.utf8Start, count: enclosingFieldKey.utf8CodeUnitCount)
+            let keyBuf: UnsafeBufferPointer<UInt8>
+            if isPreformattedPrefix {
+                let slice = JSONWriter._rawKeySlice(fromPreformattedPrefix: enclosingFieldKey)
+                keyBuf = UnsafeBufferPointer(start: slice.ptr, count: slice.count)
+            } else {
+                keyBuf = UnsafeBufferPointer(start: enclosingFieldKey.utf8Start, count: enclosingFieldKey.utf8CodeUnitCount)
+            }
             dictNode.pointee.setBorrowedDictionaryKey(keyBuf)
         }
         var arrayNode: InlineArray = [
@@ -941,14 +954,14 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
                 state.currentTopCodingPathNode.unwindToParent()
             }
             if enclosingFieldKey != nil {
-                dictNode.pointee.clearDictionaryKey()
+                dictNode.pointee.clearBorrowedDictionaryKey()
             }
         } catch {
             withExtendedLifetime(nodeSpan) {
                 state.currentTopCodingPathNode.unwindToParent()
             }
             if enclosingFieldKey != nil {
-                dictNode.pointee.clearDictionaryKey()
+                dictNode.pointee.clearBorrowedDictionaryKey()
             }
             throw error
         }
@@ -956,7 +969,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
 
     @usableFromInline
     @_lifetime(self: copy self)
-    internal mutating func _encodeCompactDoubleArray(_ array: [Double], enclosingFieldKey: StaticString? = nil) throws(CodingError.Encoding) {
+    internal mutating func _encodeCompactDoubleArray(_ array: [Double], enclosingFieldKey: StaticString? = nil, isPreformattedPrefix: Bool = false) throws(CodingError.Encoding) {
         guard state.depth < JSONWriter.maximumRecursionDepth else {
             throw _tooManyNestedError("array")
         }
@@ -986,7 +999,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
                     self.state.writer.writeFiniteDoubleReserved(v)
                 } else {
                     do throws(CodingError.Encoding) {
-                        try self._encodeNonConformingFloatInArray(at: i, value: v, enclosingFieldKey: enclosingFieldKey)
+                        try self._encodeNonConformingFloatInArray(at: i, value: v, enclosingFieldKey: enclosingFieldKey, isPreformattedPrefix: isPreformattedPrefix)
                     } catch {
                         caught = error
                         return
@@ -1002,7 +1015,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
 
     @usableFromInline
     @_lifetime(self: copy self)
-    internal mutating func _encodeCompactFloatArray(_ array: [Float], enclosingFieldKey: StaticString? = nil) throws(CodingError.Encoding) {
+    internal mutating func _encodeCompactFloatArray(_ array: [Float], enclosingFieldKey: StaticString? = nil, isPreformattedPrefix: Bool = false) throws(CodingError.Encoding) {
         guard state.depth < JSONWriter.maximumRecursionDepth else {
             throw _tooManyNestedError("array")
         }
@@ -1032,7 +1045,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
                     self.state.writer.writeFiniteFloatReserved(v)
                 } else {
                     do throws(CodingError.Encoding) {
-                        try self._encodeNonConformingFloatInArray(at: i, value: v, enclosingFieldKey: enclosingFieldKey)
+                        try self._encodeNonConformingFloatInArray(at: i, value: v, enclosingFieldKey: enclosingFieldKey, isPreformattedPrefix: isPreformattedPrefix)
                     } catch {
                         caught = error
                         return
@@ -1560,7 +1573,7 @@ extension JSONDirectEncoder {
                 encodedFirstKey = true
                 innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
                 defer {
-                    innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
+                    innerEncoder.state.currentTopCodingPathNode.pointee.clearBorrowedDictionaryKey()
                 }
                 try valueEncoder(&innerEncoder)
             }
@@ -1711,7 +1724,7 @@ extension JSONDirectEncoder.DictionaryEncoder {
             encodedFirstKey = true
             innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
             defer {
-                innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
+                innerEncoder.state.currentTopCodingPathNode.pointee.clearBorrowedDictionaryKey()
             }
             try valueEncoder(&innerEncoder)
             return
@@ -2433,6 +2446,533 @@ extension JSONDirectEncoder.DictionaryEncoder {
     public mutating func encode<T: JSONEncodable & ~Copyable>(field: some JSONOptimizedEncodingField, value: borrowing T) throws(CodingError.Encoding) {
         try self.encode(field: field) { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
     }
+
+    // MARK: - Preformatted Compact Wire-Key Prefix Field Encoders (Wave 2M)
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    public mutating func _reserveCompactCapacity(_ additionalBytes: Int) {
+        if _fastPath(!innerEncoder.state.writer.pretty) {
+            innerEncoder.state.writer.data.reserveCapacity(innerEncoder.state.writer.data._count &+ additionalBytes)
+        }
+    }
+
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _encodeNonConformingFloatPreformattedField<T: BinaryFloatingPoint>(
+        _ prefix: StaticString,
+        value: T
+    ) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedKey(prefix)
+        encodedFirstKey = true
+        let slice = JSONWriter._rawKeySlice(fromPreformattedPrefix: prefix)
+        let keyBuffer = UnsafeBufferPointer(start: slice.ptr, count: slice.count)
+        innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
+        defer {
+            innerEncoder.state.currentTopCodingPathNode.pointee.clearBorrowedDictionaryKey()
+        }
+        try innerEncoder._encodeNonConformingFloat(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: borrowing String) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, stringValue: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Bool) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, boolValue: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Int) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, int64Value: Int64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Int8) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, int64Value: Int64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Int16) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, int64Value: Int64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Int32) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, int64Value: Int64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Int64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, int64Value: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Int128) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, int128Value: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: UInt) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, uint64Value: UInt64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: UInt8) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, uint64Value: UInt64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: UInt16) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, uint64Value: UInt64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: UInt32) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, uint64Value: UInt64(value))
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: UInt64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, uint64Value: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: UInt128) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedField(prefix, uint128Value: value)
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Double) throws(CodingError.Encoding) {
+        if _fastPath((value.bitPattern & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000) {
+            innerEncoder.state.writer.writePreformattedField(prefix, finiteDoubleValue: value)
+            encodedFirstKey = true
+            return
+        }
+        try _encodeNonConformingFloatPreformattedField(prefix, value: value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Float) throws(CodingError.Encoding) {
+        if _fastPath((value.bitPattern & 0x7F80_0000) != 0x7F80_0000) {
+            innerEncoder.state.writer.writePreformattedField(prefix, finiteFloatValue: value)
+            encodedFirstKey = true
+            return
+        }
+        try _encodeNonConformingFloatPreformattedField(prefix, value: value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: borrowing String?) throws(CodingError.Encoding) {
+        switch value {
+        case .none: innerEncoder.state.writer.writePreformattedFieldNil(prefix)
+        case .some(let v): innerEncoder.state.writer.writePreformattedField(prefix, stringValue: v)
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Bool?) throws(CodingError.Encoding) {
+        switch value {
+        case .none: innerEncoder.state.writer.writePreformattedFieldNil(prefix)
+        case .some(let v): innerEncoder.state.writer.writePreformattedField(prefix, boolValue: v)
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Int?) throws(CodingError.Encoding) {
+        switch value {
+        case .none: innerEncoder.state.writer.writePreformattedFieldNil(prefix)
+        case .some(let v): innerEncoder.state.writer.writePreformattedField(prefix, int64Value: Int64(v))
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Int32?) throws(CodingError.Encoding) {
+        switch value {
+        case .none: innerEncoder.state.writer.writePreformattedFieldNil(prefix)
+        case .some(let v): innerEncoder.state.writer.writePreformattedField(prefix, int64Value: Int64(v))
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Int64?) throws(CodingError.Encoding) {
+        switch value {
+        case .none: innerEncoder.state.writer.writePreformattedFieldNil(prefix)
+        case .some(let v): innerEncoder.state.writer.writePreformattedField(prefix, int64Value: v)
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: UInt32?) throws(CodingError.Encoding) {
+        switch value {
+        case .none: innerEncoder.state.writer.writePreformattedFieldNil(prefix)
+        case .some(let v): innerEncoder.state.writer.writePreformattedField(prefix, uint64Value: UInt64(v))
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: UInt64?) throws(CodingError.Encoding) {
+        switch value {
+        case .none: innerEncoder.state.writer.writePreformattedFieldNil(prefix)
+        case .some(let v): innerEncoder.state.writer.writePreformattedField(prefix, uint64Value: v)
+        }
+        encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Double?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writePreformattedFieldNil(prefix)
+            encodedFirstKey = true
+        case .some(let v):
+            try _encodePreformatted(prefix, value: v)
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: Float?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writePreformattedFieldNil(prefix)
+            encodedFirstKey = true
+        case .some(let v):
+            try _encodePreformatted(prefix, value: v)
+        }
+    }
+
+    // Concrete primitive collections with preformatted prefixes (outlined in NewCodable).
+
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _encodePreformattedFallback<T: JSONEncodable>(
+        _ prefix: StaticString,
+        value: T
+    ) throws(CodingError.Encoding) {
+        try _encodePreformatted(prefix) { enc throws(CodingError.Encoding) in
+            try value.encode(to: &enc)
+        }
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodePreformattedDoubleArray(_ prefix: StaticString, value: [Double]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writePreformattedKey(prefix)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactDoubleArray(value, enclosingFieldKey: prefix, isPreformattedPrefix: true)
+            return
+        }
+        try _encodePreformattedFallback(prefix, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodePreformattedFloatArray(_ prefix: StaticString, value: [Float]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writePreformattedKey(prefix)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactFloatArray(value, enclosingFieldKey: prefix, isPreformattedPrefix: true)
+            return
+        }
+        try _encodePreformattedFallback(prefix, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodePreformattedUInt64Array(_ prefix: StaticString, value: [UInt64]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writePreformattedKey(prefix)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactUInt64Array(value)
+            return
+        }
+        try _encodePreformattedFallback(prefix, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodePreformattedInt64Array(_ prefix: StaticString, value: [Int64]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writePreformattedKey(prefix)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactInt64Array(value)
+            return
+        }
+        try _encodePreformattedFallback(prefix, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodePreformattedIntArray(_ prefix: StaticString, value: [Int]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writePreformattedKey(prefix)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactIntArray(value)
+            return
+        }
+        try _encodePreformattedFallback(prefix, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodePreformattedUInt32Array(_ prefix: StaticString, value: [UInt32]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writePreformattedKey(prefix)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactUInt32Array(value)
+            return
+        }
+        try _encodePreformattedFallback(prefix, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodePreformattedInt32Array(_ prefix: StaticString, value: [Int32]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writePreformattedKey(prefix)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactInt32Array(value)
+            return
+        }
+        try _encodePreformattedFallback(prefix, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodePreformattedUInt8Array(_ prefix: StaticString, value: [UInt8]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writePreformattedKey(prefix)
+            encodedFirstKey = true
+            try innerEncoder.encodeBytes(value.span.bytes)
+            return
+        }
+        try _encodePreformattedFallback(prefix, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodePreformattedStringArray(_ prefix: StaticString, value: [String]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writePreformattedKey(prefix)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactStringArray(value)
+            return
+        }
+        try _encodePreformattedFallback(prefix, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodePreformattedStringStringDictionary(_ prefix: StaticString, value: [String: String]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writePreformattedKey(prefix)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactStringStringDictionary(value)
+            return
+        }
+        try _encodePreformattedFallback(prefix, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: [Double]) throws(CodingError.Encoding) {
+        try _encodePreformattedDoubleArray(prefix, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: [Float]) throws(CodingError.Encoding) {
+        try _encodePreformattedFloatArray(prefix, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: [UInt64]) throws(CodingError.Encoding) {
+        try _encodePreformattedUInt64Array(prefix, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: [UInt64]?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writePreformattedFieldNil(prefix)
+            encodedFirstKey = true
+        case .some(let v):
+            try _encodePreformattedUInt64Array(prefix, value: v)
+        }
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: [Int64]) throws(CodingError.Encoding) {
+        try _encodePreformattedInt64Array(prefix, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: [Int]) throws(CodingError.Encoding) {
+        try _encodePreformattedIntArray(prefix, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: [UInt32]) throws(CodingError.Encoding) {
+        try _encodePreformattedUInt32Array(prefix, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: [Int32]) throws(CodingError.Encoding) {
+        try _encodePreformattedInt32Array(prefix, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: [UInt8]) throws(CodingError.Encoding) {
+        try _encodePreformattedUInt8Array(prefix, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: [String]) throws(CodingError.Encoding) {
+        try _encodePreformattedStringArray(prefix, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(_ prefix: StaticString, value: [String: String]) throws(CodingError.Encoding) {
+        try _encodePreformattedStringStringDictionary(prefix, value: value)
+    }
+
+    /// Outlined prefix-write + coding-path wrapper for nested structs, arrays, and `@CodableBy` strategies.
+    @inline(never)
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted(
+        _ prefix: StaticString,
+        valueEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void
+    ) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writePreformattedKey(prefix)
+        encodedFirstKey = true
+        let slice = JSONWriter._rawKeySlice(fromPreformattedPrefix: prefix)
+        let keyBuffer = UnsafeBufferPointer(start: slice.ptr, count: slice.count)
+        innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
+        defer {
+            innerEncoder.state.currentTopCodingPathNode.pointee.clearBorrowedDictionaryKey()
+        }
+        try valueEncoder(&innerEncoder)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted<T: JSONEncodable & ~Copyable>(
+        _ prefix: StaticString,
+        value: borrowing T
+    ) throws(CodingError.Encoding) {
+        try self._encodePreformatted(prefix) { encoder throws(CodingError.Encoding) in
+            try encoder.encode(value)
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted<T: JSONEncodable & CommonEncodable & ~Copyable>(
+        _ prefix: StaticString,
+        value: borrowing T
+    ) throws(CodingError.Encoding) {
+        try self._encodePreformatted(prefix) { encoder throws(CodingError.Encoding) in
+            @_transparent func asJSON<TAsJSON: JSONEncodable & ~Copyable>(_ v: borrowing TAsJSON) throws(CodingError.Encoding) {
+                try encoder.encode(v)
+            }
+            try asJSON(value)
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted<T: CommonEncodable & ~Copyable>(
+        _ prefix: StaticString,
+        value: borrowing T
+    ) throws(CodingError.Encoding) {
+        try self._encodePreformatted(prefix) { encoder throws(CodingError.Encoding) in
+            try encoder.encode(value)
+        }
+    }
+
+#if !hasFeature(Embedded)
+    @_disfavoredOverload
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func _encodePreformatted<T: Encodable>(
+        _ prefix: StaticString,
+        value: T
+    ) throws(CodingError.Encoding) {
+        try self._encodePreformatted(prefix) { encoder throws(CodingError.Encoding) in
+            try encoder.encode(value)
+        }
+    }
+#endif
     
 #if !hasFeature(Embedded)
     /// Convenience: encode an Encodable value for a key.

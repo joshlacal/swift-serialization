@@ -1050,10 +1050,36 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
                 _writeCompactKeyUnchecked(nil, count: 0, first: first)
                 return
             }
+            let ptr = base.unsafelyUnwrapped
+            if _fastPath(count <= 24) {
+                let startCount = data._count
+                var dst = data._freePointer
+                if !first {
+                    dst.storeBytes(of: ._comma, as: UInt8.self)
+                    dst = dst.advanced(by: 1)
+                }
+                dst.storeBytes(of: ._quote, as: UInt8.self)
+                dst = dst.advanced(by: 1)
+                let escapeSlash = !withoutEscapingSlashes
+                var i = 0
+                while i < count {
+                    let b = ptr[i]
+                    if _slowPath(b < ._space || b == ._quote || b == ._backslash || (escapeSlash && b == ._slash)) {
+                        data._count = startCount &+ (first ? 1 : 2) &+ i
+                        _finishQuotedSlowPath(ptr, count: count, from: i, escapeSlash: escapeSlash, appendColon: true)
+                        return
+                    }
+                    dst.storeBytes(of: b, toByteOffset: i, as: UInt8.self)
+                    i &+= 1
+                }
+                Self._storeQuoteColon(at: dst.advanced(by: count))
+                data._count = startCount &+ count &+ extra
+                return
+            }
             if !first {
                 data._appendUnchecked(._comma)
             }
-            _writeQuotedBytesReserved(base.unsafelyUnwrapped, count: count, escapeSlash: !withoutEscapingSlashes, appendColon: true)
+            _writeQuotedBytesReserved(ptr, count: count, escapeSlash: !withoutEscapingSlashes, appendColon: true)
             return
         }
         prepareForObjectKey(first: first)
@@ -1290,6 +1316,206 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
             return
         }
         writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
+        write("null")
+    }
+
+    // MARK: - Preformatted Compact Wire-Key Prefix Writers (Wave 2M)
+    //
+    // Macro-generated `@JSONEncodable` structs emit compile-time formatted key prefixes:
+    //   - First field:      `"\"name\":"`   (starts with `"`, ends with `":`, len >= 3)
+    //   - Subsequent field: `",\"age\":"`   (starts with `,"`, ends with `":`, len >= 4)
+    // Compact mode copies the entire prefix in one `_copySmallBytes` with zero `,`/`"`/`:`
+    // branching; cold `pretty` mode strips the delimiters to recover the exact raw key.
+
+    @inlinable
+    @inline(__always)
+    internal static func _rawKeySlice(fromPreformattedPrefix prefix: StaticString) -> (ptr: UnsafePointer<UInt8>, count: Int, isFirst: Bool) {
+        let ptr = prefix.utf8Start
+        let len = prefix.utf8CodeUnitCount
+        let isFirst = ptr[0] != ._comma
+        return (isFirst ? ptr.advanced(by: 1) : ptr.advanced(by: 2), len &- (isFirst ? 3 : 4), isFirst)
+    }
+
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    mutating func _writePreformattedKeyPretty(_ prefix: StaticString) {
+        let slice = Self._rawKeySlice(fromPreformattedPrefix: prefix)
+        prepareForObjectKey(first: slice.isFirst)
+        serializeQuotedBuffer(slice.ptr, count: slice.count, checkForEscapes: false)
+        prepareForObjectValue()
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func _writePreformattedPrefixReserved(_ prefix: StaticString) {
+        let len = prefix.utf8CodeUnitCount
+        Self._copySmallBytes(data._freePointer, from: UnsafeRawPointer(prefix.utf8Start), count: len)
+        data._count &+= len
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writePreformattedKey(_ prefix: StaticString) {
+        if _fastPath(!pretty) {
+            let len = prefix.utf8CodeUnitCount
+            data.reserveCapacity(data._count &+ len)
+            _writePreformattedPrefixReserved(prefix)
+            return
+        }
+        _writePreformattedKeyPretty(prefix)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writePreformattedField(_ prefix: StaticString, stringValue value: borrowing String) {
+        if _fastPath(!pretty) {
+            let prefixLen = prefix.utf8CodeUnitCount
+            let done: Void? = value.utf8.withContiguousStorageIfAvailable { buf in
+                let valLen = buf.count
+                self.data.reserveCapacity(self.data._count &+ prefixLen &+ valLen &+ 2)
+                self._writePreformattedPrefixReserved(prefix)
+                if valLen == 0 || buf.baseAddress == nil {
+                    let dst = self.data._freePointer
+                    dst.storeBytes(of: ._quote, toByteOffset: 0, as: UInt8.self)
+                    dst.storeBytes(of: ._quote, toByteOffset: 1, as: UInt8.self)
+                    self.data._count &+= 2
+                    return
+                }
+                self._writeQuotedBytesReserved(
+                    buf.baseAddress.unsafelyUnwrapped,
+                    count: valLen,
+                    escapeSlash: !self.withoutEscapingSlashes,
+                    appendColon: false
+                )
+            }
+            if done != nil { return }
+        }
+        writePreformattedKey(prefix)
+        serializeString(value, checkForEscapes: true)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writePreformattedField(_ prefix: StaticString, boolValue value: Bool) {
+        if _fastPath(!pretty) {
+            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 5)
+            _writePreformattedPrefixReserved(prefix)
+            let dst = data._freePointer
+            if value {
+                Self._storeTrue(at: dst)
+                data._count &+= 4
+            } else {
+                Self._storeFalse(at: dst)
+                data._count &+= 5
+            }
+            return
+        }
+        _writePreformattedKeyPretty(prefix)
+        if value { write("true") } else { write("false") }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writePreformattedField(_ prefix: StaticString, int64Value value: Int64) {
+        if _fastPath(!pretty) {
+            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 20)
+            _writePreformattedPrefixReserved(prefix)
+            if _fastPath(value >= 0) {
+                _writeUInt64Reserved(UInt64(bitPattern: value))
+            } else {
+                data._appendUnchecked(._minus)
+                _writeUInt64Reserved(0 &- UInt64(bitPattern: value))
+            }
+            return
+        }
+        _writePreformattedKeyPretty(prefix)
+        writeInteger(value)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writePreformattedField(_ prefix: StaticString, uint64Value value: UInt64) {
+        if _fastPath(!pretty) {
+            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 20)
+            _writePreformattedPrefixReserved(prefix)
+            _writeUInt64Reserved(value)
+            return
+        }
+        _writePreformattedKeyPretty(prefix)
+        writeInteger(value)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writePreformattedField(_ prefix: StaticString, int128Value value: Int128) {
+        if _fastPath(!pretty) {
+            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 40)
+            _writePreformattedPrefixReserved(prefix)
+            if _fastPath(value >= 0) {
+                _writeUInt128Reserved(UInt128(bitPattern: value))
+            } else {
+                data._appendUnchecked(._minus)
+                _writeUInt128Reserved(0 &- UInt128(bitPattern: value))
+            }
+            return
+        }
+        _writePreformattedKeyPretty(prefix)
+        writeInteger(value)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writePreformattedField(_ prefix: StaticString, uint128Value value: UInt128) {
+        if _fastPath(!pretty) {
+            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 40)
+            _writePreformattedPrefixReserved(prefix)
+            _writeUInt128Reserved(value)
+            return
+        }
+        _writePreformattedKeyPretty(prefix)
+        writeInteger(value)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writePreformattedField(_ prefix: StaticString, finiteDoubleValue value: Double) {
+        if _fastPath(!pretty) {
+            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 36)
+            _writePreformattedPrefixReserved(prefix)
+            writeFiniteDoubleReserved(value)
+            return
+        }
+        _writePreformattedKeyPretty(prefix)
+        writeFiniteDouble(value)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writePreformattedField(_ prefix: StaticString, finiteFloatValue value: Float) {
+        if _fastPath(!pretty) {
+            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 36)
+            _writePreformattedPrefixReserved(prefix)
+            writeFiniteFloatReserved(value)
+            return
+        }
+        _writePreformattedKeyPretty(prefix)
+        writeFiniteFloat(value)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writePreformattedFieldNil(_ prefix: StaticString) {
+        if _fastPath(!pretty) {
+            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 4)
+            _writePreformattedPrefixReserved(prefix)
+            Self._storeNull(at: data._freePointer)
+            data._count &+= 4
+            return
+        }
+        _writePreformattedKeyPretty(prefix)
         write("null")
     }
     

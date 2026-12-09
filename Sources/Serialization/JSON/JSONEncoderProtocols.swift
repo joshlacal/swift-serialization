@@ -46,10 +46,9 @@ public protocol JSONOptimizedCodingField: JSONOptimizedDecodingField, JSONOptimi
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension JSONOptimizedCodingField where Self: ~Escapable {
-    @_alwaysEmitIntoClient
-    @inline(__always)
+    @_optimize(size)
     func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
-        try self.staticString.withUTF8SpanForCodable(closure)
+        try self.staticString._withUTF8SpanOutlined(closure)
     }
 }
 
