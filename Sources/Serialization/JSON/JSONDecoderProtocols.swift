@@ -652,7 +652,15 @@ extension InlineArray: JSONDecodable where Element: JSONDecodable & ~Copyable {
     @inline(__always)
     @_alwaysEmitIntoClient
     public static func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> InlineArray<count, Element> {
-        try .init(initializingWith: { outputSpan throws(CodingError.Decoding) in
+        if Self.count == 0 {
+            try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
+                try arrayDecoder.decodeEachElement { _ throws(CodingError.Decoding) in
+                    try _throwInlineArrayTooManyElements(expected: 0)
+                }
+            }
+            return Self({ _ in preconditionFailure() })
+        }
+        return try .init(initializingWith: { outputSpan throws(CodingError.Decoding) in
             try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
                 try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
                     if _slowPath(outputSpan.freeCapacity == 0) {
