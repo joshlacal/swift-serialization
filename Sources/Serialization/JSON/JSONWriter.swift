@@ -13,7 +13,7 @@
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 @usableFromInline
-internal struct JSONWriter: ~Copyable, ~Escapable {
+internal struct JSONWriter: ~Copyable {
     
     // Structures with container nesting deeper than this limit are not valid.
     @usableFromInline
@@ -30,7 +30,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     internal var data: GrowableEncodingBytes
     
     @inlinable
-    @_lifetime(immortal)
     internal init(pretty: Bool, withoutEscapingSlashes: Bool, initialCapacity: Int = 0) {
         self.data = initialCapacity > 0 ? GrowableEncodingBytes(capacity: initialCapacity) : GrowableEncodingBytes()
         self.pretty = pretty
@@ -38,7 +37,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @inlinable
-    @_lifetime(immortal)
     internal init(pretty: Bool, withoutEscapingSlashes: Bool, stackBuffer: UnsafeMutableRawPointer, stackCapacity: Int) {
         self.data = GrowableEncodingBytes(_unsafeStackBuffer: stackBuffer, capacity: stackCapacity)
         self.pretty = pretty
@@ -47,14 +45,12 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func write(_ string: StaticString) {
         write(pointer: string.utf8Start, count: string.utf8CodeUnitCount)
     }
     
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func write(contentsOf sequence: some Sequence<UInt8>) {
         let done: Void? = sequence.withContiguousStorageIfAvailable {
             self.write(buffer: RawSpan(_unsafeElements: $0))
@@ -65,7 +61,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     
     @usableFromInline
     @inline(never)
-    @_lifetime(self: copy self)
     mutating func write(slowpathContentsOf sequence: some Sequence<UInt8>) {
         for byte in sequence {
             self.write(ascii: byte)
@@ -74,14 +69,12 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func write(ascii: UInt8) {
         data.append(ascii)
     }
     
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func write(pointer: UnsafePointer<UInt8>, count: Int) {
         guard count > 0 else { return }
         data.reserveCapacity(data._count &+ count)
@@ -90,7 +83,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func write(buffer: RawSpan) {
         data.append(buffer)
     }
@@ -98,7 +90,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     // Shortcut for strings known not to require escapes, like numbers.
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func serializeSimpleStringContentsSpan(_ span: UTF8Span) {
         write(buffer: span.span.bytes)
     }
@@ -106,7 +97,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     // Shortcut for strings known not to require escapes, like numbers.
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func serializeSimpleStringContentsSpan(_ span: Span<UInt8>) {
         write(buffer: span.bytes)
     }
@@ -114,7 +104,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     // Shortcut for strings known not to require escapes, like numbers.
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func serializeSimpleStringContents(_ str: String) {
         let done: Void? = str.utf8.withContiguousStorageIfAvailable { buf in
             if let base = buf.baseAddress, buf.count > 0 {
@@ -128,7 +117,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     // Shortcut for strings known not to require escapes, like numbers.
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func serializeSimpleString(_ str: String) {
         let done: Void? = str.utf8.withContiguousStorageIfAvailable { buf in
             let len = buf.count
@@ -293,7 +281,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     /// Writes a `UInt8` directly into `data`, assuming at least 3 bytes of free capacity are reserved.
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func _writeUInt8Reserved(_ value: UInt8) {
         let currentCount = data._count
         let dst = data._freePointer
@@ -317,7 +304,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     /// Writes a `UInt64` directly into `data`, assuming at least 20 bytes of free capacity are reserved.
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func _writeUInt64Reserved(_ value: UInt64) {
         let currentCount = data._count
         if _fastPath(value < 100) {
@@ -338,7 +324,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     /// Formats `value >= 100` directly into `data` using parallel 8-digit/4-digit divisionless splitting,
     /// assuming at least 20 bytes of free capacity are reserved.
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func _writeLargeUInt64Reserved(_ value: UInt64) {
         let currentCount = data._count
         let start = data._freePointer
@@ -382,7 +367,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     /// Writes `value` (`0 <= value < 10^19`) as exactly 19 zero-padded ASCII digits, assuming >= 19 bytes reserved.
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func _writeZeroPadded19DigitsReserved(_ value: UInt64) {
         let currentCount = data._count
         let start = data._freePointer
@@ -403,7 +387,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     /// Writes a `UInt128` directly into `data`, assuming at least 39 bytes of free capacity are reserved.
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func _writeUInt128Reserved(_ value: UInt128) {
         if value <= UInt128(UInt64.max) {
             _writeUInt64Reserved(UInt64(truncatingIfNeeded: value))
@@ -424,7 +407,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeFiniteDoubleReserved(_ value: Double) {
         let written = JSONFloatFormatter.writeFiniteDouble(value, into: data._freePointer)
         data._count &+= written
@@ -432,7 +414,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeFiniteDouble(_ value: Double) {
         data.reserveCapacity(data._count &+ 36)
         writeFiniteDoubleReserved(value)
@@ -440,7 +421,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeFiniteFloatReserved(_ value: Float) {
         let written = JSONFloatFormatter.writeFiniteFloat(value, into: data._freePointer)
         data._count &+= written
@@ -448,7 +428,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeFiniteFloat(_ value: Float) {
         data.reserveCapacity(data._count &+ 36)
         writeFiniteFloatReserved(value)
@@ -456,7 +435,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: UInt64) {
         let currentCount = data._count
         if _fastPath(value < 100) {
@@ -478,7 +456,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: Int64) {
         if _fastPath(value >= 0) {
             writeInteger(UInt64(bitPattern: value))
@@ -491,42 +468,36 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: Int) {
         writeInteger(Int64(value))
     }
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: Int8) {
         writeInteger(Int64(value))
     }
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: Int16) {
         writeInteger(Int64(value))
     }
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: Int32) {
         writeInteger(Int64(value))
     }
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: UInt) {
         writeInteger(UInt64(value))
     }
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: UInt8) {
         data.reserveCapacity(data._count &+ 3)
         _writeUInt8Reserved(value)
@@ -534,21 +505,18 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: UInt16) {
         writeInteger(UInt64(value))
     }
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: UInt32) {
         writeInteger(UInt64(value))
     }
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: UInt128) {
         if _fastPath(value <= UInt128(UInt64.max)) {
             writeInteger(UInt64(truncatingIfNeeded: value))
@@ -560,7 +528,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: Int128) {
         if _fastPath(value >= 0) {
             writeInteger(UInt128(bitPattern: value))
@@ -666,7 +633,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @inline(never)
-    @_lifetime(self: copy self)
     mutating func writeEscapedByte(_ byte: UInt8) {
         data.reserveCapacity(data._count &+ 6)
         var dst = data._freePointer
@@ -679,7 +645,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     /// Caller must reserve at least `count + (appendColon ? 3 : 2)` bytes of free capacity before calling.
     @usableFromInline
     @inline(never)
-    @_lifetime(self: copy self)
     mutating func _writeQuotedBytesReserved(
         _ ptr: UnsafePointer<UInt8>,
         count: Int,
@@ -807,7 +772,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     /// in each 16-byte vector via a single register cursor with zero inner `reserveCapacity` calls.
     @usableFromInline
     @inline(never)
-    @_lifetime(self: copy self)
     mutating func _finishQuotedSlowPath(
         _ ptr: UnsafePointer<UInt8>,
         count: Int,
@@ -934,7 +898,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func serializeQuotedBuffer(_ base: UnsafePointer<UInt8>?, count: Int, checkForEscapes: Bool) {
         if count == 0 || base == nil {
             data.reserveCapacity(data._count &+ 2)
@@ -958,7 +921,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func serializeStringContentsSpan(_ span: UTF8Span) {
         let byteSpan = span.span
         let count = byteSpan.count
@@ -985,7 +947,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func serializeStringContentsSpanNoEscapes(_ span: UTF8Span) {
         if span.isEmpty {
             return
@@ -994,7 +955,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func serializeString(_ str: String, checkForEscapes: Bool) {
         let done: Void? = str.utf8.withContiguousStorageIfAvailable { buf in
             self.serializeQuotedBuffer(buf.baseAddress, count: buf.count, checkForEscapes: checkForEscapes)
@@ -1004,7 +964,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func serializeStringSpan(_ str: borrowing UTF8Span, checkForEscapes: Bool) {
         let byteSpan = str.span
         let count = byteSpan.count
@@ -1021,7 +980,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func _writeCompactKeyUnchecked(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool) {
         var dst = data._freePointer
         let start = dst
@@ -1041,7 +999,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @inline(never)
-    @_lifetime(self: copy self)
     mutating func _writeObjectKeySlowPath(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool, checkForEscapes: Bool) {
         if _fastPath(!pretty) {
             let extra = first ? 3 : 4
@@ -1090,7 +1047,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     /// Fused key emitter operating on raw UTF-8 key bytes (avoids redundant `UTF8Span` unwraps).
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeObjectKeyBuffer(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool, checkForEscapes: Bool) {
         if _fastPath(!pretty && !checkForEscapes) {
             let extra = first ? 3 : 4
@@ -1105,7 +1061,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     /// with a single capacity check when `!pretty && !checkForEscapes`.
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeObjectKey(_ key: UTF8Span, first: Bool, checkForEscapes: Bool) {
         let byteSpan = key.span
         let count = byteSpan.count
@@ -1121,7 +1076,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     /// Direct `StaticString` key emitter avoiding `UTF8Span` construction when `hasPointerRepresentation`.
     @usableFromInline
     @inline(never)
-    @_lifetime(self: copy self)
     mutating func writeObjectKey(_ key: StaticString, first: Bool, checkForEscapes: Bool) {
         if _fastPath(key.hasPointerRepresentation) {
             writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: first, checkForEscapes: checkForEscapes)
@@ -1135,7 +1089,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     /// Direct `String` key emitter avoiding `String.utf8Span` when contiguous UTF-8 storage is available.
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func writeObjectKey(_ key: borrowing String, first: Bool, checkForEscapes: Bool) {
         let done: Void? = key.utf8.withContiguousStorageIfAvailable { buf in
             self.writeObjectKeyBuffer(buf.baseAddress, count: buf.count, first: first, checkForEscapes: checkForEscapes)
@@ -1153,7 +1106,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, boolValue value: Bool) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1176,7 +1128,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, uint64Value value: UInt64) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1192,7 +1143,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, int64Value value: Int64) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1213,7 +1163,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, uint128Value value: UInt128) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1229,7 +1178,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, int128Value value: Int128) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1250,7 +1198,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, stringValue value: borrowing String) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1281,7 +1228,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, finiteDoubleValue value: Double) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1297,7 +1243,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, finiteFloatValue value: Float) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1313,7 +1258,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writeObjectFieldNil(_ key: StaticString, first: Bool, checkForEscapes: Bool) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1348,7 +1292,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     @usableFromInline
     @inline(never)
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func _writePreformattedKeyPretty(_ prefix: StaticString) {
         let slice = Self._rawKeySlice(fromPreformattedPrefix: prefix)
         prepareForObjectKey(first: slice.isFirst)
@@ -1358,7 +1301,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    @_lifetime(self: copy self)
     mutating func _writePreformattedPrefixReserved(_ prefix: StaticString) {
         let len = prefix.utf8CodeUnitCount
         Self._copySmallBytes(data._freePointer, from: UnsafeRawPointer(prefix.utf8Start), count: len)
@@ -1366,7 +1308,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func writePreformattedKey(_ prefix: StaticString) {
         if _fastPath(!pretty) {
             let len = prefix.utf8CodeUnitCount
@@ -1378,7 +1319,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func writePreformattedField(_ prefix: StaticString, stringValue value: borrowing String) {
         if _fastPath(!pretty) {
             let prefixLen = prefix.utf8CodeUnitCount
@@ -1407,7 +1347,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func writePreformattedField(_ prefix: StaticString, boolValue value: Bool) {
         if _fastPath(!pretty) {
             data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 5)
@@ -1427,7 +1366,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func writePreformattedField(_ prefix: StaticString, int64Value value: Int64) {
         if _fastPath(!pretty) {
             data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 20)
@@ -1445,7 +1383,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func writePreformattedField(_ prefix: StaticString, uint64Value value: UInt64) {
         if _fastPath(!pretty) {
             data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 20)
@@ -1459,7 +1396,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writePreformattedField(_ prefix: StaticString, int128Value value: Int128) {
         if _fastPath(!pretty) {
             data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 40)
@@ -1478,7 +1414,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
 
     @usableFromInline
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writePreformattedField(_ prefix: StaticString, uint128Value value: UInt128) {
         if _fastPath(!pretty) {
             data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 40)
@@ -1491,7 +1426,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func writePreformattedField(_ prefix: StaticString, finiteDoubleValue value: Double) {
         if _fastPath(!pretty) {
             data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 36)
@@ -1504,7 +1438,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func writePreformattedField(_ prefix: StaticString, finiteFloatValue value: Float) {
         if _fastPath(!pretty) {
             data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 36)
@@ -1517,7 +1450,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
-    @_lifetime(self: copy self)
     mutating func writePreformattedFieldNil(_ prefix: StaticString) {
         if _fastPath(!pretty) {
             data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 4)
@@ -1531,7 +1463,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func prepareForArray(depth: Int) throws(JSONError) {
         guard depth < Self.maximumRecursionDepth else {
             throw JSONError.tooManyNestedArraysOrDictionaries()
@@ -1541,7 +1472,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func prepareForArrayElement(first: Bool) {
         if _slowPath(pretty) {
             if first {
@@ -1557,7 +1487,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func finishArray(empty: Bool) {
         if _slowPath(pretty && !empty) {
             write(ascii: ._newline)
@@ -1567,7 +1496,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func prepareForObject(depth: Int) throws(JSONError) {
         guard depth < Self.maximumRecursionDepth else {
             throw JSONError.tooManyNestedArraysOrDictionaries()
@@ -1577,7 +1505,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func prepareForObjectKey(first: Bool) {
         if _slowPath(pretty) {
             if first {
@@ -1593,7 +1520,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func prepareForObjectValue() {
         if _slowPath(pretty) {
             self.write(" : ")
@@ -1603,7 +1529,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func finishObject(empty: Bool) {
         if _slowPath(pretty && !empty) {
             self.write(ascii: ._newline)
@@ -1613,20 +1538,17 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func incIndent() {
         indent &+= 1
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func incAndWriteIndent() {
         indent &+= 1
         writeIndent()
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func decIndent() {
         assert(indent > 0, "JSONWriter indent underflow")
         if _fastPath(indent > 0) {
@@ -1635,7 +1557,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @inlinable
-    @_lifetime(self: copy self)
     mutating func decAndWriteIndent() {
         decIndent()
         writeIndent()
@@ -1644,7 +1565,6 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     @usableFromInline
     @inline(never)
     @_optimize(size)
-    @_lifetime(self: copy self)
     mutating func writeIndent() {
         switch indent {
         case ...0: break

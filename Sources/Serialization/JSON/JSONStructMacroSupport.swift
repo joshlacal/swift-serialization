@@ -14,13 +14,35 @@
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension StaticString {
+    /// Outlined slow path for single-UnicodeScalar `StaticString`s (`!hasPointerRepresentation`).
+    /// Keeps every `withUTF8Span` witness and call site compact while allowing the hot pointer
+    /// representation path to inline closures with zero captures or CoW copies.
     @usableFromInline
     @inline(never)
     @_optimize(size)
-    internal func _withUTF8SpanOutlined<T: ~Copyable, E>(
+    internal func _withUTF8SpanScalarSlow<T: ~Copyable, E>(
         _ closure: (UTF8Span) throws(E) -> T
     ) throws(E) -> T {
-        try self.withUTF8SpanForCodable(closure)
+        var buffer: InlineArray<4, UInt8> = [0, 0, 0, 0]
+        var length = 0
+        for byte in self.unicodeScalar.utf8 {
+            buffer[length] = byte
+            length &+= 1
+        }
+        let span = buffer.span.extracting(0..<length)
+        return try closure(UTF8Span(unchecked: span, isKnownASCII: self.isASCII))
+    }
+
+    @inlinable
+    @inline(__always)
+    internal func _withUTF8SpanFast<T: ~Copyable, E>(
+        _ closure: (UTF8Span) throws(E) -> T
+    ) throws(E) -> T {
+        if _fastPath(self.hasPointerRepresentation) {
+            let span = Span<UInt8>(_unsafeStart: self.utf8Start, count: self.utf8CodeUnitCount)
+            return try closure(UTF8Span(unchecked: span, isKnownASCII: self.isASCII))
+        }
+        return try _withUTF8SpanScalarSlow(closure)
     }
 
     @usableFromInline
@@ -38,17 +60,19 @@ public extension JSONOptimizedDecodingField where Self: ~Escapable {
         self.staticString._matchesRawBytesOutlined(key)
     }
 
-    @_optimize(size)
+    @inline(__always)
+    @_alwaysEmitIntoClient
     func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
-        try self.staticString._withUTF8SpanOutlined(closure)
+        try self.staticString._withUTF8SpanFast(closure)
     }
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension JSONOptimizedEncodingField where Self: ~Escapable {
-    @_optimize(size)
+    @inline(__always)
+    @_alwaysEmitIntoClient
     func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
-        try self.staticString._withUTF8SpanOutlined(closure)
+        try self.staticString._withUTF8SpanFast(closure)
     }
 }
 

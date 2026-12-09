@@ -659,6 +659,23 @@ public protocol CommonArrayEncoder: ~Copyable, ~Escapable {
     /// - throws: TBD
     @_lifetime(self: copy self)
     mutating func encodeElement(_ elementEncoder: (inout ElementEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding)
+
+    @_lifetime(self: copy self)
+    mutating func encode(_ value: Double) throws(CodingError.Encoding)
+    @_lifetime(self: copy self)
+    mutating func encode(_ value: Float) throws(CodingError.Encoding)
+    @_lifetime(self: copy self)
+    mutating func encode(_ value: Int) throws(CodingError.Encoding)
+    @_lifetime(self: copy self)
+    mutating func encode(_ value: Int64) throws(CodingError.Encoding)
+    @_lifetime(self: copy self)
+    mutating func encode(_ value: UInt64) throws(CodingError.Encoding)
+    @_lifetime(self: copy self)
+    mutating func encode(_ value: UInt8) throws(CodingError.Encoding)
+    @_lifetime(self: copy self)
+    mutating func encode(_ value: Bool) throws(CodingError.Encoding)
+    @_lifetime(self: copy self)
+    mutating func encode(_ value: borrowing String) throws(CodingError.Encoding)
     
     var codingPath: CodingPath { get }
 }
@@ -671,6 +688,39 @@ extension CommonArrayEncoder where Self: ~Copyable & ~Escapable {
     @_lifetime(self: copy self)
     public mutating func encode<T: CommonEncodable & ~Copyable>(_ value: borrowing T) throws(CodingError.Encoding) {
         try self.encodeElement { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(_ value: Double) throws(CodingError.Encoding) {
+        try self.encodeElement { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
+    }
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(_ value: Float) throws(CodingError.Encoding) {
+        try self.encodeElement { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
+    }
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(_ value: Int) throws(CodingError.Encoding) {
+        try self.encodeElement { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
+    }
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(_ value: Int64) throws(CodingError.Encoding) {
+        try self.encodeElement { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
+    }
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(_ value: UInt64) throws(CodingError.Encoding) {
+        try self.encodeElement { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
+    }
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(_ value: UInt8) throws(CodingError.Encoding) {
+        try self.encodeElement { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
+    }
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(_ value: Bool) throws(CodingError.Encoding) {
+        try self.encodeElement { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
+    }
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(_ value: borrowing String) throws(CodingError.Encoding) {
+        try self.encodeElement { encoder throws(CodingError.Encoding) in try encoder.encodeString(value) }
     }
     
 #if !hasFeature(Embedded)
