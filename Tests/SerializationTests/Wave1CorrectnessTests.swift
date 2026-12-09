@@ -347,7 +347,11 @@ struct Wave1CorrectnessTests {
             }
             try runChecks()
         } else {
+            // Darwin always ships this locale. A Linux host has it only if it was generated
+            // (`locale-gen de_DE.UTF-8`), so its absence there is not a failure.
+            #if canImport(Darwin)
             Issue.record("de_DE.UTF-8 locale unavailable on test host")
+            #endif
         }
         #endif
     }

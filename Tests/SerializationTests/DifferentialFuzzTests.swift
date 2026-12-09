@@ -23,10 +23,12 @@
 //   captured bytes must equal the whitespace-trimmed input.
 
 import Testing
-#if canImport(FoundationEssentials)
-import FoundationEssentials
-#elseif FOUNDATION_FRAMEWORK
+// Full Foundation where it exists: String(format:) are not in FoundationEssentials,
+// which is the module the other test files import on Linux.
+#if canImport(Foundation)
 import Foundation
+#elseif canImport(FoundationEssentials)
+import FoundationEssentials
 #endif
 import NewCodable
 

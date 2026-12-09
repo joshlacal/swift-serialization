@@ -12,10 +12,12 @@
 
 import Testing
 import Dispatch
-#if canImport(FoundationEssentials)
-import FoundationEssentials
-#elseif FOUNDATION_FRAMEWORK
+// Full Foundation where it exists: this file uses APIs that FoundationEssentials, the module
+// the other test files import on Linux, does not have.
+#if canImport(Foundation)
 import Foundation
+#elseif canImport(FoundationEssentials)
+import FoundationEssentials
 #endif
 import NewCodable
 

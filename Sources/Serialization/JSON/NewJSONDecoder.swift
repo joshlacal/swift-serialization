@@ -211,9 +211,14 @@ extension Double : PrevalidatedJSONNumberBufferConvertible {
             // On Darwin, passing nil as locale_t to xlocale convenience functions selects the C locale.
             let decodedValue = strtod_l(base, &endPtr, nil)
             #elseif canImport(Glibc) || canImport(Bionic) || canImport(Musl)
+            // The `_l` variants are GNU extensions that the Glibc module does not expose, so
+            // switch this thread to the C numeric locale around the call. `uselocale` is
+            // POSIX.1-2008 and only affects the calling thread.
             let decodedValue: Double
             if let cLocale = _cNumericLocale {
-                decodedValue = strtod_l(base, &endPtr, cLocale)
+                let previousLocale = uselocale(cLocale)
+                decodedValue = strtod(base, &endPtr)
+                _ = uselocale(previousLocale)
             } else {
                 decodedValue = strtod(base, &endPtr)
             }
@@ -259,9 +264,14 @@ extension Float : PrevalidatedJSONNumberBufferConvertible {
             // On Darwin, passing nil as locale_t to xlocale convenience functions selects the C locale.
             let decodedValue = strtof_l(base, &endPtr, nil)
             #elseif canImport(Glibc) || canImport(Bionic) || canImport(Musl)
+            // The `_l` variants are GNU extensions that the Glibc module does not expose, so
+            // switch this thread to the C numeric locale around the call. `uselocale` is
+            // POSIX.1-2008 and only affects the calling thread.
             let decodedValue: Float
             if let cLocale = _cNumericLocale {
-                decodedValue = strtof_l(base, &endPtr, cLocale)
+                let previousLocale = uselocale(cLocale)
+                decodedValue = strtof(base, &endPtr)
+                _ = uselocale(previousLocale)
             } else {
                 decodedValue = strtof(base, &endPtr)
             }
