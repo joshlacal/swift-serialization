@@ -606,11 +606,11 @@ extension Int: CodingStringKeyRepresentable {
                 throw CodingError.dataCorrupted(debugDescription: "Empty string cannot be converted to Int key")
             }
             
-            var result = 0
+            var magnitude: UInt = 0
             var isNegative = false
             var startIndex = 0
             
-            // Check for negative sign
+            // Check for sign
             if bytes[startIndex] == UInt8(ascii: "-") {
                 isNegative = true
                 startIndex &+= 1
@@ -624,28 +624,32 @@ extension Int: CodingStringKeyRepresentable {
                 }
             }
             
-            // Parse digits
+            // Parse digits into unsigned magnitude so Int.min never overflows mid-parse.
             for i in startIndex..<bytes.count {
-                let byte = bytes[i]
-                guard byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9") else {
+                let d = bytes[i] &- UInt8(ascii: "0")
+                guard _fastPath(d < 10) else {
                     throw CodingError.dataCorrupted(debugDescription: "String with non-digit character cannot be converted to Int key")
                 }
                 
-                let digit = Int(byte - UInt8(ascii: "0"))
-                let (newResult, overflow) = result.multipliedReportingOverflow(by: 10)
-                guard !overflow else {
+                let (mul, overflow1) = magnitude.multipliedReportingOverflow(by: 10)
+                let (sum, overflow2) = mul.addingReportingOverflow(UInt(d))
+                guard _fastPath(!overflow1 && !overflow2) else {
                     throw CodingError.dataCorrupted(debugDescription: "Integer overflow when converting string to Int key")
                 }
-                
-                let (finalResult, addOverflow) = newResult.addingReportingOverflow(digit)
-                guard !addOverflow else {
-                    throw CodingError.dataCorrupted(debugDescription: "Integer overflow when converting string to Int key")
-                }
-                
-                result = finalResult
+                magnitude = sum
             }
             
-            return isNegative ? -result : result
+            if isNegative {
+                guard _fastPath(magnitude <= UInt(Int.max) &+ 1) else {
+                    throw CodingError.dataCorrupted(debugDescription: "Integer overflow when converting string to Int key")
+                }
+                return Int(bitPattern: 0 &- magnitude)
+            } else {
+                guard _fastPath(magnitude <= UInt(Int.max)) else {
+                    throw CodingError.dataCorrupted(debugDescription: "Integer overflow when converting string to Int key")
+                }
+                return Int(bitPattern: magnitude)
+            }
         }
         
         public func visitString(_ string: String) throws(CodingError.Decoding) -> Int {

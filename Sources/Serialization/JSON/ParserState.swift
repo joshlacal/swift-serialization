@@ -34,6 +34,7 @@ internal import BasicContainers
 extension JSONParserDecoder {
     
     @usableFromInline
+    @frozen
     internal struct ParserState: ~Escapable {
         @usableFromInline
         var reader: DocumentReader
@@ -144,6 +145,22 @@ extension JSONParserDecoder {
                 throw error
             }
             throw error.addingIfNecessary(codingPath: self.codingPath)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _throwLeadingZero(at offset: Int) throws(CodingError.Decoding) -> Never {
+            throw JSONError.numberWithLeadingZero(location: .countingLinesAndColumns(upTo: offset, in: reader.bytes)).at(self.codingPath)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _throwNumberNotRepresentable(from start: Int, to end: Int) throws(CodingError.Decoding) -> Never {
+            throw reader._errorNumberNotRepresentable(from: start, to: end).at(self.codingPath)
         }
 
         @inlinable
@@ -607,18 +624,511 @@ extension JSONParserDecoder {
             self.depth = state.depth
         }
         
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Int.Type) throws(CodingError.Decoding) -> Int { try decode() }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Int8.Type) throws(CodingError.Decoding) -> Int8 { try decode() }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Int16.Type) throws(CodingError.Decoding) -> Int16 { try decode() }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Int32.Type) throws(CodingError.Decoding) -> Int32 { try decode() }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Int64.Type) throws(CodingError.Decoding) -> Int64 { try decode() }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Int128.Type) throws(CodingError.Decoding) -> Int128 { try decode() }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: UInt.Type) throws(CodingError.Decoding) -> UInt { try decode() }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: UInt8.Type) throws(CodingError.Decoding) -> UInt8 { try decode() }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: UInt16.Type) throws(CodingError.Decoding) -> UInt16 { try decode() }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: UInt32.Type) throws(CodingError.Decoding) -> UInt32 { try decode() }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: UInt64.Type) throws(CodingError.Decoding) -> UInt64 { try decode() }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: UInt128.Type) throws(CodingError.Decoding) -> UInt128 { try decode() }
+        /// Core concrete scanner for 1..18 positive ASCII digits starting at `digitStart`
+        /// (precondition: `firstDigit = bytes[digitStart] &- 48` is in `1...9`).
+        /// Returns `(acc, endOffset)` on clean termination, `(0, -1)` on `.`/`e`/`E` (float retry),
+        /// or `(acc18, -2)` when a 19th digit follows.
+        @inline(__always)
+        internal func _scanPositiveMagnitude18(digitStart: Int, firstDigit: UInt8) -> (acc: UInt64, endOffset: Int) {
+            let bytes = reader.bytes
+            let end = reader.endOffset
+            var offset = digitStart &+ 1
+
+            if _slowPath(offset >= end) {
+                return (UInt64(firstDigit), offset)
+            }
+            let b1 = bytes._loadByteUnchecked(offset)
+            let d1 = b1 &- 48
+            if d1 >= 10 {
+                if _fastPath(b1 != ._dot && b1 != ._e && b1 != ._E) {
+                    return (UInt64(firstDigit), offset)
+                }
+                return (0, -1)
+            }
+
+            var acc: UInt64
+            #if _endian(little)
+            let avail = end &- digitStart
+            if avail >= 8 {
+                let chunk1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: digitStart, as: UInt64.self)
+                if DocumentReader.isEightDigits(chunk1) {
+                    acc = DocumentReader.parseEightDigits(chunk1)
+                    offset = digitStart &+ 8
+                    let rem = end &- offset
+                    if rem >= 8 {
+                        let chunk2 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
+                        if DocumentReader.isEightDigits(chunk2) {
+                            acc = acc &* 100_000_000 &+ DocumentReader.parseEightDigits(chunk2)
+                            offset &+= 8
+                        } else if DocumentReader.isFourDigits(UInt32(truncatingIfNeeded: chunk2)) {
+                            acc = acc &* 10_000 &+ DocumentReader.parseFourDigits(UInt32(truncatingIfNeeded: chunk2))
+                            offset &+= 4
+                        }
+                    } else if rem >= 4 {
+                        let chunk4 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt32.self)
+                        if DocumentReader.isFourDigits(chunk4) {
+                            acc = acc &* 10_000 &+ DocumentReader.parseFourDigits(chunk4)
+                            offset &+= 4
+                        }
+                    }
+                } else if DocumentReader.isFourDigits(UInt32(truncatingIfNeeded: chunk1)) {
+                    acc = DocumentReader.parseFourDigits(UInt32(truncatingIfNeeded: chunk1))
+                    offset = digitStart &+ 4
+                } else {
+                    acc = UInt64(firstDigit &* 10 &+ d1)
+                    offset = digitStart &+ 2
+                }
+            } else if avail >= 4 {
+                let chunk4 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: digitStart, as: UInt32.self)
+                if DocumentReader.isFourDigits(chunk4) {
+                    acc = DocumentReader.parseFourDigits(chunk4)
+                    offset = digitStart &+ 4
+                } else {
+                    acc = UInt64(firstDigit &* 10 &+ d1)
+                    offset = digitStart &+ 2
+                }
+            } else {
+                acc = UInt64(firstDigit &* 10 &+ d1)
+                offset = digitStart &+ 2
+            }
+            #else
+            acc = UInt64(firstDigit &* 10 &+ d1)
+            offset = digitStart &+ 2
+            #endif
+
+            let limit = min(end, digitStart &+ 18)
+            while offset < limit {
+                let byte = bytes._loadByteUnchecked(offset)
+                let d = byte &- 48
+                if d < 10 {
+                    acc = acc &* 10 &+ UInt64(d)
+                    offset &+= 1
+                } else {
+                    if _slowPath(byte == ._dot || byte == ._e || byte == ._E) {
+                        return (0, -1)
+                    }
+                    return (acc, offset)
+                }
+            }
+
+            if _slowPath(offset < end) {
+                let next = bytes._loadByteUnchecked(offset)
+                if (next &- 48) < 10 {
+                    return (acc, -2)
+                }
+                if next == ._dot || next == ._e || next == ._E {
+                    return (0, -1)
+                }
+            }
+            return (acc, offset)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeIntegerFromFloat<T: FixedWidthInteger>(_ t: T.Type) throws(CodingError.Decoding) -> T {
+            do throws(JSONError) {
+                let double = try reader.parseFloatingPoint(as: Double.self)
+                guard let integer = T(exactly: double) else {
+                    throw JSONError.numberIsNotRepresentableInSwift(parsed: String(double))
+                }
+                // Double only has 53 bits of significand, so values with magnitude >= 2^53
+                // may have been rounded. Reject them to avoid silently returning wrong integers.
+                if double.magnitude >= Double(sign: .plus, exponent: Double.significandBitCount + 1, significand: 1) {
+                    throw JSONError.numberIsNotRepresentableInSwift(parsed: String(double))
+                }
+                return integer
+            } catch {
+                throw error.at(self.codingPath)
+            }
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeInt64Tail19Plus(numStart: Int, digitStart: Int, acc18: UInt64, isNegative: Bool) throws(CodingError.Decoding) -> Int64 {
+            let bytes = reader.bytes
+            let end = reader.endOffset
+            var offset = digitStart &+ 18
+            var acc = acc18
+            var overflowed = false
+
+            while offset < end {
+                let byte = bytes._loadByteUnchecked(offset)
+                let d = byte &- 48
+                if d < 10 {
+                    let (mul, ov1) = acc.multipliedReportingOverflow(by: 10)
+                    let (sum, ov2) = mul.addingReportingOverflow(UInt64(d))
+                    if ov1 || ov2 {
+                        overflowed = true
+                        break
+                    }
+                    acc = sum
+                    offset &+= 1
+                } else {
+                    if byte == ._dot || byte == ._e || byte == ._E {
+                        reader.readOffset = numStart
+                        return try _decodeIntegerFromFloat(Int64.self)
+                    }
+                    break
+                }
+            }
+
+            if !overflowed {
+                if !isNegative {
+                    if acc <= UInt64(Int64.max) {
+                        reader.readOffset = offset
+                        return Int64(bitPattern: acc)
+                    }
+                } else if acc <= (UInt64(Int64.max) &+ 1) {
+                    reader.readOffset = offset
+                    return Int64(bitPattern: 0 &- acc)
+                }
+            }
+
+            reader.readOffset = offset
+            if reader._scanRestOfNumberFindingExponent() {
+                reader.readOffset = numStart
+                return try _decodeIntegerFromFloat(Int64.self)
+            }
+            try _throwNumberNotRepresentable(from: digitStart, to: reader.readOffset)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeUInt64Tail19Plus(numStart: Int, acc18: UInt64) throws(CodingError.Decoding) -> UInt64 {
+            let bytes = reader.bytes
+            let end = reader.endOffset
+            var offset = numStart &+ 18
+            var acc = acc18
+            var overflowed = false
+
+            while offset < end {
+                let byte = bytes._loadByteUnchecked(offset)
+                let d = byte &- 48
+                if d < 10 {
+                    let (mul, ov1) = acc.multipliedReportingOverflow(by: 10)
+                    let (sum, ov2) = mul.addingReportingOverflow(UInt64(d))
+                    if ov1 || ov2 {
+                        overflowed = true
+                        break
+                    }
+                    acc = sum
+                    offset &+= 1
+                } else {
+                    if byte == ._dot || byte == ._e || byte == ._E {
+                        reader.readOffset = numStart
+                        return try _decodeIntegerFromFloat(UInt64.self)
+                    }
+                    break
+                }
+            }
+
+            if !overflowed {
+                reader.readOffset = offset
+                return acc
+            }
+
+            reader.readOffset = offset
+            if reader._scanRestOfNumberFindingExponent() {
+                reader.readOffset = numStart
+                return try _decodeIntegerFromFloat(UInt64.self)
+            }
+            try _throwNumberNotRepresentable(from: numStart, to: reader.readOffset)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeInt64AfterZero(digitStart: Int, nextByte: UInt8) throws(CodingError.Decoding) -> Int64 {
+            if (nextByte &- 48) < 10 {
+                try _throwLeadingZero(at: digitStart)
+            }
+            return try _decodeIntegerFromFloat(Int64.self)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeInt64NonDigit(numStart: Int, digitStart: Int, byte: UInt8) throws(CodingError.Decoding) -> Int64 {
+            if byte == ._dot || byte == ._e || byte == ._E {
+                reader.readOffset = numStart
+                return try _decodeIntegerFromFloat(Int64.self)
+            }
+            reader.readOffset = digitStart
+            try _throwDecodingError(expectedTypeDescription: "integer number")
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeUInt64AfterZero(digitStart: Int, nextByte: UInt8) throws(CodingError.Decoding) -> UInt64 {
+            if (nextByte &- 48) < 10 {
+                try _throwLeadingZero(at: digitStart)
+            }
+            return try _decodeIntegerFromFloat(UInt64.self)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeUInt64NonDigit(numStart: Int, firstByte: UInt8) throws(CodingError.Decoding) -> UInt64 {
+            if firstByte == ._minus {
+                let digitStart = numStart &+ 1
+                guard digitStart < reader.endOffset else {
+                    try _throwEOF()
+                }
+                let b = reader.bytes._loadByteUnchecked(digitStart)
+                if b == 48 {
+                    let next = digitStart &+ 1
+                    if next < reader.endOffset {
+                        let b1 = reader.bytes._loadByteUnchecked(next)
+                        if (b1 &- 48) < 10 {
+                            try _throwLeadingZero(at: digitStart)
+                        }
+                        if b1 == ._dot || b1 == ._e || b1 == ._E {
+                            reader.readOffset = numStart
+                            return try _decodeIntegerFromFloat(UInt64.self)
+                        }
+                    }
+                    reader.readOffset = next
+                    return 0
+                }
+                if b > 48 && b < 58 {
+                    var offset = digitStart &+ 1
+                    let end = reader.endOffset
+                    while offset < end {
+                        let c = reader.bytes._loadByteUnchecked(offset)
+                        if (c &- 48) < 10 {
+                            offset &+= 1
+                        } else if c == ._dot || c == ._e || c == ._E {
+                            reader.readOffset = numStart
+                            return try _decodeIntegerFromFloat(UInt64.self)
+                        } else {
+                            break
+                        }
+                    }
+                    reader.readOffset = offset
+                    try _throwNumberNotRepresentable(from: digitStart, to: offset)
+                }
+                if b == ._dot || b == ._e || b == ._E {
+                    reader.readOffset = numStart
+                    return try _decodeIntegerFromFloat(UInt64.self)
+                }
+                reader.readOffset = digitStart
+                try _throwDecodingError(expectedTypeDescription: "integer number")
+            }
+            if firstByte == ._dot || firstByte == ._e || firstByte == ._E {
+                reader.readOffset = numStart
+                return try _decodeIntegerFromFloat(UInt64.self)
+            }
+            try _throwDecodingError(expectedTypeDescription: "integer number")
+        }
+
+        /// Concrete unified parser for all signed `<=64`-bit integer types (`Int`, `Int64`, `Int32`, `Int16`, `Int8`).
+        @usableFromInline
+        @_lifetime(self: copy self)
+        mutating func _decodeInt64(firstByte: UInt8) throws(CodingError.Decoding) -> Int64 {
+            let numStart = reader.readOffset
+            var digitStart = numStart
+            var b = firstByte
+            let isNegative = (b == ._minus)
+            if isNegative {
+                digitStart = numStart &+ 1
+                guard _fastPath(digitStart < reader.endOffset) else {
+                    try _throwEOF()
+                }
+                b = reader.bytes._loadByteUnchecked(digitStart)
+            }
+            let d0 = b &- 48
+            if _fastPath(d0 > 0 && d0 < 10) {
+                let (acc, endOff) = _scanPositiveMagnitude18(digitStart: digitStart, firstDigit: d0)
+                if _fastPath(endOff >= 0) {
+                    reader.readOffset = endOff
+                    return isNegative ? Int64(bitPattern: 0 &- acc) : Int64(bitPattern: acc)
+                }
+                if endOff == -2 {
+                    return try _decodeInt64Tail19Plus(numStart: numStart, digitStart: digitStart, acc18: acc, isNegative: isNegative)
+                }
+                return try _decodeIntegerFromFloat(Int64.self)
+            }
+            if d0 == 0 {
+                let next = digitStart &+ 1
+                if _fastPath(next < reader.endOffset) {
+                    let b1 = reader.bytes._loadByteUnchecked(next)
+                    if _fastPath((b1 &- 48) >= 10 && b1 != ._dot && b1 != ._e && b1 != ._E) {
+                        reader.readOffset = next
+                        return 0
+                    }
+                    return try _decodeInt64AfterZero(digitStart: digitStart, nextByte: b1)
+                }
+                reader.readOffset = next
+                return 0
+            }
+            return try _decodeInt64NonDigit(numStart: numStart, digitStart: digitStart, byte: b)
+        }
+
+        /// Concrete unified parser for all unsigned `<=64`-bit integer types (`UInt`, `UInt64`, `UInt32`, `UInt16`, and `UInt8` slow path).
+        @usableFromInline
+        @_lifetime(self: copy self)
+        mutating func _decodeUInt64(firstByte: UInt8) throws(CodingError.Decoding) -> UInt64 {
+            let numStart = reader.readOffset
+            let d0 = firstByte &- 48
+            if _fastPath(d0 > 0 && d0 < 10) {
+                let (acc, endOff) = _scanPositiveMagnitude18(digitStart: numStart, firstDigit: d0)
+                if _fastPath(endOff >= 0) {
+                    reader.readOffset = endOff
+                    return acc
+                }
+                if endOff == -2 {
+                    return try _decodeUInt64Tail19Plus(numStart: numStart, acc18: acc)
+                }
+                return try _decodeIntegerFromFloat(UInt64.self)
+            }
+            if d0 == 0 {
+                let next = numStart &+ 1
+                if _fastPath(next < reader.endOffset) {
+                    let b1 = reader.bytes._loadByteUnchecked(next)
+                    if _fastPath((b1 &- 48) >= 10 && b1 != ._dot && b1 != ._e && b1 != ._E) {
+                        reader.readOffset = next
+                        return 0
+                    }
+                    return try _decodeUInt64AfterZero(digitStart: numStart, nextByte: b1)
+                }
+                reader.readOffset = next
+                return 0
+            }
+            return try _decodeUInt64NonDigit(numStart: numStart, firstByte: firstByte)
+        }
+
+        /// Branch-unrolled 1–3 digit `UInt8` fast path (avoids SWAR and 64-bit checks on byte arrays/matrices).
+        @inlinable
+        @inline(__always)
+        @_lifetime(self: copy self)
+        mutating func decodeUInt8(firstByte: UInt8) throws(CodingError.Decoding) -> UInt8 {
+            let d0 = firstByte &- 48
+            if _fastPath(d0 < 10) {
+                let start = reader.readOffset
+                let end = reader.endOffset
+                var offset = start &+ 1
+                if _slowPath(d0 == 0) {
+                    if _fastPath(offset < end) {
+                        let b1 = reader.bytes._loadByteUnchecked(offset)
+                        if _slowPath((b1 &- 48) < 10 || b1 == ._dot || b1 == ._e || b1 == ._E) {
+                            return try _decodeUInt8Slow(firstByte: firstByte)
+                        }
+                    }
+                    reader.readOffset = offset
+                    return 0
+                }
+                var acc = Int(d0)
+                if _fastPath(offset < end) {
+                    let b1 = reader.bytes._loadByteUnchecked(offset)
+                    let d1 = b1 &- 48
+                    if d1 < 10 {
+                        acc = acc &* 10 &+ Int(d1)
+                        offset &+= 1
+                        if _fastPath(offset < end) {
+                            let b2 = reader.bytes._loadByteUnchecked(offset)
+                            let d2 = b2 &- 48
+                            if d2 < 10 {
+                                acc = acc &* 10 &+ Int(d2)
+                                offset &+= 1
+                                if _fastPath(offset < end) {
+                                    let b3 = reader.bytes._loadByteUnchecked(offset)
+                                    if _slowPath((b3 &- 48) < 10 || b3 == ._dot || b3 == ._e || b3 == ._E) {
+                                        return try _decodeUInt8Slow(firstByte: firstByte)
+                                    }
+                                }
+                                if _fastPath(acc <= 255) {
+                                    reader.readOffset = offset
+                                    return UInt8(truncatingIfNeeded: acc)
+                                }
+                                return try _decodeUInt8Slow(firstByte: firstByte)
+                            } else if _slowPath(b2 == ._dot || b2 == ._e || b2 == ._E) {
+                                return try _decodeUInt8Slow(firstByte: firstByte)
+                            }
+                        }
+                    } else if _slowPath(b1 == ._dot || b1 == ._e || b1 == ._E) {
+                        return try _decodeUInt8Slow(firstByte: firstByte)
+                    }
+                }
+                reader.readOffset = offset
+                return UInt8(truncatingIfNeeded: acc)
+            }
+            return try _decodeUInt8Slow(firstByte: firstByte)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeUInt8Slow(firstByte: UInt8) throws(CodingError.Decoding) -> UInt8 {
+            let start = reader.readOffset
+            let v = try _decodeUInt64(firstByte: firstByte)
+            if _fastPath(v <= 255) {
+                return UInt8(truncatingIfNeeded: v)
+            }
+            try _throwNumberNotRepresentable(from: start, to: reader.readOffset)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeSignedNarrow<T: FixedWidthInteger & SignedInteger>(_ t: T.Type, firstByte: UInt8) throws(CodingError.Decoding) -> T {
+            let start = reader.readOffset
+            let v = try _decodeInt64(firstByte: firstByte)
+            if _fastPath(v >= Int64(T.min) && v <= Int64(T.max)) {
+                return T(truncatingIfNeeded: v)
+            }
+            try _throwNumberNotRepresentable(from: start, to: reader.readOffset)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeUnsignedNarrow<T: FixedWidthInteger & UnsignedInteger>(_ t: T.Type, firstByte: UInt8) throws(CodingError.Decoding) -> T {
+            let start = reader.readOffset
+            let v = try _decodeUInt64(firstByte: firstByte)
+            if _fastPath(v <= UInt64(T.max)) {
+                return T(truncatingIfNeeded: v)
+            }
+            try _throwNumberNotRepresentable(from: start, to: reader.readOffset)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decode128<T: FixedWidthInteger>(_ t: T.Type) throws(CodingError.Decoding) -> T {
+            do throws(_JSONDecodingError) {
+                switch try reader.parseInteger(as: T.self) ^^ .jsonError {
+                case .pureInteger(let integer):
+                    return integer
+                case .retryAsFloatingPoint:
+                    return try _slowpath_decodeIntegerFromFloat()
+                case .notANumber:
+                    throw .decoding(decodingError(expectedTypeDescription: "integer number"))
+                }
+            } catch {
+                switch error {
+                case .json(let error):
+                    throw error.at(self.codingPath)
+                case .decoding(let error):
+                    throw error
+                }
+            }
+        }
         
         @usableFromInline
         internal struct FloatingPointNonConformingStringValueVisitor<T: BinaryFloatingPoint & PrevalidatedJSONNumberBufferConvertible>: DecodingStringVisitor {
@@ -686,29 +1196,6 @@ extension JSONParserDecoder {
         
         @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Float.Type) throws(CodingError.Decoding) -> Float { try self.decodeFloatingPoint(Float.self) }
         @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Double.Type) throws(CodingError.Decoding) -> Double { try self.decodeFloatingPoint(Double.self) }
-
-        @inlinable
-        @inline(__always)
-        @_lifetime(self: copy self)
-        mutating func decode<T: FixedWidthInteger>() throws(CodingError.Decoding) -> T {
-            do throws(_JSONDecodingError) {
-                switch try reader.parseInteger(as: T.self) ^^ .jsonError {
-                case .pureInteger(let integer):
-                    return integer
-                case .retryAsFloatingPoint:
-                    return try _slowpath_decodeIntegerFromFloat()
-                case .notANumber:
-                    throw .decoding(decodingError(expectedTypeDescription: "integer number"))
-                }
-            } catch {
-                switch error {
-                case .json(let error):
-                    throw error.at(self.codingPath)
-                case .decoding(let error):
-                    throw error
-                }
-            }
-        }
 
         @usableFromInline
         @inline(never)
@@ -1570,6 +2057,24 @@ extension JSONParserDecoder {
                 case notANumber
             }
 
+            /// Checks whether all 4 bytes in a little-endian `UInt32` are ASCII digits `'0'...'9'`.
+            @inlinable
+            @inline(__always)
+            internal static func isFourDigits(_ val: UInt32) -> Bool {
+                let a = val &+ 0x4646_4646
+                let b = val &- 0x3030_3030
+                return ((a | b) & 0x8080_8080) == 0
+            }
+
+            /// Converts 4 verified little-endian ASCII digit bytes into their `0...9_999` value.
+            @inlinable
+            @inline(__always)
+            internal static func parseFourDigits(_ val: UInt32) -> UInt64 {
+                var v = val &- 0x3030_3030
+                v = ((v & 0x0F00_0F00) &>> 8) &+ ((v & 0x000F_000F) &* 10)
+                return UInt64(((v & 0x00FF_0000) &>> 16) &+ ((v & 0x0000_00FF) &* 100))
+            }
+
             /// Checks whether all 8 bytes in a little-endian `UInt64` are ASCII digits `'0'...'9'`.
             @inlinable
             @inline(__always)
@@ -1607,8 +2112,8 @@ extension JSONParserDecoder {
                 return hasExponent
             }
 
-            @inlinable
-            @inline(__always)
+            @usableFromInline
+            @_optimize(size)
             @_lifetime(self: copy self)
             internal mutating func _parseIntegerDigits<Result: FixedWidthInteger>(isNegative: Bool) throws(JSONError) -> IntegerParseResult<Result> {
                 let startOffset = readOffset

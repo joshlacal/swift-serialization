@@ -45,6 +45,7 @@ internal import BasicContainers
 ///   `decodeEachKey`) yield every key-value pair in wire order without deduplicating so struct and
 ///   custom decoders choose their own duplicate policy (first-wins, last-wins, or rejection).
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @usableFromInline
     internal typealias Options = NewJSONDecoder.Options
@@ -97,6 +98,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     }
     
     public typealias StructDecoder = DictionaryDecoder
+    @frozen
     public struct DictionaryDecoder: JSONDictionaryDecoder, ~Escapable {
         public typealias FieldDecoder = JSONParserDecoder.FieldDecoder
         public typealias ValueDecoder = JSONParserDecoder
@@ -670,6 +672,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
     }
     
+    @frozen
     public struct FieldDecoder: JSONFieldDecoder, ~Escapable {
         @usableFromInline
         let string: ParserState.DocumentReader.ParsedString
@@ -720,6 +723,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
     }
     
+    @frozen
     public struct ArrayDecoder: JSONArrayDecoder, ~Escapable {
         public typealias ElementDecoder = JSONParserDecoder
         
@@ -1231,134 +1235,118 @@ extension JSONParserDecoder {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int.Type) throws(CodingError.Decoding) -> Int {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
-        }
-        return try state.decode(hint)
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        #if _pointerBitWidth(_64)
+        return Int(truncatingIfNeeded: try state._decodeInt64(firstByte: byte))
+        #else
+        return try state._decodeSignedNarrow(Int.self, firstByte: byte)
+        #endif
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int8.Type) throws(CodingError.Decoding) -> Int8 {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        let start = state.reader.readOffset
+        let v = try state._decodeInt64(firstByte: byte)
+        if _fastPath(v >= Int64(Int8.min) && v <= Int64(Int8.max)) {
+            return Int8(truncatingIfNeeded: v)
         }
-        return try state.decode(hint)
+        try state._throwNumberNotRepresentable(from: start, to: state.reader.readOffset)
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int16.Type) throws(CodingError.Decoding) -> Int16 {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        let start = state.reader.readOffset
+        let v = try state._decodeInt64(firstByte: byte)
+        if _fastPath(v >= Int64(Int16.min) && v <= Int64(Int16.max)) {
+            return Int16(truncatingIfNeeded: v)
         }
-        return try state.decode(hint)
+        try state._throwNumberNotRepresentable(from: start, to: state.reader.readOffset)
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int32.Type) throws(CodingError.Decoding) -> Int32 {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        let start = state.reader.readOffset
+        let v = try state._decodeInt64(firstByte: byte)
+        if _fastPath(v >= Int64(Int32.min) && v <= Int64(Int32.max)) {
+            return Int32(truncatingIfNeeded: v)
         }
-        return try state.decode(hint)
+        try state._throwNumberNotRepresentable(from: start, to: state.reader.readOffset)
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int64.Type) throws(CodingError.Decoding) -> Int64 {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
-        }
-        return try state.decode(hint)
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        return try state._decodeInt64(firstByte: byte)
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Int128.Type) throws(CodingError.Decoding) -> Int128 {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
-        }
-        return try state.decode(hint)
+        _ = try state.consumeWhitespaceAndPeekDecoding()
+        return try state._decode128(Int128.self)
     }
-    
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt.Type) throws(CodingError.Decoding) -> UInt {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
-        }
-        return try state.decode(hint)
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        #if _pointerBitWidth(_64)
+        return UInt(truncatingIfNeeded: try state._decodeUInt64(firstByte: byte))
+        #else
+        return try state._decodeUnsignedNarrow(UInt.self, firstByte: byte)
+        #endif
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt8.Type) throws(CodingError.Decoding) -> UInt8 {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
-        }
-        return try state.decode(hint)
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        return try state.decodeUInt8(firstByte: byte)
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt16.Type) throws(CodingError.Decoding) -> UInt16 {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        let start = state.reader.readOffset
+        let v = try state._decodeUInt64(firstByte: byte)
+        if _fastPath(v <= UInt64(UInt16.max)) {
+            return UInt16(truncatingIfNeeded: v)
         }
-        return try state.decode(hint)
+        try state._throwNumberNotRepresentable(from: start, to: state.reader.readOffset)
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt32.Type) throws(CodingError.Decoding) -> UInt32 {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        let start = state.reader.readOffset
+        let v = try state._decodeUInt64(firstByte: byte)
+        if _fastPath(v <= UInt64(UInt32.max)) {
+            return UInt32(truncatingIfNeeded: v)
         }
-        return try state.decode(hint)
+        try state._throwNumberNotRepresentable(from: start, to: state.reader.readOffset)
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt64.Type) throws(CodingError.Decoding) -> UInt64 {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
-        }
-        return try state.decode(hint)
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        return try state._decodeUInt64(firstByte: byte)
     }
 
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: UInt128.Type) throws(CodingError.Decoding) -> UInt128 {
-        do {
-            try state.reader.consumeWhitespaceAndPeek()
-        } catch {
-            throw error.at(self.codingPath)
-        }
-        return try state.decode(hint)
+        _ = try state.consumeWhitespaceAndPeekDecoding()
+        return try state._decode128(UInt128.self)
     }
     
     @inlinable
@@ -1693,6 +1681,7 @@ extension UnsafeMutablePointer<JSONParserDecoder.CodingPathNode> {
 extension JSONParserDecoder {
     // Note: This is a distinct type from JSONParserEncoder.CodingPathNode, because we track dictionary strings as, eventually, RawSpans instead of Strings (ideally) or UTF8Spans. The interpretation of the bytes is also different.
     @usableFromInline
+    @frozen
     enum CodingPathNode {
         case root
         case array(Int, parent: UnsafeMutablePointer<CodingPathNode>)
@@ -1809,6 +1798,8 @@ extension JSONParserDecoder: CommonDecoder {
         return try asJSON(type)
     }
     
+    @inline(__always)
+    @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
     public mutating func decode<T: CommonDecodable>(_ t: T.Type) throws(CodingError.Decoding) -> T where T: Copyable {
         try T.decode(from: &self)
@@ -1879,7 +1870,8 @@ extension JSONParserDecoder: CommonDecoder {
             defer {
                 first = false
             }
-            return try state.decode(UInt8.self)
+            let byte = try state.consumeWhitespaceAndPeekDecoding()
+            return try state.decodeUInt8(firstByte: byte)
         }
     }
     
@@ -2026,16 +2018,22 @@ extension JSONParserDecoder.FieldDecoder: CommonFieldDecoder {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder.ArrayDecoder: CommonArrayDecoder {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public var sizeHint: Int? { nil }
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONParserDecoder.StructDecoder: CommonStructDecoder {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
     public mutating func decodeExpectedOrderField(required: Bool, matchingClosure: (UTF8Span) -> Bool, andValue valueDecoderClosure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
         try self.decodeExpectedOrderField(required: required, matchingClosure: matchingClosure, optimizedSafeStringKey: nil, andValue: valueDecoderClosure)
     }
     
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public var sizeHint: Int? { nil }
 }
 
