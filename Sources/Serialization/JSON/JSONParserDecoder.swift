@@ -2184,6 +2184,7 @@ extension JSONParserDecoder {
         }
     }
     
+    @_optimize(size)
     @_lifetime(self: copy self)
     public mutating func decodeNumber() throws(CodingError.Decoding) -> JSONPrimitive.Number {
         do throws(_JSONDecodingError) {
@@ -2806,6 +2807,7 @@ extension JSONParserDecoder: CommonDecoder {
         true
     }
     
+    @_optimize(size)
     @_lifetime(self: copy self)
     public mutating func decodeAny<V: CommonDecodingVisitor>(_ visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
         if midContainer {

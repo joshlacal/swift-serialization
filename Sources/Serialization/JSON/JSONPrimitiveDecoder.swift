@@ -178,6 +178,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             }
         }
         
+        @_optimize(size)
         public mutating func decodeKeyAndValue(_ closure: (String, inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
             guard let (key, value) = dictionary.elements.first else { return false }
             
@@ -202,6 +203,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             }
         }
         
+        @_optimize(size)
         public mutating func decodeKey(_ keyDecodingClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void, andValue valueDecoderClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
             guard let (key, value) = dictionary.elements.first else { return false }
             
@@ -216,6 +218,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         }
         
         
+        @_optimize(size)
         public mutating func withWrappingDecoder<T>(_ closure: (inout ValueDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
             // The wrapped decoder sees every remaining field and takes ownership of them, exactly
             // like `JSONParserDecoder`'s wrapping decoder consumes the rest of the object: once it
@@ -227,6 +230,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             return result
         }
 
+        @_optimize(size)
         public mutating func withWrappingDecoderSkippingPeekedField<T>(_ closure: (inout ValueDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
             var remaining = self.dictionary
             if let key = self.lastPeekedKey {
@@ -312,6 +316,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             array.count
         }
                 
+        @_optimize(size)
         public mutating func decodeNext<T: ~Copyable>(_ closure: (inout ElementDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T? {
             if idx == array.endIndex { return nil }
             let value = array[idx]
@@ -322,6 +327,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             return try closure(&decoder)
         }
         
+        @_optimize(size)
         public mutating func decodeEachElement(_ closure: (inout ElementDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
             var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: self.elementCodingPath, depth: self.depth)
             for value in array {
@@ -332,6 +338,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         }
     }
 
+    @_optimize(size)
     public mutating func decodeStruct<T: ~Copyable>(_ closure: (inout StructDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         guard case let .dictionary(elements) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
@@ -341,6 +348,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         return try closure(&decoder)
     }
     
+    @_optimize(size)
     public mutating func decodeArray<T: ~Copyable>(_ closure: (inout ArrayDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         guard case let .array(array) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "array", at: self.codingPath)
@@ -580,6 +588,7 @@ extension JSONPrimitiveDecoder {
         self.value
     }
 
+    @_optimize(size)
     public mutating func withRawJSONBytes<T: ~Copyable>(
         _ body: (Span<UInt8>) throws(CodingError.Decoding) -> T
     ) throws(CodingError.Decoding) -> T {
@@ -650,6 +659,7 @@ extension JSONPrimitiveDecoder: CommonDecoder {
     
     // NOTE: Open question: these two overloads may need the `JSONDecodable & CommonDecodable`
     // disambiguation technique used by `decode(_:)` above, and/or `Decodable` element variants.
+    @_optimize(size)
     public mutating func decode<Key: CodingStringKeyRepresentable & Hashable, Value: CommonDecodable>(_: [Key : Value].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Key : Value] {
         guard case let .dictionary(elements) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
@@ -668,6 +678,7 @@ extension JSONPrimitiveDecoder: CommonDecoder {
         return Dictionary(mapped, uniquingKeysWith: { (existing, new) in existing })
     }
     
+    @_optimize(size)
     public mutating func decode<Element: CommonDecodable>(_: [Element].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Element] {
         guard case let .array(array) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "array", at: self.codingPath)
@@ -690,6 +701,7 @@ extension JSONPrimitiveDecoder: CommonDecoder {
         true
     }
     
+    @_optimize(size)
     public mutating func decodeAny<V : CommonDecodingVisitor>(_ visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
         let result: V.DecodedValue
         switch self.value {
@@ -730,6 +742,7 @@ extension JSONPrimitiveDecoder: CommonDecoder {
     struct JSONPrimitiveArrayByteIterator: DecodingBytesIterator {
         var iterator: [JSONPrimitive].Iterator
         
+        @_optimize(size)
         mutating func next() throws(CodingError.Decoding) -> UInt8? {
             guard let nextValue = iterator.next() else {
                 return nil
@@ -746,6 +759,7 @@ extension JSONPrimitiveDecoder: CommonDecoder {
     }
     
     
+    @_optimize(size)
     public mutating func decodeBytes<V: DecodingBytesVisitor>(visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
         do throws(_JSONDecodingError) {
             switch self.value {
@@ -834,17 +848,9 @@ public struct JSONIntermediateKeyValueStorage {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive {
     @usableFromInline
-    @inline(never)
-    @_optimize(size)
+    @inline(__always)
     func typeMismatchError<T>(expectedType: T.Type, at path: CodingPath) -> CodingError.Decoding {
-        switch self {
-        case .array(let array): CodingError.typeMismatch(expectedType: expectedType, actualValue: array, at: path)
-        case .dictionary(let dict): CodingError.typeMismatch(expectedType: expectedType, actualValue: dict, at: path)
-        case .bool(let bool): CodingError.typeMismatch(expectedType: expectedType, actualValue: bool, at: path)
-        case .number(let number): CodingError.typeMismatch(expectedTypeDescription: "\(expectedType)", actualValueDescription: number.extendedPrecisionRepresentation, at: path)
-        case .string(let string): CodingError.typeMismatch(expectedTypeDescription: "\(expectedType)", actualValueDescription: "\"\(string)\"", at: path)
-        case .null: CodingError.typeMismatch(expectedTypeDescription: "\(expectedType)", actualValueDescription: "null", at: path)
-        }
+        typeMismatchError(expectedTypeDescription: "\(expectedType)", at: path)
     }
     
     @usableFromInline

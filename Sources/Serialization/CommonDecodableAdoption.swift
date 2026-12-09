@@ -215,6 +215,7 @@ extension InlineArray: CommonDecodable where Element: CommonDecodable & ~Copyabl
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Range: CommonDecodable where Bound: CommonDecodable {
+    @_optimize(size)
     public static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> Range {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
             guard let lowerBound = try arrayDecoder.decodeNext(Bound.self) else {
@@ -236,6 +237,7 @@ extension Range: CommonDecodable where Bound: CommonDecodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension PartialRangeUpTo: CommonDecodable where Bound: CommonDecodable {
+    @_optimize(size)
     public static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> PartialRangeUpTo {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
             guard let upperBound = try arrayDecoder.decodeNext(Bound.self) else {

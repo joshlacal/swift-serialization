@@ -561,7 +561,7 @@ extension AdaptorDecoder {
 
         @inline(never)
         @_optimize(size)
-        private mutating func decoderForNextElement<T>(ofType type: T.Type) throws -> AdaptorDecoder<Value> {
+        private mutating func decoderForNextElement(ofType type: Any.Type) throws -> AdaptorDecoder<Value> {
             let value = try self.peekNextValue(ofType: type)
             let decoder = AdaptorDecoder(value: value, decoderContext: decoder.decoderContext, ownerDecoder: decoder, codingKey: currentIndexKey)
             return decoder
@@ -569,12 +569,12 @@ extension AdaptorDecoder {
 
         @inline(never)
         @_optimize(size)
-        private func _throwAtEnd<T>(ofType type: T.Type) throws -> Never {
+        private func _throwAtEnd(ofType type: Any.Type) throws -> Never {
             var message = "Unkeyed container is at end."
-            if T.self == UnkeyedContainer.self {
+            if type == UnkeyedContainer.self {
                 message = "Cannot get nested unkeyed container -- unkeyed container is at end."
             }
-            if T.self == Decoder.self {
+            if type == Decoder.self {
                 message = "Cannot get superDecoder() -- unkeyed container is at end."
             }
 
@@ -590,7 +590,7 @@ extension AdaptorDecoder {
 
         @inline(never)
         @_optimize(size)
-        private mutating func peekNextValue<T>(ofType type: T.Type) throws -> Value {
+        private mutating func peekNextValue(ofType type: Any.Type) throws -> Value {
             if let value = peekedValue {
                 return value
             }

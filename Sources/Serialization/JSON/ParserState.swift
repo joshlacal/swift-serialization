@@ -2405,6 +2405,7 @@ extension JSONParserDecoder {
             }
 
             @usableFromInline
+            @inline(never)
             @_optimize(size)
             @_lifetime(self: copy self)
             internal mutating func _parseIntegerDigits<Result: FixedWidthInteger>(isNegative: Bool) throws(JSONError) -> IntegerParseResult<Result> {
@@ -2436,129 +2437,6 @@ extension JSONParserDecoder {
                     return .notANumber
                 }
 
-                // Fast unsigned UInt64 accumulation with SWAR 8-digit chunking for >= 64-bit targets
-                // (Int, Int64, UInt, UInt64, Int128, UInt128). Up to 18 digits never overflow UInt64.
-                if Result.bitWidth >= 64 {
-                    let end = endOffset
-                    var offset = startOffset
-                    var acc: UInt64 = 0
-                    var digitsRead = 0
-
-                    #if _endian(little)
-                    // First 8-digit SWAR chunk (e.g., timestamps, IDs, 2^53+1 = 16 digits).
-                    if (end &- offset) >= 8 {
-                        let chunk1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
-                        if Self.isEightDigits(chunk1) {
-                            acc = Self.parseEightDigits(chunk1)
-                            offset &+= 8
-                            digitsRead = 8
-                            if (end &- offset) >= 8 {
-                                let chunk2 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
-                                if Self.isEightDigits(chunk2) {
-                                    acc = acc &* 100_000_000 &+ Self.parseEightDigits(chunk2)
-                                    offset &+= 8
-                                    digitsRead = 16
-                                }
-                            }
-                        }
-                    }
-                    #endif
-
-                    if digitsRead == 0 {
-                        acc = UInt64(firstDigit &- _0)
-                        offset = startOffset &+ 1
-                        digitsRead = 1
-                    }
-
-                    // Consume remaining digits up to 18 total without overflow checks.
-                    while offset < end && digitsRead < 18 {
-                        let d = bytes._loadByteUnchecked(offset) &- _0
-                        if d < 10 {
-                            acc = acc &* 10 &+ UInt64(d)
-                            offset &+= 1
-                            digitsRead &+= 1
-                        } else {
-                            break
-                        }
-                    }
-
-                    // Handle 19th and 20th digits with exact UInt64 overflow checks.
-                    var overflowedUInt64 = false
-                    while offset < end {
-                        let byte = bytes._loadByteUnchecked(offset)
-                        let d = byte &- _0
-                        if d < 10 {
-                            let (mul, ov1) = acc.multipliedReportingOverflow(by: 10)
-                            let (sum, ov2) = mul.addingReportingOverflow(UInt64(d))
-                            if ov1 || ov2 {
-                                overflowedUInt64 = true
-                                break
-                            }
-                            acc = sum
-                            offset &+= 1
-                            digitsRead &+= 1
-                        } else {
-                            if byte == ._dot || byte == ._e || byte == ._E {
-                                self.readOffset = startOffset
-                                return .retryAsFloatingPoint
-                            }
-                            break
-                        }
-                    }
-
-                    if _fastPath(!overflowedUInt64) {
-                        self.readOffset = offset
-                        if Result.bitWidth == 64 {
-                            if Result.isSigned {
-                                if !isNegative {
-                                    if _fastPath(acc <= UInt64(Int64.max)) {
-                                        return .pureInteger(Result(truncatingIfNeeded: acc))
-                                    }
-                                } else {
-                                    // Int64.min magnitude is 0x8000_0000_0000_0000 (Int64.max + 1).
-                                    if _fastPath(acc <= (UInt64(Int64.max) &+ 1)) {
-                                        let signedBits = 0 &- acc
-                                        return .pureInteger(Result(truncatingIfNeeded: signedBits))
-                                    }
-                                }
-                            } else {
-                                if _fastPath(!isNegative) {
-                                    return .pureInteger(Result(truncatingIfNeeded: acc))
-                                }
-                            }
-                            // Value overflowed 64-bit signed/unsigned range. Check if exponent follows.
-                            if _scanRestOfNumberFindingExponent() {
-                                self.readOffset = startOffset
-                                return .retryAsFloatingPoint
-                            }
-                            let string = String._tryFromUTF8(bytes.extracting(startOffset ..< readOffset)) ?? ""
-                            throw JSONError.numberIsNotRepresentableInSwift(parsed: string)
-                        } else {
-                            // 128-bit target and magnitude fits in UInt64: always representable unless negative unsigned.
-                            if !isNegative {
-                                return .pureInteger(Result(acc))
-                            } else if Result.isSigned {
-                                return .pureInteger(0 &- Result(acc))
-                            } else {
-                                let string = String._tryFromUTF8(bytes.extracting(startOffset ..< readOffset)) ?? ""
-                                throw JSONError.numberIsNotRepresentableInSwift(parsed: string)
-                            }
-                        }
-                    }
-                    // Magnitude > UInt64.max (e.g., Int128/UInt128 or overflow): fall through to generic loop from startOffset.
-                    self.readOffset = startOffset &+ 1
-                }
-
-                return try _parseIntegerDigitsGeneric(startOffset: startOffset, firstDigit: firstDigit, isNegative: isNegative)
-            }
-
-            @usableFromInline
-            @_lifetime(self: copy self)
-            internal mutating func _parseIntegerDigitsGeneric<Result: FixedWidthInteger>(
-                startOffset: Int,
-                firstDigit: UInt8,
-                isNegative: Bool
-            ) throws(JSONError) -> IntegerParseResult<Result> {
                 if isNegative && !Result.isSigned {
                     // Non-zero negative integer cannot fit in an unsigned type.
                     while let b = peek(), (b >= _0 && b < numericalUpperBound) {
@@ -3167,7 +3045,9 @@ extension JSONParserDecoder {
                 }
             }
             
-            @inlinable
+            @usableFromInline
+            @inline(never)
+            @_optimize(size)
             internal static func parseFloatingPointFromBuffer<Result: BinaryFloatingPoint & PrevalidatedJSONNumberBufferConvertible>(
                 _ numberBuffer: RawSpan,
                 hasExponent: Bool,

@@ -689,6 +689,7 @@ extension InlineArray: JSONDecodable where Element: JSONDecodable & ~Copyable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Range: JSONDecodable where Bound: JSONDecodable {
+    @_optimize(size)
     public static func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> Range {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
             let lowerBound = try arrayDecoder.decodeRequiredNext(Bound.self)
@@ -706,6 +707,7 @@ extension Range: JSONDecodable where Bound: JSONDecodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension PartialRangeUpTo: JSONDecodable where Bound: JSONDecodable {
+    @_optimize(size)
     public static func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> PartialRangeUpTo {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
             let upperBound = try arrayDecoder.decodeRequiredNext(Bound.self)

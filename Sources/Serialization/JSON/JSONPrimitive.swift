@@ -311,7 +311,7 @@ extension JSONPrimitive: AdaptableDecodableValue {
 
     @inline(never)
     @_optimize(size)
-    private func typeMismatch<T>(_ type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) -> DecodingError {
+    private func typeMismatch(_ type: Any.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) -> DecodingError {
         DecodingError.typeMismatch(type, .init(
             codingPath: context.codingPath,
             debugDescription: "Expected to decode \(type) but found \(self.debugDataTypeDescription) instead."
@@ -320,7 +320,7 @@ extension JSONPrimitive: AdaptableDecodableValue {
 
     @inline(never)
     @_optimize(size)
-    private func numberNotRepresentable<T>(_ number: Number, as type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) -> DecodingError {
+    private func numberNotRepresentable(_ number: Number, as type: Any.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) -> DecodingError {
         DecodingError.dataCorrupted(.init(
             codingPath: context.codingPath,
             debugDescription: "Parsed JSON number <\(number.extendedPrecisionRepresentation)> does not fit in \(type)."
@@ -405,22 +405,18 @@ extension JSONPrimitive: AdaptableDecodableValue {
         }
     }
     
+    @_optimize(size)
     public func makeDictionary(context: AdaptorDecodableValueContext<Self>) throws -> [String : JSONPrimitive] {
         guard case let .dictionary(elements) = self else {
-            throw DecodingError.typeMismatch([String:JSONPrimitive].self, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \([String:JSONPrimitive].self) but found \(self.debugDataTypeDescription) instead."
-            ))
+            throw typeMismatch([String: JSONPrimitive].self, context: context)
         }
         return Dictionary(elements, uniquingKeysWith: { (existing, new) in existing })
     }
     
+    @_optimize(size)
     public func makeArrayIterator(context: AdaptorDecodableValueContext<Self>) throws -> (Array<JSONPrimitive>.Iterator, countHint: Int?) {
         guard case let .array(array) = self else {
-            throw DecodingError.typeMismatch([JSONPrimitive].self, .init(
-                codingPath: context.codingPath,
-                debugDescription: "Expected to decode \([JSONPrimitive].self) but found \(self.debugDataTypeDescription) instead."
-            ))
+            throw typeMismatch([JSONPrimitive].self, context: context)
         }
         return (array.makeIterator(), array.count)
     }
@@ -439,24 +435,32 @@ extension JSONPrimitive: AdaptorEncodableValue {
     // Swift's shortest round-trip `description` of a finite value is valid JSON number text once a
     // trailing `.0` is dropped (e.g. `1e-05`, `1e+20`, `-0`); non-finite values are routed through
     // the non-conforming float strategy first.
-    @inline(__always)
+    @inline(never)
+    @_optimize(size)
+    private static func _stripTrailingDotZero(_ description: String) -> JSONPrimitive {
+        let utf8 = description.utf8
+        if utf8.count >= 2 {
+            let last = utf8.index(before: utf8.endIndex)
+            let prev = utf8.index(before: last)
+            if utf8[prev] == UInt8(ascii: ".") && utf8[last] == UInt8(ascii: "0") {
+                return .number(.init(extendedPrecisionRepresentation: String(description[..<prev])))
+            }
+        }
+        return .number(.init(extendedPrecisionRepresentation: description))
+    }
+
+    @inline(never)
+    @_optimize(size)
     private init<T: BinaryFloatingPoint & CustomStringConvertible>(floatingPoint value: T, context: AdaptorEncodableValueContext<Self>) throws {
         if let string = try context.encoderContext.options.nonConformingFloatEncodingStrategy.handleNonConformingFloat(value) {
             self = .string(string)
         } else {
-            var description = value.description
-            let utf8 = description.utf8
-            if utf8.count >= 2 {
-                let last = utf8.index(before: utf8.endIndex)
-                let prev = utf8.index(before: last)
-                if utf8[prev] == UInt8(ascii: ".") && utf8[last] == UInt8(ascii: "0") {
-                    description = String(description[..<prev])
-                }
-            }
-            self = .number(.init(extendedPrecisionRepresentation: description))
+            self = Self._stripTrailingDotZero(value.description)
         }
     }
+    @_optimize(size)
     public init(_ value: Double, context: AdaptorEncodableValueContext<Self>) throws { try self.init(floatingPoint: value, context: context) }
+    @_optimize(size)
     public init(_ value: Float, context: AdaptorEncodableValueContext<Self>) throws { try self.init(floatingPoint: value, context: context) }
     public init(_ value: Int, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
     public init(_ value: Int8, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }

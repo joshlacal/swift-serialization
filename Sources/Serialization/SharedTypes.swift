@@ -859,6 +859,41 @@ internal func _formatUInt64Decimal(
     return p.distance(to: bufferEnd)
 }
 
+@usableFromInline
+@inline(never)
+@_optimize(size)
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+internal func _formatWideDecimal<I: BinaryInteger>(
+    _ integer: I,
+    into buffer: inout InlineArray<40, UInt8>
+) -> Int {
+    let isNegative = I.isSigned && integer < (0 as I)
+    var value = integer.magnitude
+    var index = 39
+    while value >= 100 {
+        let (quotient, remainder) = value.quotientAndRemainder(dividingBy: 100)
+        let rem = UInt8(truncatingIfNeeded: remainder)
+        buffer[index] = 0x30 &+ (rem % 10)
+        buffer[index &- 1] = 0x30 &+ (rem / 10)
+        index &-= 2
+        value = quotient
+    }
+    let rem = UInt8(truncatingIfNeeded: value)
+    if rem >= 10 {
+        buffer[index] = 0x30 &+ (rem % 10)
+        buffer[index &- 1] = 0x30 &+ (rem / 10)
+        index &-= 2
+    } else {
+        buffer[index] = 0x30 &+ rem
+        index &-= 1
+    }
+    if isNegative {
+        buffer[index] = 0x2D
+        index &-= 1
+    }
+    return 39 &- index
+}
+
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension BinaryInteger {
     
@@ -866,6 +901,7 @@ extension BinaryInteger {
     // NOTE: Public only as a stand-in for an equivalent stdlib API; external integer-string types
     // need it for full coverage. Open question: drop once the stdlib exposes one.
     @inlinable
+    @_optimize(size)
     public func withDecimalDescriptionSpan<T, E>(_ closure: (Span<UInt8>) throws(E) -> T) throws(E) -> T {
         if self == (0 as Self) {
             let array: InlineArray<1, UInt8> = [0x30]
@@ -873,39 +909,16 @@ extension BinaryInteger {
         }
 
         var buffer = InlineArray<40, UInt8>(repeating: 0)
-        let isNegative = Self.isSigned && self < (0 as Self)
         let length: Int
         if self.bitWidth <= 64 {
+            let isNegative = Self.isSigned && self < (0 as Self)
             let mag = UInt64(truncatingIfNeeded: self.magnitude)
             var mutSpan = buffer.mutableSpan
             length = mutSpan.withUnsafeMutableBufferPointer { buf in
                 _formatUInt64Decimal(mag, isNegative: isNegative, into: buf.baseAddress!.advanced(by: 40))
             }
         } else {
-            var value = self.magnitude
-            var index = 39
-            while value >= 100 {
-                let (quotient, remainder) = value.quotientAndRemainder(dividingBy: 100)
-                let rem = UInt8(truncatingIfNeeded: remainder)
-                buffer[index] = 0x30 &+ (rem % 10)
-                buffer[index &- 1] = 0x30 &+ (rem / 10)
-                index &-= 2
-                value = quotient
-            }
-            let rem = UInt8(truncatingIfNeeded: value)
-            if rem >= 10 {
-                buffer[index] = 0x30 &+ (rem % 10)
-                buffer[index &- 1] = 0x30 &+ (rem / 10)
-                index &-= 2
-            } else {
-                buffer[index] = 0x30 &+ rem
-                index &-= 1
-            }
-            if isNegative {
-                buffer[index] = 0x2D
-                index &-= 1
-            }
-            length = 39 &- index
+            length = _formatWideDecimal(self, into: &buffer)
         }
         return try closure(buffer.span.extracting(last: length))
     }
