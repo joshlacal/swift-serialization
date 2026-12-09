@@ -31,80 +31,26 @@ internal enum CommonCodablePrimitive {
 internal struct CommonPrimitiveVisitor: CommonDecodingVisitor {
     typealias DecodedValue = CommonCodablePrimitive
     
-    init() {}
+    @_optimize(size) init() {}
     
-    func visit(_ value: Bool) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .bool(value)
-    }
-    
-    func visit(_ value: Int) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .int64(Int64(value))
-    }
-    
-    func visit(_ value: Int8) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .int64(Int64(value))
-    }
-    
-    func visit(_ value: Int16) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .int64(Int64(value))
-    }
-    
-    func visit(_ value: Int32) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .int64(Int64(value))
-    }
-    
-    func visit(_ value: Int64) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .int64(value)
-    }
-    
-    func visit(_ value: Int128) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .int128(value)
-    }
-    
-    func visit(_ value: UInt) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .uint64(UInt64(value))
-    }
-    
-    func visit(_ value: UInt8) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .uint64(UInt64(value))
-    }
-    
-    func visit(_ value: UInt16) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .uint64(UInt64(value))
-    }
-    
-    func visit(_ value: UInt32) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .uint64(UInt64(value))
-    }
-    
-    func visit(_ value: UInt64) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .uint64(value)
-    }
-    
-    func visit(_ value: UInt128) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .uint128(value)
-    }
-    
-    func visit(_ value: Float) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .double(Double(value))
-    }
-    
-    func visit(_ value: Double) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .double(value)
-    }
-    
-    func visitString(_ value: String) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .string(value)
-    }
-    
-    func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        let string = String(copying: buffer)
-        return .string(string)
-    }
-    
-    func visitBytes(_ array: [UInt8]) throws(CodingError.Decoding) -> CommonCodablePrimitive {
-        return .bytes(array)
-    }
+    @_optimize(size) func visit(_ value: Bool) throws(CodingError.Decoding) -> CommonCodablePrimitive { .bool(value) }
+    @_optimize(size) func visit(_ value: Int) throws(CodingError.Decoding) -> CommonCodablePrimitive { .int64(Int64(value)) }
+    @_optimize(size) func visit(_ value: Int8) throws(CodingError.Decoding) -> CommonCodablePrimitive { .int64(Int64(value)) }
+    @_optimize(size) func visit(_ value: Int16) throws(CodingError.Decoding) -> CommonCodablePrimitive { .int64(Int64(value)) }
+    @_optimize(size) func visit(_ value: Int32) throws(CodingError.Decoding) -> CommonCodablePrimitive { .int64(Int64(value)) }
+    @_optimize(size) func visit(_ value: Int64) throws(CodingError.Decoding) -> CommonCodablePrimitive { .int64(value) }
+    @_optimize(size) func visit(_ value: Int128) throws(CodingError.Decoding) -> CommonCodablePrimitive { .int128(value) }
+    @_optimize(size) func visit(_ value: UInt) throws(CodingError.Decoding) -> CommonCodablePrimitive { .uint64(UInt64(value)) }
+    @_optimize(size) func visit(_ value: UInt8) throws(CodingError.Decoding) -> CommonCodablePrimitive { .uint64(UInt64(value)) }
+    @_optimize(size) func visit(_ value: UInt16) throws(CodingError.Decoding) -> CommonCodablePrimitive { .uint64(UInt64(value)) }
+    @_optimize(size) func visit(_ value: UInt32) throws(CodingError.Decoding) -> CommonCodablePrimitive { .uint64(UInt64(value)) }
+    @_optimize(size) func visit(_ value: UInt64) throws(CodingError.Decoding) -> CommonCodablePrimitive { .uint64(value) }
+    @_optimize(size) func visit(_ value: UInt128) throws(CodingError.Decoding) -> CommonCodablePrimitive { .uint128(value) }
+    @_optimize(size) func visit(_ value: Float) throws(CodingError.Decoding) -> CommonCodablePrimitive { .double(Double(value)) }
+    @_optimize(size) func visit(_ value: Double) throws(CodingError.Decoding) -> CommonCodablePrimitive { .double(value) }
+    @_optimize(size) func visitString(_ value: String) throws(CodingError.Decoding) -> CommonCodablePrimitive { .string(value) }
+    @_optimize(size) func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> CommonCodablePrimitive { .string(String(copying: buffer)) }
+    @_optimize(size) func visitBytes(_ array: [UInt8]) throws(CodingError.Decoding) -> CommonCodablePrimitive { .bytes(array) }
     
     @_optimize(size)
     func visit(decoder: inout some CommonStructDecoder & ~Escapable) throws(CodingError.Decoding) -> CommonCodablePrimitive {
@@ -133,6 +79,7 @@ internal struct CommonPrimitiveVisitor: CommonDecodingVisitor {
         return .array(result)
     }
     
+    @_optimize(size)
     func visitNone() throws(CodingError.Decoding) -> CommonCodablePrimitive {
         return .null
     }
@@ -144,6 +91,7 @@ internal struct CommonPrimitiveVisitor: CommonDecodingVisitor {
 extension CommonCodablePrimitive: AdaptableDecodableValue {
     typealias ArrayIterator = Array<CommonCodablePrimitive>.Iterator
     
+    @_optimize(size)
     func decodeNil(context: AdaptorDecodableValueContext<CommonCodablePrimitive>) -> Bool {
         if case .null = self {
             return true
@@ -156,24 +104,13 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         if case .bool(let value) = self {
             return value
         }
-        throw CodingError.dataCorrupted(debugDescription: "Expected Bool but found \(self)")
+        throw CodingError.dataCorrupted(debugDescription: "Expected Bool")
     }
 
     @inline(never)
     @_optimize(size)
     private func _throwIntDecodeError(_ typeName: StaticString) throws -> Never {
-        switch self {
-        case .int64(let value):
-            throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as \(typeName)")
-        case .uint64(let value):
-            throw CodingError.dataCorrupted(debugDescription: "UInt64 value \(value) cannot be represented as \(typeName)")
-        case .int128(let value):
-            throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as \(typeName)")
-        case .uint128(let value):
-            throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as \(typeName)")
-        default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
-        }
+        throw CodingError.dataCorrupted(debugDescription: "Value cannot be represented as \(typeName)")
     }
 
     @inline(never)
@@ -318,15 +255,21 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         try _throwIntDecodeError("UInt128")
     }
     
+    @inline(never)
+    @_optimize(size)
+    private static func _throwExpected(_ typeName: StaticString) throws -> Never {
+        throw CodingError.dataCorrupted(debugDescription: "Expected \(typeName)")
+    }
+
     @_optimize(size)
     func decode(_ type: Float.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> Float {
         if case .double(let value) = self {
             guard let result = Float(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Double value \(value) cannot be represented as Float")
+                try _throwIntDecodeError("Float")
             }
             return result
         }
-        throw CodingError.dataCorrupted(debugDescription: "Expected Double but found \(self)")
+        try Self._throwExpected("Double")
     }
     
     @_optimize(size)
@@ -334,7 +277,7 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         if case .double(let value) = self {
             return value
         }
-        throw CodingError.dataCorrupted(debugDescription: "Expected Double but found \(self)")
+        try Self._throwExpected("Double")
     }
     
     @_optimize(size)
@@ -342,7 +285,7 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         if case .string(let value) = self {
             return value
         }
-        throw CodingError.dataCorrupted(debugDescription: "Expected String but found \(self)")
+        try Self._throwExpected("String")
     }
     
     @_optimize(size)
@@ -370,7 +313,7 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
             }
             return result
         }
-        throw CodingError.dataCorrupted(debugDescription: "Expected dictionary but found \(self)")
+        try Self._throwExpected("dictionary")
     }
     
     @_optimize(size)
@@ -378,7 +321,7 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         if case .array(let elements) = self {
             return (elements.makeIterator(), elements.count)
         }
-        throw CodingError.dataCorrupted(debugDescription: "Expected array but found \(self)")
+        try Self._throwExpected("array")
     }
 }
 #endif

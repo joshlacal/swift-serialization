@@ -14,16 +14,19 @@
 #if !hasFeature(Embedded)
 // TBD?
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct AdaptorEncodableValueContext<Value: AdaptorEncodableValue> {
     
     /// The decoder-specific context info, including the `userInfo`.
+    @_optimize(size)
     public var encoderContext: Value.EncoderContext { _encoder.encoderContext }
     
-    internal let _encoder: AdaptorEncoder<Value>
-    internal let partialCodingPath: [any CodingKey]
-    internal let currentCodingKey: (any CodingKey)?
+    @usableFromInline internal let _encoder: AdaptorEncoder<Value>
+    @usableFromInline internal let partialCodingPath: [any CodingKey]
+    @usableFromInline internal let currentCodingKey: (any CodingKey)?
     
     /// The coding path identifying a specific value being decoded.
+    @_optimize(size)
     public var codingPath: [any CodingKey] {
         _encoder.codingPath + partialCodingPath + (currentCodingKey.map{[$0]} ?? [])
     }
@@ -35,6 +38,7 @@ public struct AdaptorEncodableValueContext<Value: AdaptorEncodableValue> {
     /// allocations and deallocations of these objects by reusing prior instances that are no longer being
     /// used. It also automatically ensures that the resulting `Decoder` will have the correct
     /// `decoderContext` and `codingPath`.
+    @_optimize(size)
     public func withEncoder<Result, E: Error>(perform work: (AdaptorEncoder<Value>) throws(E) -> Result) throws (E) -> Result {
         var encoder = _encoder.getEncoder(for: currentCodingKey)
         defer {
@@ -154,28 +158,33 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
     }
     
     /// Contextual user-provided information for use during encoding.
+    @_optimize(size)
     public var userInfo: [CodingUserInfoKey : Any] {
         encoderContext.userInfo
     }
 
     // MARK: - Initialization
     
+    @_optimize(size)
     public init(encoderContext: Value.EncoderContext, codingPath: [any CodingKey]) {
         self.encoderContext = encoderContext
         self.rootCodingPath = codingPath
     }
 
+    @_optimize(size)
     internal init(encoderContext: Value.EncoderContext, lazyRootCodingPathNode: UnsafePointer<JSONDirectEncoder.CodingPathNode>) {
         self.encoderContext = encoderContext
         self._lazyRootCodingPathNode = lazyRootCodingPathNode
     }
 
+    @_optimize(size)
     internal init(ownerEncoder: AdaptorEncoder<Value>?, encoderContext: Value.EncoderContext, codingKey: (any CodingKey)?) {
         self.encoderContext = encoderContext
         self.ownerEncoder = ownerEncoder
         self.codingKey = codingKey
     }
 
+    @_optimize(size)
     private var _rootEncoder: AdaptorEncoder<Value> {
         var root = self
         while let owner = root.ownerEncoder {
@@ -194,6 +203,7 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
         }
     }
 
+    @_optimize(size)
     func throwRecordedMisuseIfNeeded() throws {
         if let error = _rootEncoder._misuseError {
             throw error
@@ -252,6 +262,7 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
         return UnkeyedContainer(referencing: self, wrapping: newArray)
     }
 
+    @_optimize(size)
     public func singleValueContainer() -> SingleValueEncodingContainer {
         return self
     }
@@ -285,7 +296,7 @@ extension AdaptorEncoder {
         }
     }
 
-    @inline(__always)
+    @_optimize(size)
     func _wrapGeneric(_ encode: (AdaptorEncoder<Value>) throws -> Value, for additionalKey: (some CodingKey)? = _CodingKey?.none) throws -> Value {
         var encoder = getEncoder(for: additionalKey)
         defer {
@@ -334,10 +345,13 @@ extension AdaptorEncoder {
         private let partialCodingPath: [any CodingKey]
 
         /// The path of coding keys taken to get to this point in encoding.
+        @_optimize(size)
         public var codingPath: [CodingKey] {
             encoder.codingPath + partialCodingPath
         }
         
+        @inline(never)
+        @_optimize(size)
         internal var context: AdaptorEncodableValueContext<Value> {
             .init(_encoder: self.encoder, partialCodingPath: partialCodingPath, currentCodingKey: nil)
         }
@@ -345,6 +359,7 @@ extension AdaptorEncoder {
         // MARK: - Initialization
 
         /// Initializes `self` with the given references.
+        @_optimize(size)
         init(referencing encoder: AdaptorEncoder<Value>, partialCodingPath: [any CodingKey] = [], wrapping ref: AdaptorEncoderFuture<Value>.RefDictionary) {
             self.encoder = encoder
             self.partialCodingPath = partialCodingPath
@@ -353,6 +368,7 @@ extension AdaptorEncoder {
 
         // MARK: - Coding Path Operations
 
+        @_optimize(size)
         private func _converted(_ key: CodingKey) -> String {
             key.stringValue
         }
@@ -478,10 +494,12 @@ extension AdaptorEncoder {
             return UnkeyedContainer(referencing: self.encoder, partialCodingPath: nestedCodingPath, wrapping: nestedRef)
         }
 
+        @_optimize(size)
         public mutating func superEncoder() -> Encoder {
             return AdaptorReferencingEncoder(referencing: self.encoder, key: _CodingKey.super, convertedKey: _converted(_CodingKey.super), wrapping: self.reference)
         }
 
+        @_optimize(size)
         public mutating func superEncoder(forKey key: Key) -> Encoder {
             return AdaptorReferencingEncoder(referencing: self.encoder, key: key, convertedKey: _converted(key), wrapping: self.reference)
         }
@@ -499,15 +517,19 @@ extension AdaptorEncoder {
         private let partialCodingPath: [any CodingKey]
 
         /// The path of coding keys taken to get to this point in encoding.
+        @_optimize(size)
         public var codingPath: [CodingKey] {
             encoder.codingPath + partialCodingPath
         }
 
         /// The number of elements encoded into the container.
+        @_optimize(size)
         public var count: Int {
             self.reference.array.count
         }
         
+        @inline(never)
+        @_optimize(size)
         internal var context: AdaptorEncodableValueContext<Value> {
             .init(_encoder: self.encoder, partialCodingPath: partialCodingPath, currentCodingKey: nil)
         }
@@ -515,6 +537,7 @@ extension AdaptorEncoder {
         // MARK: - Initialization
 
         /// Initializes `self` with the given references.
+        @_optimize(size)
         init(referencing encoder: AdaptorEncoder<Value>, partialCodingPath: [any CodingKey] = [], wrapping ref: AdaptorEncoderFuture<Value>.RefArray) {
             self.encoder = encoder
             self.partialCodingPath = partialCodingPath
@@ -561,6 +584,7 @@ extension AdaptorEncoder {
             return KeyedEncodingContainer(container)
         }
 
+        @_optimize(size)
         public mutating func nestedUnkeyedContainer() -> UnkeyedEncodingContainer {
             let index = self.count
             let nestedRef = self.reference.appendArray()
@@ -568,6 +592,7 @@ extension AdaptorEncoder {
             return UnkeyedContainer(referencing: self.encoder, partialCodingPath: nestedCodingPath, wrapping: nestedRef)
         }
 
+        @_optimize(size)
         public mutating func superEncoder() -> Encoder {
             return AdaptorReferencingEncoder(referencing: self.encoder, at: self.reference.array.count, wrapping: self.reference)
         }
@@ -590,6 +615,8 @@ extension AdaptorEncoder: SingleValueEncodingContainer {
         }
     }
     
+    @inline(never)
+    @_optimize(size)
     private var context: AdaptorEncodableValueContext<Value> {
         .init(_encoder: self, partialCodingPath: [], currentCodingKey: codingKey)
     }
@@ -689,7 +716,7 @@ extension AdaptorEncoder: SingleValueEncodingContainer {
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-private class AdaptorReferencingEncoder<Value: AdaptorEncodableValue> : AdaptorEncoder<Value> {
+private final class AdaptorReferencingEncoder<Value: AdaptorEncodableValue> : AdaptorEncoder<Value> {
     // MARK: Reference types.
 
     /// The type of container we're referencing.
@@ -712,6 +739,7 @@ private class AdaptorReferencingEncoder<Value: AdaptorEncodableValue> : AdaptorE
     // MARK: - Initialization
 
     /// Initializes `self` by referencing the given array container in the given encoder.
+    @_optimize(size)
     init(referencing encoder: AdaptorEncoder<Value>, at index: Int, wrapping ref: AdaptorEncoderFuture<Value>.RefArray) {
         self.encoder = encoder
         self.reference = .array(ref, index)
@@ -719,6 +747,7 @@ private class AdaptorReferencingEncoder<Value: AdaptorEncodableValue> : AdaptorE
     }
 
     /// Initializes `self` by referencing the given dictionary container in the given encoder.
+    @_optimize(size)
     init(referencing encoder: AdaptorEncoder<Value>, key: CodingKey, convertedKey: String, wrapping dictionary: AdaptorEncoderFuture<Value>.RefDictionary) {
         self.encoder = encoder
         self.reference = .dictionary(dictionary, convertedKey)
@@ -728,6 +757,7 @@ private class AdaptorReferencingEncoder<Value: AdaptorEncodableValue> : AdaptorE
     // MARK: - Deinitialization
 
     // Finalizes `self` by writing the contents of our storage to the referenced encoder's storage.
+    @_optimize(size)
     deinit {
         let value = self.encodedValue
 
@@ -746,6 +776,7 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
     case nestedArray(RefArray)
     case nestedDictionary(RefDictionary)
 
+    @_optimize(size)
     var dictionary: RefDictionary? {
         switch self {
         case .nestedDictionary(let obj): obj
@@ -753,6 +784,7 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
         }
     }
 
+    @_optimize(size)
     var array: RefArray? {
         switch self {
         case .nestedArray(let array): array
@@ -760,13 +792,15 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
         }
     }
 
-    class RefArray {
+    final class RefArray {
         private(set) var array: [AdaptorEncoderFuture] = []
 
+        @_optimize(size)
         init() {
             self.array.reserveCapacity(10)
         }
 
+        @_optimize(size)
         init(array: [AdaptorEncoderFuture]) {
             self.array = array
         }
@@ -807,13 +841,15 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
         }
     }
 
-    class RefDictionary {
+    final class RefDictionary {
         var dict: [String: AdaptorEncoderFuture] = [:]
 
+        @_optimize(size)
         init() {
             self.dict.reserveCapacity(4)
         }
 
+        @_optimize(size)
         init(dict: [String: AdaptorEncoderFuture]) {
             self.dict = dict
         }

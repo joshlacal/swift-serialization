@@ -18,7 +18,9 @@
 ///     let scores: [(Int, MyStruct)]
 ///
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct PassthroughCodingStrategy<Value: CommonEncodable & CommonDecodable>: CommonCodingStrategy, JSONCodingStrategy {
+    @inlinable @inline(__always)
     public init() {}
 
     @_optimize(size)
@@ -44,11 +46,13 @@ public struct PassthroughCodingStrategy<Value: CommonEncodable & CommonDecodable
 ///     let attachments: [Data]
 ///
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct ArrayElementCodingStrategy<Element: CommonCodingStrategy>: CommonCodingStrategy, JSONCodingStrategy where Element.Value: Copyable {
     public typealias Value = [Element.Value]
 
-    private let elementStrategy: Element
+    @usableFromInline internal let elementStrategy: Element
 
+    @inlinable @inline(__always)
     public init(_ elementStrategy: Element) {
         self.elementStrategy = elementStrategy
     }
@@ -91,12 +95,14 @@ public struct ArrayElementCodingStrategy<Element: CommonCodingStrategy>: CommonC
 ///     let scores: [(Int, String)]
 ///     // Encodes as: {"1": "Alice", "2": "Bob"}
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct DictionaryPairsCodingStrategy<KeyStrategy: CommonCodingStrategy, ValueStrategy: CommonCodingStrategy>: CommonCodingStrategy, JSONCodingStrategy where KeyStrategy.Value: Hashable & Copyable, ValueStrategy.Value: Copyable {
     public typealias Value = [(KeyStrategy.Value, ValueStrategy.Value)]
 
-    private let keyStrategy: KeyStrategy
-    private let valueStrategy: ValueStrategy
+    @usableFromInline internal let keyStrategy: KeyStrategy
+    @usableFromInline internal let valueStrategy: ValueStrategy
 
+    @inlinable @inline(__always)
     public init(key: KeyStrategy, value: ValueStrategy) {
         self.keyStrategy = key
         self.valueStrategy = value
@@ -159,12 +165,14 @@ public struct DictionaryPairsCodingStrategy<KeyStrategy: CommonCodingStrategy, V
 /// iOS 18↔26 backend parity contract.
 ///
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct DictionaryCodingStrategy<KeyStrategy: CommonCodingStrategy, ValueStrategy: CommonCodingStrategy>: CommonCodingStrategy, JSONCodingStrategy where KeyStrategy.Value: Hashable & Copyable, ValueStrategy.Value: Copyable {
     public typealias Value = [KeyStrategy.Value: ValueStrategy.Value]
 
-    private let keyStrategy: KeyStrategy
-    private let valueStrategy: ValueStrategy
+    @usableFromInline internal let keyStrategy: KeyStrategy
+    @usableFromInline internal let valueStrategy: ValueStrategy
 
+    @inlinable @inline(__always)
     public init(key: KeyStrategy, value: ValueStrategy) {
         self.keyStrategy = key
         self.valueStrategy = value
@@ -222,7 +230,9 @@ public struct DictionaryCodingStrategy<KeyStrategy: CommonCodingStrategy, ValueS
 ///     // Encodes as: {"42": "answer", "7": "lucky"}
 ///
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct LosslessStringCodingStrategy<Value: LosslessStringConvertible>: CommonCodingStrategy, JSONCodingStrategy {
+    @inlinable @inline(__always)
     public init() {}
 
     @_optimize(size)
@@ -234,7 +244,11 @@ public struct LosslessStringCodingStrategy<Value: LosslessStringConvertible>: Co
     public func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> Value {
         let string = try decoder.decode(String.self)
         guard let value = Value(string) else {
+#if hasFeature(Embedded)
+            throw CodingError.dataCorrupted(debugDescription: "Failed to convert string via LosslessStringConvertible")
+#else
             throw CodingError.dataCorrupted(debugDescription: "Failed to convert '\(string)' to \(Value.self) via LosslessStringConvertible")
+#endif
         }
         return value
     }
@@ -246,30 +260,35 @@ public struct LosslessStringCodingStrategy<Value: LosslessStringConvertible>: Co
 extension CommonCodingStrategy {
     /// Apply an inner strategy element-wise to an array.
     /// The `@CodableBy` macro expands `[]` array literal syntax to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func array<S: CommonCodingStrategy>(_ elementStrategy: S) -> ArrayElementCodingStrategy<S> where Self == ArrayElementCodingStrategy<S> {
         .init(elementStrategy)
     }
 
     /// Encode a sequence of pairs as a dictionary, with separate strategies for keys and values.
     /// The `@CodableBy` macro expands `[:]` dictionary literal syntax to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryPairsCodingStrategy<K, V> where Self == DictionaryPairsCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Encode/decode a `Dictionary` with separate strategies for keys and values.
     /// The `@CodableBy` macro expands `[:]` dictionary literal syntax to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryCodingStrategy<K, V> where Self == DictionaryCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Use the value's own `CommonCodable` conformance (the identity/passthrough strategy).
     /// The `@CodableBy` macro expands  the more convenient `.pass` token to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func passthrough<T: CommonEncodable & CommonDecodable>() -> PassthroughCodingStrategy<T> where Self == PassthroughCodingStrategy<T> {
         .init()
     }
 
     /// Encode/decode a value as a string using `LosslessStringConvertible`.
     /// The `@CodableBy` macro expands  the more convenient `.losslessStringConversion` token to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func losslessStringConversion<T: LosslessStringConvertible>() -> LosslessStringCodingStrategy<T> where Self == LosslessStringCodingStrategy<T> {
         .init()
     }
@@ -279,30 +298,35 @@ extension CommonCodingStrategy {
 extension CommonEncodingStrategy {
     /// Apply an inner strategy element-wise to an array.
     /// The `@EncodableBy` macro expands `[]` array literal syntax to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func array<S: CommonEncodingStrategy>(_ elementStrategy: S) -> ArrayElementCodingStrategy<S> where Self == ArrayElementCodingStrategy<S> {
         .init(elementStrategy)
     }
 
     /// Encode a sequence of pairs as a dictionary, with separate strategies for keys and values.
     /// The `@EncodableBy` macro expands `[:]` dictionary literal syntax to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryPairsCodingStrategy<K, V> where Self == DictionaryPairsCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Encode/decode a `Dictionary` with separate strategies for keys and values.
     /// The `@EncodableBy` macro expands `[:]` dictionary literal syntax to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryCodingStrategy<K, V> where Self == DictionaryCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Use the value's own `CommonCodable` conformance (the identity/passthrough strategy).
     /// The `@EncodableBy` macro expands  the more convenient `.pass` token to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func passthrough<T: CommonEncodable & CommonDecodable>() -> PassthroughCodingStrategy<T> where Self == PassthroughCodingStrategy<T> {
         .init()
     }
 
     /// Encode/decode a value as a string using `LosslessStringConvertible`.
     /// The `@EncodableBy` macro expands  the more convenient `.losslessStringConversion` token to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func losslessStringConversion<T: LosslessStringConvertible>() -> LosslessStringCodingStrategy<T> where Self == LosslessStringCodingStrategy<T> {
         .init()
     }
@@ -312,30 +336,35 @@ extension CommonEncodingStrategy {
 extension CommonDecodingStrategy {
     /// Apply an inner strategy element-wise to an array.
     /// The `@DecodableBy` macro expands `[]` array literal syntax to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func array<S: CommonEncodingStrategy>(_ elementStrategy: S) -> ArrayElementCodingStrategy<S> where Self == ArrayElementCodingStrategy<S> {
         .init(elementStrategy)
     }
 
     /// Encode a sequence of pairs as a dictionary, with separate strategies for keys and values.
     /// The `@DecodableBy` macro expands `[:]` dictionary literal syntax to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryPairsCodingStrategy<K, V> where Self == DictionaryPairsCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Encode/decode a `Dictionary` with separate strategies for keys and values.
     /// The `@DecodableBy` macro expands `[:]` dictionary literal syntax to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryCodingStrategy<K, V> where Self == DictionaryCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Use the value's own `CommonCodable` conformance (the identity/passthrough strategy).
     /// The `@DecodableBy` macro expands  the more convenient `.pass` token to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func passthrough<T: CommonEncodable & CommonDecodable>() -> PassthroughCodingStrategy<T> where Self == PassthroughCodingStrategy<T> {
         .init()
     }
 
     /// Encode/decode a value as a string using `LosslessStringConvertible`.
     /// The `@DecodableBy` macro expands  the more convenient `.losslessStringConversion` token to this strategy.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func losslessStringConversion<T: LosslessStringConvertible>() -> LosslessStringCodingStrategy<T> where Self == LosslessStringCodingStrategy<T> {
         .init()
     }
@@ -346,26 +375,31 @@ extension CommonDecodingStrategy {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONCodingStrategy {
     /// Apply an inner strategy element-wise to an array.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func array<S: CommonCodingStrategy>(_ elementStrategy: S) -> ArrayElementCodingStrategy<S> where Self == ArrayElementCodingStrategy<S> {
         .init(elementStrategy)
     }
 
     /// Encode a sequence of pairs as a dictionary, with separate strategies for keys and values.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryPairsCodingStrategy<K, V> where Self == DictionaryPairsCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Encode/decode a `Dictionary` with separate strategies for keys and values.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryCodingStrategy<K, V> where Self == DictionaryCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Use the value's own `CommonCodable` conformance (the identity/passthrough strategy).
+    @_alwaysEmitIntoClient @inline(__always)
     public static func passthrough<T: CommonEncodable & CommonDecodable>() -> PassthroughCodingStrategy<T> where Self == PassthroughCodingStrategy<T> {
         .init()
     }
 
     /// Encode/decode a value as a string using `LosslessStringConvertible`.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func losslessStringConversion<T: LosslessStringConvertible>() -> LosslessStringCodingStrategy<T> where Self == LosslessStringCodingStrategy<T> {
         .init()
     }
@@ -374,26 +408,31 @@ extension JSONCodingStrategy {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONEncodingStrategy {
     /// Apply an inner strategy element-wise to an array.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func array<S: CommonCodingStrategy>(_ elementStrategy: S) -> ArrayElementCodingStrategy<S> where Self == ArrayElementCodingStrategy<S> {
         .init(elementStrategy)
     }
 
     /// Encode a sequence of pairs as a dictionary, with separate strategies for keys and values.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryPairsCodingStrategy<K, V> where Self == DictionaryPairsCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Encode/decode a `Dictionary` with separate strategies for keys and values.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryCodingStrategy<K, V> where Self == DictionaryCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Use the value's own `CommonCodable` conformance (the identity/passthrough strategy).
+    @_alwaysEmitIntoClient @inline(__always)
     public static func passthrough<T: CommonEncodable & CommonDecodable>() -> PassthroughCodingStrategy<T> where Self == PassthroughCodingStrategy<T> {
         .init()
     }
 
     /// Encode/decode a value as a string using `LosslessStringConvertible`.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func losslessStringConversion<T: LosslessStringConvertible>() -> LosslessStringCodingStrategy<T> where Self == LosslessStringCodingStrategy<T> {
         .init()
     }
@@ -402,26 +441,31 @@ extension JSONEncodingStrategy {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDecodingStrategy {
     /// Apply an inner strategy element-wise to an array.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func array<S: CommonCodingStrategy>(_ elementStrategy: S) -> ArrayElementCodingStrategy<S> where Self == ArrayElementCodingStrategy<S> {
         .init(elementStrategy)
     }
 
     /// Encode a sequence of pairs as a dictionary, with separate strategies for keys and values.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryPairsCodingStrategy<K, V> where Self == DictionaryPairsCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Encode/decode a `Dictionary` with separate strategies for keys and values.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func dictionary<K: CommonCodingStrategy, V: CommonCodingStrategy>(key: K, value: V) -> DictionaryCodingStrategy<K, V> where Self == DictionaryCodingStrategy<K, V>, K.Value: Hashable & Copyable, V.Value: Copyable {
         .init(key: key, value: value)
     }
 
     /// Use the value's own `CommonCodable` conformance (the identity/passthrough strategy).
+    @_alwaysEmitIntoClient @inline(__always)
     public static func passthrough<T: CommonEncodable & CommonDecodable>() -> PassthroughCodingStrategy<T> where Self == PassthroughCodingStrategy<T> {
         .init()
     }
 
     /// Encode/decode a value as a string using `LosslessStringConvertible`.
+    @_alwaysEmitIntoClient @inline(__always)
     public static func losslessStringConversion<T: LosslessStringConvertible>() -> LosslessStringCodingStrategy<T> where Self == LosslessStringCodingStrategy<T> {
         .init()
     }
