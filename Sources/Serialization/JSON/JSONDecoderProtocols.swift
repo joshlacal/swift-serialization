@@ -692,15 +692,9 @@ extension Range: JSONDecodable where Bound: JSONDecodable {
     @_optimize(size)
     public static func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> Range {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-            let lowerBound = try arrayDecoder.decodeRequiredNext(Bound.self)
-            let upperBound = try arrayDecoder.decodeRequiredNext(Bound.self)
-            
-            guard lowerBound <= upperBound else {
-                throw CodingError.dataCorrupted(
-                  debugDescription: "Cannot initialize \(Range.self) with a lowerBound (\(lowerBound)) greater than upperBound (\(upperBound))"
-                )
+            try _decodeRangeFromArray(&arrayDecoder) { d throws(CodingError.Decoding) in
+                try d.decodeNext(Bound.self)
             }
-            return self.init(uncheckedBounds: (lower: lowerBound, upper: upperBound))
         }
     }
 }
@@ -710,8 +704,9 @@ extension PartialRangeUpTo: JSONDecodable where Bound: JSONDecodable {
     @_optimize(size)
     public static func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> PartialRangeUpTo {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-            let upperBound = try arrayDecoder.decodeRequiredNext(Bound.self)
-            return .init(upperBound)
+            try _decodePartialRangeUpToFromArray(&arrayDecoder) { d throws(CodingError.Decoding) in
+                try d.decodeNext(Bound.self)
+            }
         }
     }
 }

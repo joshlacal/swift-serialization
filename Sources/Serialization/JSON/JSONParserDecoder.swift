@@ -267,7 +267,9 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                             DecodingFieldUTF8SpanRawByteEquivalanceComparator(span).matchesSpan(keySpan)
                         }
                     case .string(let str, _):
-                        matches = str == key.string.description
+                        matches = key.string.withUTF8SpanForCodable { keySpan in
+                            DecodingFieldUTF8SpanRawByteEquivalanceComparator(str.utf8Span).matchesSpan(keySpan)
+                        }
                     }
                 }
             } else {
@@ -618,6 +620,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         ///   were skipped here. Callers must not treat a successful `peekField` as proof
         ///   that the object is well-formed.
         @inlinable
+        @_optimize(size)
         @_lifetime(self: copy self)
         public mutating func peekField<T: ~Copyable>(
             key: StaticString,
@@ -674,7 +677,9 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                                     return DecodingFieldUTF8SpanRawByteEquivalanceComparator._rawBytesEqual(key.utf8Start, base, count: keyLen)
                                 }
                             case .string(let s, _):
-                                matched = (s == key.description)
+                                matched = key.withUTF8SpanForCodable { keySpan in
+                                    DecodingFieldUTF8SpanRawByteEquivalanceComparator(s.utf8Span).matchesSpan(keySpan)
+                                }
                             }
                         }
                     }
@@ -686,7 +691,9 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                             DecodingFieldUTF8SpanRawByteEquivalanceComparator(span).matchesSpan(keySpan)
                         }
                     case .string(let s, _):
-                        matched = (s == key.description)
+                        matched = key.withUTF8SpanForCodable { keySpan in
+                            DecodingFieldUTF8SpanRawByteEquivalanceComparator(s.utf8Span).matchesSpan(keySpan)
+                        }
                     }
                 }
                 let rawKeyEnd = innerParser.state.reader.readOffset &- 1
@@ -804,7 +811,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             case .span(let span):
                 return key ~= DecodingFieldUTF8SpanRawByteEquivalanceComparator(span)
             case .string(let string, _):
-                return key.description == string
+                return key ~= DecodingFieldUTF8SpanRawByteEquivalanceComparator(string.utf8Span)
             }
         }
     }
@@ -1003,6 +1010,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     /// Phase 1: Parses the outer `{`, reads the case name key, and calls `caseDecoder`.
     /// Phase 2: Parses the `:`, then calls `valueDecoder` with a struct decoder for the
     /// associated values (which may be empty `{}`).
+    @_optimize(size)
     @_lifetime(self: copy self)
     public mutating func decodeEnumCase<T: ~Copyable>(
         _ caseDecoder: (inout FieldDecoder) throws(CodingError.Decoding) -> Void,
@@ -1388,6 +1396,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         return result
     }
 
+    #if !hasFeature(Embedded)
     @inline(never)
     @_optimize(size)
     private static func _appendTrivialStaging<T>(
@@ -1534,8 +1543,169 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @usableFromInline
     @_lifetime(self: copy self)
     internal mutating func _decodeUInt8Array(sizeHint: Int) throws(CodingError.Decoding) -> [UInt8] {
-        try _decodeTrivialArray(UInt8.self, sizeHint: sizeHint) { state, firstByte throws(CodingError.Decoding) in
-            try state.decodeUInt8(firstByte: firstByte)
+        #if _endian(little)
+        let fastStart = state.reader.readOffset
+        if _fastPath((state.reader.endOffset &- fastStart) >= 2 && state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: fastStart, as: UInt16.self) == 0x5D5B) {
+            if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+                try state._throwTooManyNestedContainersAtLocation()
+            }
+            state.reader.readOffset = fastStart &+ 2
+            return []
+        }
+        #endif
+        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            try state._throwTooManyNestedContainersAtLocation()
+        }
+        state.depth += 1
+        defer { state.depth -= 1 }
+
+        let savedParent = state.currentTopCodingPathNode
+        var arrayNode: InlineArray = [
+            CodingPathNode.newArrayNode(withParent: savedParent)
+        ]
+        var nodeSpan = arrayNode.mutableSpan
+        let nodePtr = nodeSpan.withUnsafeMutableBufferPointer { $0.baseAddress! }
+        state.currentTopCodingPathNode = nodePtr
+        defer {
+            withExtendedLifetime(nodeSpan) {
+                state.currentTopCodingPathNode = savedParent
+            }
+        }
+
+        try parseArrayBeginningDecoding()
+        var firstByte = try state.consumeWhitespaceAndPeekDecoding()
+        if firstByte == ._closebracket {
+            state.reader.moveReaderIndex(forwardBy: 1)
+            return []
+        }
+
+        let end = state.reader.endOffset
+        return try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 64) { staging throws(CodingError.Decoding) -> [UInt8] in
+            let base = staging.baseAddress!
+            var staged = 0
+            var elemIdx = 0
+            var result = [UInt8]()
+            var pos = state.reader.readOffset
+
+            do throws(CodingError.Decoding) {
+                while true {
+                    // Register-resident 1–3 digit compact `,`-separated UInt8 fast path:
+                    // zero memory traffic to `state.reader.readOffset` or `nodePtr` per byte.
+                    let d0 = firstByte &- 48
+                    if _fastPath(d0 < 10 && pos &+ 2 < end) {
+                        let b1 = state.reader.bytes._loadByteUnchecked(pos &+ 1)
+                        if _fastPath(b1 == ._comma) {
+                            let next = state.reader.bytes._loadByteUnchecked(pos &+ 2)
+                            if _fastPath(next > ._space && next != ._closebracket) {
+                                staging.initializeElement(at: staged, to: d0)
+                                staged &+= 1
+                                if _slowPath(staged == 64) {
+                                    Self._appendTrivialStaging(base, count: 64, into: &result, sizeHint: sizeHint)
+                                    staged = 0
+                                }
+                                pos &+= 2
+                                firstByte = next
+                                elemIdx &+= 1
+                                continue
+                            }
+                        } else if d0 > 0 {
+                            let d1 = b1 &- 48
+                            if d1 < 10 && pos &+ 3 < end {
+                                let b2 = state.reader.bytes._loadByteUnchecked(pos &+ 2)
+                                if b2 == ._comma {
+                                    let next = state.reader.bytes._loadByteUnchecked(pos &+ 3)
+                                    if _fastPath(next > ._space && next != ._closebracket) {
+                                        staging.initializeElement(at: staged, to: UInt8(truncatingIfNeeded: Int(d0) &* 10 &+ Int(d1)))
+                                        staged &+= 1
+                                        if _slowPath(staged == 64) {
+                                            Self._appendTrivialStaging(base, count: 64, into: &result, sizeHint: sizeHint)
+                                            staged = 0
+                                        }
+                                        pos &+= 3
+                                        firstByte = next
+                                        elemIdx &+= 1
+                                        continue
+                                    }
+                                } else {
+                                    let d2 = b2 &- 48
+                                    if d2 < 10 && pos &+ 4 < end && state.reader.bytes._loadByteUnchecked(pos &+ 3) == ._comma {
+                                        let acc = (Int(d0) &* 10 &+ Int(d1)) &* 10 &+ Int(d2)
+                                        if acc <= 255 {
+                                            let next = state.reader.bytes._loadByteUnchecked(pos &+ 4)
+                                            if _fastPath(next > ._space && next != ._closebracket) {
+                                                staging.initializeElement(at: staged, to: UInt8(truncatingIfNeeded: acc))
+                                                staged &+= 1
+                                                if _slowPath(staged == 64) {
+                                                    Self._appendTrivialStaging(base, count: 64, into: &result, sizeHint: sizeHint)
+                                                    staged = 0
+                                                }
+                                                pos &+= 4
+                                                firstByte = next
+                                                elemIdx &+= 1
+                                                continue
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    state.reader.readOffset = pos
+                    nodePtr.pointee.setArrayIndex(elemIdx)
+                    let value = try state.decodeUInt8(firstByte: firstByte)
+                    staging.initializeElement(at: staged, to: value)
+                    staged &+= 1
+
+                    if _slowPath(staged == 64) {
+                        Self._appendTrivialStaging(base, count: 64, into: &result, sizeHint: sizeHint)
+                        staged = 0
+                    }
+
+                    let cur = state.reader.readOffset
+                    if _fastPath(cur < end) {
+                        let sep = state.reader.bytes._loadByteUnchecked(cur)
+                        if _fastPath(sep == ._comma) {
+                            let nextPos = cur &+ 1
+                            if _fastPath(nextPos < end) {
+                                let next = state.reader.bytes._loadByteUnchecked(nextPos)
+                                if _fastPath(next > ._space && next != ._closebracket) {
+                                    pos = nextPos
+                                    firstByte = next
+                                    elemIdx &+= 1
+                                    continue
+                                }
+                            }
+                        } else if sep == ._closebracket {
+                            state.reader.readOffset = cur &+ 1
+                            break
+                        }
+                    }
+
+                    guard let nextByte = try state._advanceArrayAfterElementDecoding() else {
+                        break
+                    }
+                    pos = state.reader.readOffset
+                    firstByte = nextByte
+                    elemIdx &+= 1
+                }
+            } catch {
+                try state._rethrowWithCodingPath(error)
+            }
+
+            if !result.isEmpty {
+                if staged > 0 {
+                    Self._appendTrivialStaging(base, count: staged, into: &result, sizeHint: sizeHint)
+                }
+                return result
+            }
+
+            return Array<UInt8>(unsafeUninitializedCapacity: staged) { dst, initializedCount in
+                if let d = dst.baseAddress {
+                    d.initialize(from: base, count: staged)
+                }
+                initializedCount = staged
+            }
         }
     }
 
@@ -1666,6 +1836,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
 
         return result
     }
+    #endif
 
     // MARK: - Direct InlineArray Decoders (zero ArrayDecoder / closure overhead)
 
@@ -1707,6 +1878,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
     }
 
+    #if !hasFeature(Embedded)
     /// Straight-line register-returning decoder for 2-element `[Double, Double]` InlineArrays
     /// (e.g. GeoJSON coordinates) — zero ArrayDecoder, zero OutputSpan loop, zero closures.
     @usableFromInline
@@ -1904,8 +2076,128 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @usableFromInline
     @_lifetime(self: copy self)
     internal mutating func _decodeFixedUInt8Elements(into dst: UnsafeMutablePointer<UInt8>, count: Int) throws(CodingError.Decoding) {
-        try _decodeFixedTrivialElements(into: dst, count: count) { state, firstByte throws(CodingError.Decoding) in
-            try state.decodeUInt8(firstByte: firstByte)
+        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            try state._throwTooManyNestedContainersAtLocation()
+        }
+        state.depth += 1
+        defer { state.depth -= 1 }
+
+        let savedParent = state.currentTopCodingPathNode
+        var arrayNode: InlineArray = [
+            CodingPathNode.newArrayNode(withParent: savedParent)
+        ]
+        var nodeSpan = arrayNode.mutableSpan
+        let nodePtr = nodeSpan.withUnsafeMutableBufferPointer { $0.baseAddress! }
+        state.currentTopCodingPathNode = nodePtr
+        defer {
+            withExtendedLifetime(nodeSpan) {
+                state.currentTopCodingPathNode = savedParent
+            }
+        }
+
+        try parseArrayBeginningDecoding()
+        var firstByte = try state.consumeWhitespaceAndPeekDecoding()
+        if _slowPath(firstByte == ._closebracket) {
+            state.reader.moveReaderIndex(forwardBy: 1)
+            do throws(CodingError.Decoding) {
+                try _throwInlineArrayTooFewElements(expected: count, actual: 0)
+            } catch {
+                try state._rethrowWithCodingPath(error)
+            }
+        }
+
+        let end = state.reader.endOffset
+        let lastIdx = count &- 1
+        do throws(CodingError.Decoding) {
+            var idx = 0
+            var pos = state.reader.readOffset
+            while true {
+                // Register-resident 1–3 digit compact `,`-separated UInt8 fast loop:
+                // eliminates store-to-load stalls on `state.reader.readOffset` and `nodePtr`.
+                if _fastPath(idx < lastIdx) {
+                    let d0 = firstByte &- 48
+                    if _fastPath(d0 < 10 && pos &+ 2 < end) {
+                        let b1 = state.reader.bytes._loadByteUnchecked(pos &+ 1)
+                        if _fastPath(b1 == ._comma) {
+                            let next = state.reader.bytes._loadByteUnchecked(pos &+ 2)
+                            if _fastPath(next > ._space && next != ._closebracket) {
+                                dst.advanced(by: idx).initialize(to: d0)
+                                pos &+= 2
+                                firstByte = next
+                                idx &+= 1
+                                continue
+                            }
+                        } else if d0 > 0 {
+                            let d1 = b1 &- 48
+                            if d1 < 10 && pos &+ 3 < end {
+                                let b2 = state.reader.bytes._loadByteUnchecked(pos &+ 2)
+                                if b2 == ._comma {
+                                    let next = state.reader.bytes._loadByteUnchecked(pos &+ 3)
+                                    if _fastPath(next > ._space && next != ._closebracket) {
+                                        dst.advanced(by: idx).initialize(to: UInt8(truncatingIfNeeded: Int(d0) &* 10 &+ Int(d1)))
+                                        pos &+= 3
+                                        firstByte = next
+                                        idx &+= 1
+                                        continue
+                                    }
+                                } else {
+                                    let d2 = b2 &- 48
+                                    if d2 < 10 && pos &+ 4 < end && state.reader.bytes._loadByteUnchecked(pos &+ 3) == ._comma {
+                                        let acc = (Int(d0) &* 10 &+ Int(d1)) &* 10 &+ Int(d2)
+                                        if acc <= 255 {
+                                            let next = state.reader.bytes._loadByteUnchecked(pos &+ 4)
+                                            if _fastPath(next > ._space && next != ._closebracket) {
+                                                dst.advanced(by: idx).initialize(to: UInt8(truncatingIfNeeded: acc))
+                                                pos &+= 4
+                                                firstByte = next
+                                                idx &+= 1
+                                                continue
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                state.reader.readOffset = pos
+                nodePtr.pointee.setArrayIndex(idx)
+                let val = try state.decodeUInt8(firstByte: firstByte)
+                dst.advanced(by: idx).initialize(to: val)
+
+                let cur = state.reader.readOffset
+                if _fastPath(idx < lastIdx) {
+                    if _fastPath(cur &+ 1 < end && state.reader.bytes._loadByteUnchecked(cur) == ._comma) {
+                        let next = state.reader.bytes._loadByteUnchecked(cur &+ 1)
+                        if _fastPath(next > ._space && next != ._closebracket) {
+                            pos = cur &+ 1
+                            firstByte = next
+                            idx &+= 1
+                            continue
+                        }
+                    }
+                    guard let nextByte = try state._advanceArrayAfterElementDecoding() else {
+                        nodePtr.pointee.setArrayIndex(-1)
+                        try _throwInlineArrayTooFewElements(expected: count, actual: idx &+ 1)
+                    }
+                    pos = state.reader.readOffset
+                    firstByte = nextByte
+                    idx &+= 1
+                } else {
+                    if _fastPath(cur < end && state.reader.bytes._loadByteUnchecked(cur) == ._closebracket) {
+                        state.reader.readOffset = cur &+ 1
+                        return
+                    }
+                    if try state._advanceArrayAfterElementDecoding() != nil {
+                        nodePtr.pointee.setArrayIndex(count)
+                        try _throwInlineArrayTooManyElements(expected: count)
+                    }
+                    return
+                }
+            }
+        } catch {
+            try state._rethrowWithCodingPath(error)
         }
     }
 
@@ -1944,6 +2236,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             try state._throwNumberNotRepresentable(from: start, to: state.reader.readOffset)
         }
     }
+    #endif
 
     @inlinable
     @_lifetime(self: copy self)
@@ -2394,6 +2687,7 @@ extension JSONParserDecoder {
     }
 
     @inlinable
+    @_optimize(size)
     @_lifetime(self: copy self)
     public mutating func decodeAny<V: JSONDecodingVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V) throws(CodingError.Decoding) -> V.DecodedValue {
         if midContainer {
@@ -2430,6 +2724,7 @@ extension JSONParserDecoder {
         }
     }
     
+    @_optimize(size)
     @_lifetime(self: copy self)
     public mutating func decodeJSONPrimitive() throws(CodingError.Decoding) -> JSONPrimitive {
         if midContainer {
@@ -2455,6 +2750,7 @@ extension JSONParserDecoder {
     }
     
     @inlinable
+    @_optimize(size)
     @_lifetime(self: copy self)
     public mutating func withRawJSONBytes<T: ~Copyable>(
         _ body: (Span<UInt8>) throws(CodingError.Decoding) -> T
@@ -2494,6 +2790,7 @@ extension JSONParserDecoder {
     }
 
     @inlinable
+    @_optimize(size)
     @_lifetime(self: copy self)
     public mutating func tryDecode<T: ~Copyable>(
         _ closure: (inout Self) throws(CodingError.Decoding) -> T
@@ -2521,6 +2818,7 @@ extension JSONParserDecoder {
 
 #if !hasFeature(Embedded)
     @_disfavoredOverload
+    @_optimize(size)
     @_lifetime(self: copy self)
     public mutating func decode<T: Decodable>(_ t: T.Type) throws(CodingError.Decoding) -> T {
         // First decode into a JSONPrimitive
@@ -2552,6 +2850,7 @@ extension JSONParserDecoder {
     private struct JSONElementVisitor: JSONDecodingVisitor {
         typealias DecodedValue = JSONPrimitive
 
+        @_optimize(size)
         func visit(decoder: inout some JSONArrayDecoder & ~Escapable) throws(CodingError.Decoding) -> JSONPrimitive {
             var array = [JSONPrimitive]()
             try decoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
@@ -2561,6 +2860,7 @@ extension JSONParserDecoder {
             return .array(array)
         }
         
+        @_optimize(size)
         func visit(decoder: inout some JSONDictionaryDecoder & ~Escapable) throws(CodingError.Decoding) -> JSONPrimitive {
             var elements = [(key: String, value: JSONPrimitive)]()
             try decoder.decodeEachKeyAndValue { key, valueDecoder throws(CodingError.Decoding) in
@@ -2571,26 +2871,32 @@ extension JSONParserDecoder {
         
         var prefersArbitraryPrecisionNumbers: Bool { true }
         
+        @_optimize(size)
         func visitArbitraryPrecisionNumber(_ span: UTF8Span) throws(CodingError.Decoding) -> JSONPrimitive {
             .number(.init(extendedPrecisionRepresentation: String(copying: span)))
         }
         
+        @_optimize(size)
         func visitArbitraryPrecisionNumber(_ string: String) throws(CodingError.Decoding) -> JSONPrimitive {
             .number(.init(extendedPrecisionRepresentation: string))
         }
         
+        @_optimize(size)
         func visitNone() throws(CodingError.Decoding) -> JSONPrimitive {
             .null
         }
         
+        @_optimize(size)
         func visit(_ bool: Bool) throws(CodingError.Decoding) -> JSONPrimitive {
             .bool(bool)
         }
         
+        @_optimize(size)
         func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> DecodedValue {
             return .string(String(copying: buffer))
         }
         
+        @_optimize(size)
         func visitString(_ string: String) throws(CodingError.Decoding) -> DecodedValue {
             .string(string)
         }
@@ -2676,10 +2982,28 @@ extension JSONParserDecoder {
             return components
         }
 
+        @inline(never)
+        @_optimize(size)
+        private static func _stringFromRawKeyBuffer(_ buffer: UnsafeRawBufferPointer) -> String {
+            guard let base = buffer.baseAddress, !buffer.isEmpty else {
+                return ""
+            }
+            let span = Span<UInt8>(_unsafeStart: base.assumingMemoryBound(to: UInt8.self), count: buffer.count)
+            if let valid = try? UTF8Span(validating: span) {
+                return String(copying: valid)
+            }
+            var ascii = [UInt8]()
+            ascii.reserveCapacity(buffer.count)
+            for b in buffer {
+                ascii.append(b < 0x80 ? b : UInt8(ascii: "?"))
+            }
+            return String(copying: UTF8Span(unchecked: ascii.span, isKnownASCII: true))
+        }
+
         @_optimize(size)
         static func decodedDictionaryKey(_ buffer: UnsafeRawBufferPointer) -> String {
             guard buffer.contains(._backslash) else {
-                return String(decoding: buffer, as: UTF8.self)
+                return _stringFromRawKeyBuffer(buffer)
             }
 
             // The stored contents exclude the closing quote required by the string parser.
@@ -2695,7 +3019,7 @@ extension JSONParserDecoder {
             } catch {
                 // Optimized field matching can bypass validation. Preserve its raw diagnostic key on failure.
             }
-            return String(decoding: buffer, as: UTF8.self)
+            return _stringFromRawKeyBuffer(buffer)
         }
         
         @usableFromInline
@@ -2785,11 +3109,13 @@ extension JSONParserDecoder: CommonDecoder {
         var first = true
         var foundCloseBracket = false
 
+        @_optimize(size)
         @_lifetime(copy incomingState)
         init(state incomingState: ParserState) {
             state = incomingState
         }
         
+        @_optimize(size)
         @_lifetime(self: copy self)
         mutating func finish() throws(CodingError.Decoding) {
             // If the visitor stopped early, drain (and validate) the remaining elements so
@@ -2801,6 +3127,7 @@ extension JSONParserDecoder: CommonDecoder {
             state.reader.moveReaderIndex(forwardBy: 1) // Consume close bracket.
         }
         
+        @_optimize(size)
         @_lifetime(self: copy self)
         mutating func next() throws(CodingError.Decoding) -> UInt8? {
             do throws(JSONError) {
@@ -2837,11 +3164,13 @@ extension JSONParserDecoder: CommonDecoder {
         var bytes: RawSpan
         var offset: Int = 0
 
+        @_optimize(size)
         @_lifetime(copy bytes)
         init(bytes: RawSpan) {
             self.bytes = bytes
         }
 
+        @_optimize(size)
         mutating func nextByte() throws(JSONError) -> UInt8? {
             guard offset < bytes.byteCount else { return nil }
             let byte = bytes._loadByteUnchecked(offset)
@@ -2849,20 +3178,24 @@ extension JSONParserDecoder: CommonDecoder {
             return byte
         }
 
+        @_optimize(size)
         mutating func finish() throws(JSONError) {}
     }
 
     struct JSONStringByteIterator: JSONByteIterator {
         var iterator: String.UTF8View.Iterator
 
+        @_optimize(size)
         init(string: String) {
             self.iterator = string.utf8.makeIterator()
         }
 
+        @_optimize(size)
         mutating func nextByte() throws(JSONError) -> UInt8? {
             self.iterator.next()
         }
 
+        @_optimize(size)
         mutating func finish() throws(JSONError) {}
     }
 

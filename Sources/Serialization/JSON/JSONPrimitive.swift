@@ -185,6 +185,7 @@ public enum JSONPrimitive {
         /// The exact number text, as it appeared in the source document (or as it was constructed).
         ///
         /// NOTE: Open API question: rename to `full(Available)PrecisionRepresentation`?
+        @_optimize(size)
         public var extendedPrecisionRepresentation: String {
             string
         }
@@ -192,6 +193,7 @@ public enum JSONPrimitive {
         /// Whether the text starts with `-` (true for `-0` as well).
         ///
         /// NOTE: Open API question: make this public?
+        @_optimize(size)
         var isNegative: Bool {
             guard let first = self.string.utf8.first else {
                 return false
@@ -285,6 +287,7 @@ extension JSONPrimitive: Equatable {
 extension JSONPrimitive {
     /// A short description of the kind of value, for type-mismatch diagnostics
     /// (e.g. "Expected to decode Int but found a string instead.").
+    @_optimize(size)
     var debugDataTypeDescription: String {
         switch self {
         case .string: "a string"
@@ -363,6 +366,7 @@ extension JSONPrimitive: AdaptableDecodableValue {
         }
     }
 
+    @_optimize(size)
     public func decodeNil(context: AdaptorDecodableValueContext<JSONPrimitive>) -> Bool {
         guard case .null = self else {
             return false
@@ -370,6 +374,7 @@ extension JSONPrimitive: AdaptableDecodableValue {
         return true
     }
 
+    @_optimize(size)
     public func decode(_ type: Bool.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Bool {
         guard case let .bool(value) = self else {
             throw typeMismatch(type, context: context)
@@ -377,6 +382,7 @@ extension JSONPrimitive: AdaptableDecodableValue {
         return value
     }
 
+    @_optimize(size)
     public func decode(_ type: String.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> String {
         guard case let .string(value) = self else {
             throw typeMismatch(type, context: context)
@@ -384,21 +390,22 @@ extension JSONPrimitive: AdaptableDecodableValue {
         return value
     }
 
-    public func decode(_ type: Double.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Double { try decodeFloatingPoint(type, context: context) }
-    public func decode(_ type: Float.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Float { try decodeFloatingPoint(type, context: context) }
-    public func decode(_ type: Int.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int { try decodeInteger(type, context: context) }
-    public func decode(_ type: Int8.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int8 { try decodeInteger(type, context: context) }
-    public func decode(_ type: Int16.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int16 { try decodeInteger(type, context: context) }
-    public func decode(_ type: Int32.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int32 { try decodeInteger(type, context: context) }
-    public func decode(_ type: Int64.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int64 { try decodeInteger(type, context: context) }
-    public func decode(_ type: Int128.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int128 { try decodeInteger(type, context: context) }
-    public func decode(_ type: UInt.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt { try decodeInteger(type, context: context) }
-    public func decode(_ type: UInt8.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt8 { try decodeInteger(type, context: context) }
-    public func decode(_ type: UInt16.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt16 { try decodeInteger(type, context: context) }
-    public func decode(_ type: UInt32.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt32 { try decodeInteger(type, context: context) }
-    public func decode(_ type: UInt64.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt64 { try decodeInteger(type, context: context) }
-    public func decode(_ type: UInt128.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt128 { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: Double.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Double { try decodeFloatingPoint(type, context: context) }
+    @_optimize(size) public func decode(_ type: Float.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Float { try decodeFloatingPoint(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int8.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int8 { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int16.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int16 { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int32.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int32 { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int64.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int64 { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int128.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> Int128 { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt8.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt8 { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt16.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt16 { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt32.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt32 { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt64.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt64 { try decodeInteger(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt128.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> UInt128 { try decodeInteger(type, context: context) }
 
+    @_optimize(size)
     public func decode<T>(_ type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> T where T : Decodable {
         return try context.withDecoder(for: self) {
             try type.init(from: $0)
@@ -430,8 +437,8 @@ extension JSONPrimitive: AdaptorEncodableValue {
         public let options: NewJSONEncoder.Options
     }
     
-    public init(_ value: Bool, context: AdaptorEncodableValueContext<Self>) { self = .bool(value) }
-    public init(_ value: String, context: AdaptorEncodableValueContext<Self>) { self = .string(value) }
+    @_optimize(size) public init(_ value: Bool, context: AdaptorEncodableValueContext<Self>) { self = .bool(value) }
+    @_optimize(size) public init(_ value: String, context: AdaptorEncodableValueContext<Self>) { self = .string(value) }
     // Swift's shortest round-trip `description` of a finite value is valid JSON number text once a
     // trailing `.0` is dropped (e.g. `1e-05`, `1e+20`, `-0`); non-finite values are routed through
     // the non-conforming float strategy first.
@@ -458,31 +465,44 @@ extension JSONPrimitive: AdaptorEncodableValue {
             self = Self._stripTrailingDotZero(value.description)
         }
     }
+    @inline(never)
     @_optimize(size)
-    public init(_ value: Double, context: AdaptorEncodableValueContext<Self>) throws { try self.init(floatingPoint: value, context: context) }
+    private init(_signed64 value: Int64) {
+        self = .number(.init(extendedPrecisionRepresentation: value.description))
+    }
+
+    @inline(never)
     @_optimize(size)
-    public init(_ value: Float, context: AdaptorEncodableValueContext<Self>) throws { try self.init(floatingPoint: value, context: context) }
-    public init(_ value: Int, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
-    public init(_ value: Int8, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
-    public init(_ value: Int16, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
-    public init(_ value: Int32, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
-    public init(_ value: Int64, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
-    public init(_ value: Int128, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
-    public init(_ value: UInt, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
-    public init(_ value: UInt8, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
-    public init(_ value: UInt16, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
-    public init(_ value: UInt32, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
-    public init(_ value: UInt64, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
-    public init(_ value: UInt128, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
+    private init(_unsigned64 value: UInt64) {
+        self = .number(.init(extendedPrecisionRepresentation: value.description))
+    }
+
+    @_optimize(size) public init(_ value: Double, context: AdaptorEncodableValueContext<Self>) throws { try self.init(floatingPoint: value, context: context) }
+    @_optimize(size) public init(_ value: Float, context: AdaptorEncodableValueContext<Self>) throws { try self.init(floatingPoint: value, context: context) }
+    @_optimize(size) public init(_ value: Int, context: AdaptorEncodableValueContext<Self>) { self.init(_signed64: Int64(value)) }
+    @_optimize(size) public init(_ value: Int8, context: AdaptorEncodableValueContext<Self>) { self.init(_signed64: Int64(value)) }
+    @_optimize(size) public init(_ value: Int16, context: AdaptorEncodableValueContext<Self>) { self.init(_signed64: Int64(value)) }
+    @_optimize(size) public init(_ value: Int32, context: AdaptorEncodableValueContext<Self>) { self.init(_signed64: Int64(value)) }
+    @_optimize(size) public init(_ value: Int64, context: AdaptorEncodableValueContext<Self>) { self.init(_signed64: value) }
+    @_optimize(size) public init(_ value: Int128, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
+    @_optimize(size) public init(_ value: UInt, context: AdaptorEncodableValueContext<Self>) { self.init(_unsigned64: UInt64(value)) }
+    @_optimize(size) public init(_ value: UInt8, context: AdaptorEncodableValueContext<Self>) { self.init(_unsigned64: UInt64(value)) }
+    @_optimize(size) public init(_ value: UInt16, context: AdaptorEncodableValueContext<Self>) { self.init(_unsigned64: UInt64(value)) }
+    @_optimize(size) public init(_ value: UInt32, context: AdaptorEncodableValueContext<Self>) { self.init(_unsigned64: UInt64(value)) }
+    @_optimize(size) public init(_ value: UInt64, context: AdaptorEncodableValueContext<Self>) { self.init(_unsigned64: value) }
+    @_optimize(size) public init(_ value: UInt128, context: AdaptorEncodableValueContext<Self>) { self = .number(.init(extendedPrecisionRepresentation: value.description)) }
     
+    @_optimize(size)
     public init(_ array: [JSONPrimitive]) {
         self = .array(array)
     }
     
+    @_optimize(size)
     public init(_ dict: [String : JSONPrimitive]) {
         self = .dictionary(Array(dict))
     }
     
+    @_optimize(size)
     public init<T: Encodable>(from value: T, context: AdaptorEncodableValueContext<Self>) throws {
         self = try context.withEncoder {
             try value.encode(to: $0)
@@ -490,6 +510,7 @@ extension JSONPrimitive: AdaptorEncodableValue {
         }
     }
     
+    @_optimize(size)
     public var array: [JSONPrimitive]? {
         guard case .array(let array) = self else {
             return nil
@@ -497,6 +518,7 @@ extension JSONPrimitive: AdaptorEncodableValue {
         return array
     }
     
+    @_optimize(size)
     public var dictionary: [String : JSONPrimitive]? {
         guard case .dictionary(let elements) = self else {
             return nil

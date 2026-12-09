@@ -14,7 +14,7 @@
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 @usableFromInline
-enum JSONError: Swift.Error, Equatable {
+enum JSONError: Swift.Error {
     @usableFromInline
     typealias SourceLocation = CodingError._Decoding.SourceLocation
     
@@ -41,51 +41,7 @@ enum JSONError: Swift.Error, Equatable {
     @usableFromInline
     @_optimize(size)
     var debugDescription : String {
-        switch self {
-        case .cannotConvertEntireInputDataToUTF8:
-            return "Unable to convert data to a string using the detected encoding. The data may be corrupt."
-        case let .cannotConvertInputStringDataToUTF8(location):
-            return "Unable to convert data to a string around \(location)"
-        case let .unexpectedCharacter(context, ascii, location):
-            if let context {
-                return "Unexpected character '\(String(UnicodeScalar(ascii)))' \(context) around \(location)."
-            } else {
-                return "Unexpected character '\(String(UnicodeScalar(ascii)))' around \(location)."
-            }
-        case .unexpectedEndOfFile:
-            return "Unexpected end of file"
-        case .tooManyNestedArraysOrDictionaries(let location):
-            if let location {
-                return "Too many nested arrays or dictionaries around \(location)."
-            } else {
-                return "Too many nested arrays or dictionaries."
-            }
-        case let .invalidHexDigitSequence(hexSequence, location):
-            return "Invalid hex digit in unicode escape sequence '\(hexSequence)' around \(location)."
-        case let .invalidEscapedNullValue(location):
-            return "Unsupported escaped null around \(location)."
-        case let .invalidSpecialValue(expected, location):
-            return "Invalid \(expected) value around \(location)."
-        case let .unexpectedEscapedCharacter(ascii, location):
-            return "Invalid escape sequence '\(String(UnicodeScalar(ascii)))' around \(location)."
-        case let .unescapedControlCharacterInString(ascii, location):
-            return "Unescaped control character '0x\(String(ascii, radix: 16))' around \(location)."
-        case let .expectedLowSurrogateUTF8SequenceAfterHighSurrogate(location):
-            return "Missing low code point in surrogate pair around \(location)."
-        case let .couldNotCreateUnicodeScalarFromUInt32(location, unicodeScalarValue):
-            return "Invalid unicode scalar value '0x\(String(unicodeScalarValue, radix: 16))' around \(location)."
-        case let .numberWithLeadingZero(location):
-            return "Number with leading zero around \(location)."
-        case let .numberIsNotRepresentableInSwift(parsed):
-            return "Number \(parsed) is not representable in Swift."
-        case .singleFragmentFoundButNotAllowed:
-            return "JSON input did not start with array or object as required by options."
-
-        // JSON5
-
-        case .unterminatedBlockComment:
-            return "Unterminated block comment"
-        }
+        Self.extractJSONErrorInfo(from: self).0
     }
 
     @usableFromInline
@@ -133,6 +89,43 @@ extension JSONError {
     
     @inline(never)
     @_optimize(size)
+    private static func _formatByte(_ ascii: UInt8) -> String {
+        if ascii < 0x80 {
+            let single: InlineArray<1, UInt8> = [ascii]
+            return String(copying: UTF8Span(unchecked: single.span, isKnownASCII: true))
+        }
+        let pair: InlineArray<2, UInt8> = [0xC0 | (ascii &>> 6), 0x80 | (ascii & 0x3F)]
+        return String(copying: UTF8Span(unchecked: pair.span, isKnownASCII: false))
+    }
+
+    @inline(never)
+    @_optimize(size)
+    private static func _formatHex(_ value: UInt32) -> String {
+        let digits: StaticString = "0123456789abcdef"
+        var buf = InlineArray<8, UInt8>(repeating: 0)
+        var v = value
+        var idx = 8
+        repeat {
+            idx &-= 1
+            buf[idx] = digits.utf8Start[Int(v & 0xF)]
+            v &>>= 4
+        } while v != 0
+        return String(copying: UTF8Span(unchecked: buf.span.extracting(idx..<8), isKnownASCII: true))
+    }
+
+    @inline(never)
+    @_optimize(size)
+    private static func _join(_ a: StaticString, _ b: String, _ c: StaticString = "") -> String {
+        var out = String(copying: UTF8Span(unchecked: Span<UInt8>(_unsafeStart: a.utf8Start, count: a.utf8CodeUnitCount), isKnownASCII: true))
+        out.append(b)
+        if c.utf8CodeUnitCount > 0 {
+            out.append(String(copying: UTF8Span(unchecked: Span<UInt8>(_unsafeStart: c.utf8Start, count: c.utf8CodeUnitCount), isKnownASCII: true)))
+        }
+        return out
+    }
+
+    @inline(never)
+    @_optimize(size)
     private static func extractJSONErrorInfo(from jsonError: JSONError) -> (String, CodingError._Decoding.SourceLocation?) {
         switch jsonError {
         case .cannotConvertEntireInputDataToUTF8:
@@ -140,30 +133,33 @@ extension JSONError {
         case .cannotConvertInputStringDataToUTF8(let location):
             return ("Data conversion failure", location)
         case .unexpectedCharacter(let context, let ascii, let location):
-            let desc = "Unexpected character '\(String(UnicodeScalar(ascii)))'" + (context.map { " (\($0))" } ?? "")
+            var desc = _join("Unexpected character '", _formatByte(ascii), "'")
+            if let context {
+                desc.append(_join(" (", context, ")"))
+            }
             return (desc, location)
         case .unexpectedEndOfFile:
             return ("Unexpected end of file", nil)
         case .tooManyNestedArraysOrDictionaries(let location):
             return ("Too many nested containers", location)
         case .invalidHexDigitSequence(let sequence, let location):
-            return ("Invalid hex sequence '\(sequence)'", location)
+            return (_join("Invalid hex sequence '", sequence, "'"), location)
         case .invalidEscapedNullValue(let location):
             return ("Invalid escape sequence (null)", location)
         case .invalidSpecialValue(let expected, let location):
-            return ("Invalid \(expected) value", location)
+            return (_join("Invalid ", expected, " value"), location)
         case .unexpectedEscapedCharacter(let ascii, let location):
-            return ("Invalid escape sequence '\(String(UnicodeScalar(ascii)))'", location)
+            return (_join("Invalid escape sequence '", _formatByte(ascii), "'"), location)
         case .unescapedControlCharacterInString(let ascii, let location):
-            return ("Unescaped control character '0x\(String(ascii, radix: 16))'", location)
+            return (_join("Unescaped control character '0x", _formatHex(UInt32(ascii)), "'"), location)
         case .expectedLowSurrogateUTF8SequenceAfterHighSurrogate(let location):
             return ("Invalid UTF-8 sequence (surrogate pair)", location)
         case .couldNotCreateUnicodeScalarFromUInt32(let location, let value):
-            return ("Invalid unicode scalar value '0x\(String(value, radix: 16))'", location)
+            return (_join("Invalid unicode scalar value '0x", _formatHex(value), "'"), location)
         case .numberWithLeadingZero(let location):
             return ("Invalid number: leading zero", location)
         case .numberIsNotRepresentableInSwift(let parsed):
-            return ("Invalid number: \(parsed)", nil)
+            return (_join("Invalid number: ", parsed), nil)
         case .singleFragmentFoundButNotAllowed:
             return ("Invalid JSON structure (single fragment not allowed)", nil)
         case .unterminatedBlockComment:

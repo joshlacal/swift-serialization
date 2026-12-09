@@ -214,23 +214,47 @@ extension InlineArray: CommonDecodable where Element: CommonDecodable & ~Copyabl
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@inline(never)
+@_optimize(size)
+internal func _decodeRangeFromArray<Bound: Comparable, A: CommonArrayDecoder & ~Escapable>(
+    _ arrayDecoder: inout A,
+    decodeBound: (inout A) throws(CodingError.Decoding) -> Bound?
+) throws(CodingError.Decoding) -> Range<Bound> {
+    guard let lowerBound = try decodeBound(&arrayDecoder) else {
+        throw CodingError.valueNotFound(expectedTypeDescription: "\(Bound.self)", debugDescription: "\(Range<Bound>.self) is missing its lowerBound")
+    }
+    guard let upperBound = try decodeBound(&arrayDecoder) else {
+        throw CodingError.valueNotFound(expectedTypeDescription: "\(Bound.self)", debugDescription: "\(Range<Bound>.self) is missing its upperBound")
+    }
+    guard lowerBound <= upperBound else {
+        throw CodingError.dataCorrupted(
+            debugDescription: "Cannot initialize \(Range<Bound>.self) with a lowerBound (\(lowerBound)) greater than upperBound (\(upperBound))"
+        )
+    }
+    return Range(uncheckedBounds: (lower: lowerBound, upper: upperBound))
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@inline(never)
+@_optimize(size)
+internal func _decodePartialRangeUpToFromArray<Bound: Comparable, A: CommonArrayDecoder & ~Escapable>(
+    _ arrayDecoder: inout A,
+    decodeBound: (inout A) throws(CodingError.Decoding) -> Bound?
+) throws(CodingError.Decoding) -> PartialRangeUpTo<Bound> {
+    guard let upperBound = try decodeBound(&arrayDecoder) else {
+        throw CodingError.valueNotFound(expectedTypeDescription: "\(Bound.self)", debugDescription: "\(PartialRangeUpTo<Bound>.self) is missing its upperBound")
+    }
+    return .init(upperBound)
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Range: CommonDecodable where Bound: CommonDecodable {
     @_optimize(size)
     public static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> Range {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-            guard let lowerBound = try arrayDecoder.decodeNext(Bound.self) else {
-                throw CodingError.valueNotFound(expectedTypeDescription: "\(Bound.self)", debugDescription: "\(Range<Bound>.self) is missing its lowerBound")
+            try _decodeRangeFromArray(&arrayDecoder) { d throws(CodingError.Decoding) in
+                try d.decodeNext(Bound.self)
             }
-            guard let upperBound = try arrayDecoder.decodeNext(Bound.self) else {
-                throw CodingError.valueNotFound(expectedTypeDescription: "\(Bound.self)", debugDescription: "\(Range<Bound>.self) is missing its upperBound")
-            }
-            
-            guard lowerBound <= upperBound else {
-                throw CodingError.dataCorrupted(
-                  debugDescription: "Cannot initialize \(Range.self) with a lowerBound (\(lowerBound)) greater than upperBound (\(upperBound))"
-                )
-            }
-            return self.init(uncheckedBounds: (lower: lowerBound, upper: upperBound))
         }
     }
 }
@@ -240,10 +264,9 @@ extension PartialRangeUpTo: CommonDecodable where Bound: CommonDecodable {
     @_optimize(size)
     public static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> PartialRangeUpTo {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-            guard let upperBound = try arrayDecoder.decodeNext(Bound.self) else {
-                throw CodingError.valueNotFound(expectedTypeDescription: "\(Bound.self)", debugDescription: "\(PartialRangeUpTo<Bound>.self) is missing its upperBound")
+            try _decodePartialRangeUpToFromArray(&arrayDecoder) { d throws(CodingError.Decoding) in
+                try d.decodeNext(Bound.self)
             }
-            return .init(upperBound)
         }
     }
 }

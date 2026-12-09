@@ -972,14 +972,16 @@ extension JSONParserDecoder {
         @_lifetime(self: copy self)
         mutating func _decodeIntegerFromFloat<T: FixedWidthInteger>(_ t: T.Type) throws(CodingError.Decoding) -> T {
             do throws(JSONError) {
+                let numStart = reader.readOffset
                 let double = try reader.parseDouble()
+                let numEnd = reader.readOffset
                 guard let integer = T(exactly: double) else {
-                    throw JSONError.numberIsNotRepresentableInSwift(parsed: String(double))
+                    throw reader._errorNumberNotRepresentable(from: numStart, to: numEnd)
                 }
                 // Double only has 53 bits of significand, so values with magnitude >= 2^53
                 // may have been rounded. Reject them to avoid silently returning wrong integers.
                 if double.magnitude >= Double(sign: .plus, exponent: Double.significandBitCount + 1, significand: 1) {
-                    throw JSONError.numberIsNotRepresentableInSwift(parsed: String(double))
+                    throw reader._errorNumberNotRepresentable(from: numStart, to: numEnd)
                 }
                 return integer
             } catch {
@@ -1262,50 +1264,48 @@ extension JSONParserDecoder {
                 let start = reader.readOffset
                 let end = reader.endOffset
                 var offset = start &+ 1
-                if _slowPath(d0 == 0) {
+                if _fastPath(offset < end) {
+                    let b1 = reader.bytes._loadByteUnchecked(offset)
+                    let d1 = b1 &- 48
+                    if _fastPath(d1 >= 10) {
+                        // Single-digit fast path handles 0...9 identically (including "0").
+                        if _fastPath(b1 != ._dot && (b1 | 0x20) != ._e) {
+                            reader.readOffset = offset
+                            return d0
+                        }
+                        return try _decodeUInt8Slow(firstByte: firstByte)
+                    }
+                    if _slowPath(d0 == 0) {
+                        return try _decodeUInt8Slow(firstByte: firstByte)
+                    }
+                    var acc = Int(d0) &* 10 &+ Int(d1)
+                    offset &+= 1
                     if _fastPath(offset < end) {
-                        let b1 = reader.bytes._loadByteUnchecked(offset)
-                        if _slowPath((b1 &- 48) < 10 || b1 == ._dot || b1 == ._e || b1 == ._E) {
+                        let b2 = reader.bytes._loadByteUnchecked(offset)
+                        let d2 = b2 &- 48
+                        if d2 < 10 {
+                            acc = acc &* 10 &+ Int(d2)
+                            offset &+= 1
+                            if _fastPath(offset < end) {
+                                let b3 = reader.bytes._loadByteUnchecked(offset)
+                                if _slowPath((b3 &- 48) < 10 || b3 == ._dot || (b3 | 0x20) == ._e) {
+                                    return try _decodeUInt8Slow(firstByte: firstByte)
+                                }
+                            }
+                            if _fastPath(acc <= 255) {
+                                reader.readOffset = offset
+                                return UInt8(truncatingIfNeeded: acc)
+                            }
+                            return try _decodeUInt8Slow(firstByte: firstByte)
+                        } else if _slowPath(b2 == ._dot || (b2 | 0x20) == ._e) {
                             return try _decodeUInt8Slow(firstByte: firstByte)
                         }
                     }
                     reader.readOffset = offset
-                    return 0
-                }
-                var acc = Int(d0)
-                if _fastPath(offset < end) {
-                    let b1 = reader.bytes._loadByteUnchecked(offset)
-                    let d1 = b1 &- 48
-                    if d1 < 10 {
-                        acc = acc &* 10 &+ Int(d1)
-                        offset &+= 1
-                        if _fastPath(offset < end) {
-                            let b2 = reader.bytes._loadByteUnchecked(offset)
-                            let d2 = b2 &- 48
-                            if d2 < 10 {
-                                acc = acc &* 10 &+ Int(d2)
-                                offset &+= 1
-                                if _fastPath(offset < end) {
-                                    let b3 = reader.bytes._loadByteUnchecked(offset)
-                                    if _slowPath((b3 &- 48) < 10 || b3 == ._dot || b3 == ._e || b3 == ._E) {
-                                        return try _decodeUInt8Slow(firstByte: firstByte)
-                                    }
-                                }
-                                if _fastPath(acc <= 255) {
-                                    reader.readOffset = offset
-                                    return UInt8(truncatingIfNeeded: acc)
-                                }
-                                return try _decodeUInt8Slow(firstByte: firstByte)
-                            } else if _slowPath(b2 == ._dot || b2 == ._e || b2 == ._E) {
-                                return try _decodeUInt8Slow(firstByte: firstByte)
-                            }
-                        }
-                    } else if _slowPath(b1 == ._dot || b1 == ._e || b1 == ._E) {
-                        return try _decodeUInt8Slow(firstByte: firstByte)
-                    }
+                    return UInt8(truncatingIfNeeded: acc)
                 }
                 reader.readOffset = offset
-                return UInt8(truncatingIfNeeded: acc)
+                return d0
             }
             return try _decodeUInt8Slow(firstByte: firstByte)
         }
@@ -1323,6 +1323,7 @@ extension JSONParserDecoder {
             try _throwNumberNotRepresentable(from: start, to: reader.readOffset)
         }
 
+        #if !_pointerBitWidth(_64)
         @usableFromInline
         @inline(never)
         @_optimize(size)
@@ -1348,6 +1349,7 @@ extension JSONParserDecoder {
             }
             try _throwNumberNotRepresentable(from: start, to: reader.readOffset)
         }
+        #endif
 
         @usableFromInline
         @inline(never)
@@ -1373,49 +1375,52 @@ extension JSONParserDecoder {
             }
         }
         
-        @usableFromInline
-        internal struct FloatingPointNonConformingStringValueVisitor<T: BinaryFloatingPoint & PrevalidatedJSONNumberBufferConvertible>: DecodingStringVisitor {
-            @usableFromInline
-            typealias DecodedValue = T
-            
-            @usableFromInline
-            let policy: Options.NonConformingFloatDecodingStrategy
-            @usableFromInline
-            init(policy: Options.NonConformingFloatDecodingStrategy) {
-                self.policy = policy
-            }
-            
-            @usableFromInline
-            func visitString(_ string: String) throws(CodingError.Decoding) -> T {
-                switch policy {
-                case .throw:
-                    throw CodingError.typeMismatch(expectedType: T.self, actualValue: string)
-                case .convertFromString(let positiveInfinity, let negativeInfinity, let nan):
-                    switch string {
-                    case positiveInfinity: return T.infinity
-                    case negativeInfinity: return -T.infinity
-                    case nan: return T.nan
-                    default: throw CodingError.typeMismatch(expectedType: T.self, actualValue: string)
-                    }
+        @inline(never)
+        @_optimize(size)
+        private static func _utf8SpanEqualsString(_ lhs: borrowing UTF8Span, _ rhs: String) -> Bool {
+            let lBytes = lhs.span.bytes
+            let rBytes = rhs.utf8Span.span.bytes
+            let count = lBytes.byteCount
+            guard count == rBytes.byteCount else { return false }
+            if count == 0 { return true }
+            return lBytes.withUnsafeBytes { lb in
+                rBytes.withUnsafeBytes { rb in
+                    DecodingFieldUTF8SpanRawByteEquivalanceComparator._rawBytesEqual(
+                        lb.baseAddress!.assumingMemoryBound(to: UInt8.self),
+                        rb.baseAddress!.assumingMemoryBound(to: UInt8.self),
+                        count: count
+                    )
                 }
             }
-            
-            @usableFromInline
-            func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> T {
-                try self.visitString(String(copying: buffer))
-            }
         }
-        
+
+        /// Matches a non-conforming floating-point string token (caller verified opening `"`).
+        /// Returns `0` for `+inf`, `1` for `-inf`, `2` for `nan`, or throws `typeMismatch`.
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        private mutating func _decodeNonConformingFloatKind(expectedTypeDescription: String) throws(CodingError.Decoding) -> UInt8 {
+            reader.moveReaderIndex(forwardBy: 1) // consume opening '"'
+            let str = try decodeStringValueDecoding()
+            if case .convertFromString(let positiveInfinity, let negativeInfinity, let nan) = self.options[].nonConformingFloatDecodingStrategy {
+                let span = str.utf8Span
+                if Self._utf8SpanEqualsString(span, positiveInfinity) { return 0 }
+                if Self._utf8SpanEqualsString(span, negativeInfinity) { return 1 }
+                if Self._utf8SpanEqualsString(span, nan) { return 2 }
+            }
+            throw CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: str, at: self.codingPath)
+        }
+
         @usableFromInline
         @inline(never)
         @_optimize(size)
         @_lifetime(self: copy self)
-        mutating func _decodeNonConformingFloat<T: BinaryFloatingPoint & PrevalidatedJSONNumberBufferConvertible>(_ t: T.Type) throws(CodingError.Decoding) -> T {
-            let policy = self.options[].nonConformingFloatDecodingStrategy
-            var decoder = JSONParserDecoder(state: self)
-            let result = try decoder.decodeString(FloatingPointNonConformingStringValueVisitor<T>(policy: policy))
-            self.copyRelevantState(from: decoder.state)
-            return result
+        mutating func _decodeNonConformingFloat<T: BinaryFloatingPoint>(_ t: T.Type) throws(CodingError.Decoding) -> T {
+            switch try _decodeNonConformingFloatKind(expectedTypeDescription: "\(T.self)") {
+            case 0: return T.infinity
+            case 1: return -T.infinity
+            default: return T.nan
+            }
         }
 
         @usableFromInline
@@ -1455,19 +1460,22 @@ extension JSONParserDecoder {
         @_optimize(size)
         @_lifetime(self: copy self)
         mutating func _slowpath_decodeIntegerFromFloat<T: FixedWidthInteger>() throws(_JSONDecodingError) -> T {
+            let numStart = reader.readOffset
             let double = try reader.parseDouble() ^^ .jsonError
+            let numEnd = reader.readOffset
             guard let integer = T(exactly: double) else {
-                throw .json(JSONError.numberIsNotRepresentableInSwift(parsed: String(double)))
+                throw .json(reader._errorNumberNotRepresentable(from: numStart, to: numEnd))
             }
             // Double only has 53 bits of significand, so values with magnitude >= 2^53
             // may have been rounded. Reject them to avoid silently returning wrong integers.
             if double.magnitude >= Double(sign: .plus, exponent: Double.significandBitCount + 1, significand: 1) {
-                throw .json(JSONError.numberIsNotRepresentableInSwift(parsed: String(double)))
+                throw .json(reader._errorNumberNotRepresentable(from: numStart, to: numEnd))
             }
             return integer
         }
         
         @inlinable
+        @_optimize(size)
         @_lifetime(self: copy self)
         mutating func decodeUnhintedNumber<V: JSONDecodingVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V, isNegative: Bool) throws(CodingError.Decoding) -> V.DecodedValue {
             // Check if the visitor wants arbitrary precision numbers
@@ -1490,6 +1498,7 @@ extension JSONParserDecoder {
         }
         
         @inlinable
+        @_optimize(size)
         @_lifetime(self: copy self)
         mutating func decodeUnhintedNumberCommon<V: DecodingNumberVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V, isNegative: Bool) throws(CodingError.Decoding) -> V.DecodedValue {
             do throws(_JSONDecodingError) {
@@ -1581,11 +1590,13 @@ extension JSONParserDecoder {
             }
 
             @usableFromInline
+            @_optimize(size)
             var sourceLocation: JSONError.SourceLocation {
                 self.sourceLocation(atOffset: 0)
             }
 
             @usableFromInline
+            @_optimize(size)
             func sourceLocation(atOffset offset: Int) -> JSONError.SourceLocation {
                 .countingLinesAndColumns(upTo: readOffset + offset, in: bytes)
             }
@@ -2044,6 +2055,7 @@ extension JSONParserDecoder {
                 }
 
                 @inline(never)
+                @_optimize(size)
                 mutating func _spillToHeap(additionalBytes: Int) {
                     let needed = stackCount &+ additionalBytes
                     let cap = max((needed &* 2) &+ 128, 1024)
@@ -2218,6 +2230,7 @@ extension JSONParserDecoder {
 
             /// Validates an escape sequence without allocating output bytes (used by strict raw-slice validation).
             @usableFromInline
+            @_optimize(size)
             @_lifetime(self: copy self)
             internal mutating func _validateEscapeSequence() throws(JSONError) {
                 guard let next = read() else {
@@ -3113,6 +3126,7 @@ extension JSONParserDecoder {
                     ?? JSONError.numberIsNotRepresentableInSwift(parsed: String._tryFromUTF8(numberBuffer) ?? "bad string")
             }
 
+            @_optimize(size)
             static func validateLeadingZero(in jsonBytes: borrowing RawSpan, fullSource: borrowing RawSpan) throws(JSONError) {
                 if jsonBytes.isEmpty {
                     return
@@ -3275,6 +3289,7 @@ extension JSONParserDecoder {
 
             @discardableResult
             @inlinable
+            @_optimize(size)
             @_lifetime(self: copy self)
             mutating func skipNumber() -> (containsDecimal: Bool, containsExponent: Bool) {
                 // If the next byte cannot start a number, consume nothing; callers detect this
@@ -4020,8 +4035,6 @@ extension JSONParserDecoder {
             /// up to `maxDepth` (clamped to 512) using a fixed stack bitset and SIMD16 structural
             /// scanning. Scalar values stay inline without stack-canary overhead; nested containers
             /// dispatch to `fastSkipContainer`.
-            @inlinable
-            @inline(__always)
             @_lifetime(self: copy self)
             mutating func fastSkipValue(maxDepth: Int) throws(JSONError) {
                 let first = try consumeWhitespaceAndPeek()

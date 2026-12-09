@@ -29,6 +29,7 @@ public struct AdaptorDecodableValueContext<Value: AdaptableDecodableValue> {
         _decoder.codingPath + partialCodingPath + (currentCodingKey.map{[$0]} ?? [])
     }
     
+    @_optimize(size)
     private func decoder(forValue value: Value) -> AdaptorDecoder<Value> {
         if let takenDecoder = _decoder.sharedSubDecoder {
             _decoder.sharedSubDecoder = nil
@@ -40,6 +41,7 @@ public struct AdaptorDecodableValueContext<Value: AdaptableDecodableValue> {
         return AdaptorDecoder<Value>(value: value, decoderContext: _decoder.decoderContext, ownerDecoder: _decoder, codingKey: currentCodingKey)
     }
     
+    @_optimize(size)
     private func returnDecoder(_ decoder: inout AdaptorDecoder<Value>) {
         if decoder !== _decoder, _decoder.sharedSubDecoder == nil, isKnownUniquelyReferenced(&decoder) {
             decoder.codingKey = nil
@@ -55,6 +57,7 @@ public struct AdaptorDecodableValueContext<Value: AdaptableDecodableValue> {
     /// allocations and deallocations of these objects by reusing prior instances that are no longer being
     /// used. It also automatically ensures that the resulting `Decoder` will have the correct
     /// `decoderContext` and `codingPath`.
+    @_optimize(size)
     public func withDecoder<Result, E: Error>(for value: Value, perform work: (AdaptorDecoder<Value>) throws(E) -> Result) throws (E) -> Result {
         var decoder = self.decoder(forValue: value)
         defer {
@@ -150,12 +153,14 @@ public class AdaptorDecoder<Value: AdaptableDecodableValue>: Decoder {
     /// `Decodable` type, which will attempt to decode from the given `value`.
     /// The `decoderContext` and `codingPath` parameters will influence the
     /// `codingPath` and `userInfo` of the resulting decoder and its sub-decoders.
+    @_optimize(size)
     public init(value: Value, decoderContext: Value.DecoderContext, codingPath: [any CodingKey]) {
         self.value = value
         self.decoderContext = decoderContext
         self.rootCodingPath = codingPath
     }
     
+    @_optimize(size)
     internal init(value: Value, decoderContext: Value.DecoderContext, ownerDecoder: AdaptorDecoder<Value>?, codingKey: (any CodingKey)?) {
         self.value = value
         self.decoderContext = decoderContext
@@ -188,20 +193,24 @@ public class AdaptorDecoder<Value: AdaptableDecodableValue>: Decoder {
         return result.reversed()
     }
     
+    @_optimize(size)
     public var userInfo: [CodingUserInfoKey : Any] {
         decoderContext.userInfo
     }
     
+    @_optimize(size)
     public func container<Key>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> where Key : CodingKey {
         let container = try KeyedContainer<Key>(value: self.value, decoder: self, partialCodingPath: [])
         return KeyedDecodingContainer(container)
     }
     
+    @_optimize(size)
     public func unkeyedContainer() throws -> any UnkeyedDecodingContainer {
         let container = try UnkeyedContainer(value: self.value, decoder: self, partialCodingPath: [])
         return container
     }
     
+    @_optimize(size)
     public func singleValueContainer() throws -> any SingleValueDecodingContainer {
         self
     }
@@ -228,10 +237,12 @@ extension AdaptorDecoder {
             decoder.codingPath + partialCodingPath
         }
         
+        @_optimize(size)
         public var allKeys: [Key] {
             self.dict.keys.compactMap { Key(stringValue: $0) }
         }
         
+        @_optimize(size)
         func contains(_ key: Key) -> Bool {
             dict.keys.contains(key.stringValue)
         }
@@ -245,6 +256,7 @@ extension AdaptorDecoder {
             return value
         }
         
+        @_optimize(size)
         internal func context(for key: Key) -> AdaptorDecodableValueContext<Value> {
             .init(_decoder: self.decoder, partialCodingPath: self.partialCodingPath, currentCodingKey: key)
         }
@@ -335,6 +347,7 @@ extension AdaptorDecoder {
         }
         
         /// A decoder for the value stored under the conventional `"super"` key.
+        @_optimize(size)
         func superDecoder() throws -> any Decoder {
             try _superDecoder(forKey: _CodingKey.super)
         }
@@ -343,6 +356,7 @@ extension AdaptorDecoder {
         ///
         /// Unlike Foundation's `JSONDecoder`, which substitutes `null` for a missing key, this throws
         /// `keyNotFound`: an `AdaptableDecodableValue` has no generic way to manufacture a null value.
+        @_optimize(size)
         func superDecoder(forKey key: Key) throws -> any Decoder {
             try _superDecoder(forKey: key)
         }
@@ -380,6 +394,7 @@ extension AdaptorDecoder {
             self.partialCodingPath = partialCodingPath
         }
 
+        @_optimize(size)
         public var codingPath: [CodingKey] {
             self.decoder.codingPath + self.partialCodingPath
         }
@@ -389,16 +404,18 @@ extension AdaptorDecoder {
             .init(index: currentIndex)
         }
 
-        @inline(__always)
+        @_optimize(size)
         var currentCodingPath: [CodingKey] {
             self.codingPath + [currentIndexKey]
         }
 
+        @_optimize(size)
         private mutating func advanceToNextValue() {
             currentIndex += 1
             peekedValue = nil
         }
         
+        @_optimize(size)
         var context: AdaptorDecodableValueContext<Value> {
             .init(_decoder: decoder, partialCodingPath: partialCodingPath, currentCodingKey: currentIndexKey)
         }
@@ -606,28 +623,29 @@ extension AdaptorDecoder {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension AdaptorDecoder: SingleValueDecodingContainer {
+    @_optimize(size)
     var context: AdaptorDecodableValueContext<Value> {
         .init(_decoder: self, partialCodingPath: [], currentCodingKey: nil)
     }
     
-    public func decodeNil() -> Bool { value.decodeNil(context: context) }
-    public func decode(_ type: Bool.Type) throws -> Bool { try value.decode(type, context: context) }
-    public func decode(_ type: String.Type) throws -> String { try value.decode(type, context: context) }
-    public func decode(_ type: Double.Type) throws -> Double { try value.decode(type, context: context) }
-    public func decode(_ type: Float.Type) throws -> Float { try value.decode(type, context: context) }
-    public func decode(_ type: Int.Type) throws -> Int { try value.decode(type, context: context) }
-    public func decode(_ type: Int8.Type) throws -> Int8 { try value.decode(type, context: context) }
-    public func decode(_ type: Int16.Type) throws -> Int16 { try value.decode(type, context: context) }
-    public func decode(_ type: Int32.Type) throws -> Int32 { try value.decode(type, context: context) }
-    public func decode(_ type: Int64.Type) throws -> Int64 { try value.decode(type, context: context) }
-    public func decode(_ type: Int128.Type) throws -> Int128 { try value.decode(type, context: context) }
-    public func decode(_ type: UInt.Type) throws -> UInt { try value.decode(type, context: context) }
-    public func decode(_ type: UInt8.Type) throws -> UInt8 { try value.decode(type, context: context) }
-    public func decode(_ type: UInt16.Type) throws -> UInt16 { try value.decode(type, context: context) }
-    public func decode(_ type: UInt32.Type) throws -> UInt32 { try value.decode(type, context: context) }
-    public func decode(_ type: UInt64.Type) throws -> UInt64 { try value.decode(type, context: context) }
-    public func decode(_ type: UInt128.Type) throws -> UInt128 { try value.decode(type, context: context) }
-    public func decode<T>(_ type: T.Type) throws -> T where T : Decodable { try value.decode(type, context: context) }
+    @_optimize(size) public func decodeNil() -> Bool { value.decodeNil(context: context) }
+    @_optimize(size) public func decode(_ type: Bool.Type) throws -> Bool { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: String.Type) throws -> String { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: Double.Type) throws -> Double { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: Float.Type) throws -> Float { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int.Type) throws -> Int { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int8.Type) throws -> Int8 { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int16.Type) throws -> Int16 { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int32.Type) throws -> Int32 { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int64.Type) throws -> Int64 { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: Int128.Type) throws -> Int128 { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt.Type) throws -> UInt { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt8.Type) throws -> UInt8 { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt16.Type) throws -> UInt16 { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt32.Type) throws -> UInt32 { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt64.Type) throws -> UInt64 { try value.decode(type, context: context) }
+    @_optimize(size) public func decode(_ type: UInt128.Type) throws -> UInt128 { try value.decode(type, context: context) }
+    @_optimize(size) public func decode<T>(_ type: T.Type) throws -> T where T : Decodable { try value.decode(type, context: context) }
 }
 #endif
 

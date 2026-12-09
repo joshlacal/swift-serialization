@@ -58,27 +58,15 @@ struct BlackHoleVisitor: JSONDecodingVisitor {
         return .blackhole
     }
     
-    func visit<T: FixedWidthInteger>(_ integer: T) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
-    func visit<T: BinaryFloatingPoint>(_ number: T) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
+    @_optimize(size) func visit<T: FixedWidthInteger>(_ integer: T) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
+    @_optimize(size) func visit<T: BinaryFloatingPoint>(_ number: T) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
     
     var prefersArbitraryPrecisionNumbers: Bool { true }
     
-    func visitArbitraryPrecisionNumber(_ span: UTF8Span) throws(CodingError.Decoding) -> DecodedValue {
-        .blackhole
-    }
-    
-    func visitArbitraryPrecisionNumber(_ string: String) throws(CodingError.Decoding) -> DecodedValue {
-        .blackhole
-    }
-    
-    func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
-    func visitString(_ string: String) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
-    
-    func visit(_ bool: Bool) throws(CodingError.Decoding) -> BlackHoleDecodable {
-        .blackhole
-    }
-    
-    func visitNone() throws(CodingError.Decoding) -> BlackHoleDecodable {
-        .blackhole
-    }
+    @_optimize(size) func visitArbitraryPrecisionNumber(_ span: UTF8Span) throws(CodingError.Decoding) -> DecodedValue { .blackhole }
+    @_optimize(size) func visitArbitraryPrecisionNumber(_ string: String) throws(CodingError.Decoding) -> DecodedValue { .blackhole }
+    @_optimize(size) func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
+    @_optimize(size) func visitString(_ string: String) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
+    @_optimize(size) func visit(_ bool: Bool) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
+    @_optimize(size) func visitNone() throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
 }

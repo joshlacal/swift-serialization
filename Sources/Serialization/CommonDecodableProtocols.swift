@@ -434,6 +434,7 @@ public extension CommonDecoder where Self: ~Escapable {
     ///   used last-occurrence-wins (`accumulatedDictionary[key!] = value`). Aligned to first-wins
     ///   to match ``JSONParserDecoder``, ``JSONPrimitiveDecoder``, Swift Foundation's
     ///   `JSONDecoder`, and Petrel's iOS 18↔26 backend parity contract.
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func decode<Key: CodingStringKeyRepresentable, Value: CommonDecodable>(_: [Key:Value].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Key:Value] {
         return try self.decodeDictionary { dictDecoder throws(CodingError.Decoding) in
@@ -452,6 +453,7 @@ public extension CommonDecoder where Self: ~Escapable {
         }
     }
     
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func decode<Element: CommonDecodable>(_: [Element].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Element] {
         return try self.decodeArray { arrayDecoder throws(CodingError.Decoding) in
@@ -469,23 +471,13 @@ public extension CommonDecoder where Self: ~Escapable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonDecoder where Self: ~Escapable {
-    @_lifetime(self: copy self)
-    mutating func decodeStruct<T: ~Copyable>(_ closure: (inout StructDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
-        throw CodingError.unsupportedDecodingType("struct")
-    }
-    
-    @_lifetime(self: copy self)
-    mutating func decodeDictionary<T: ~Copyable>( _ closure: (inout DictionaryDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
-        throw CodingError.unsupportedDecodingType("dictionary")
-    }
-    
-    @_lifetime(self: copy self)
-    mutating func decodeArray<T: ~Copyable>(_ closure: (inout ArrayDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
-        throw CodingError.unsupportedDecodingType("array")
-    }
-    
+    @_optimize(size) @_lifetime(self: copy self) mutating func decodeStruct<T: ~Copyable>(_ closure: (inout StructDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T { throw CodingError.unsupportedDecodingType("struct") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decodeDictionary<T: ~Copyable>( _ closure: (inout DictionaryDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T { throw CodingError.unsupportedDecodingType("dictionary") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decodeArray<T: ~Copyable>(_ closure: (inout ArrayDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T { throw CodingError.unsupportedDecodingType("array") }
+
     // MARK: - Enum Decoding
 
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func decodeEnumCase<T: ~Copyable>(
         _ caseDecoder: (inout FieldDecoder) throws(CodingError.Decoding) -> Void,
@@ -494,107 +486,37 @@ public extension CommonDecoder where Self: ~Escapable {
         throw CodingError.unsupportedDecodingType("enum")
     }
     
-    @_lifetime(self: copy self)
-    mutating func decode(_: Bool.Type) throws(CodingError.Decoding) -> Bool { throw CodingError.unsupportedDecodingType("boolean") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: Int.Type) throws(CodingError.Decoding) -> Int { throw CodingError.unsupportedDecodingType("Int") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: Int8.Type) throws(CodingError.Decoding) -> Int8 { throw CodingError.unsupportedDecodingType("Int8") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: Int16.Type) throws(CodingError.Decoding) -> Int16 { throw CodingError.unsupportedDecodingType("Int16") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: Int32.Type) throws(CodingError.Decoding) -> Int32 { throw CodingError.unsupportedDecodingType("Int32") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: Int64.Type) throws(CodingError.Decoding) -> Int64 { throw CodingError.unsupportedDecodingType("Int64") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: Int128.Type) throws(CodingError.Decoding) -> Int128 { throw CodingError.unsupportedDecodingType("Int128") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: UInt.Type) throws(CodingError.Decoding) -> UInt { throw CodingError.unsupportedDecodingType("UInt") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: UInt8.Type) throws(CodingError.Decoding) -> UInt8 { throw CodingError.unsupportedDecodingType("UInt8") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: UInt16.Type) throws(CodingError.Decoding) -> UInt16 { throw CodingError.unsupportedDecodingType("UInt16") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: UInt32.Type) throws(CodingError.Decoding) -> UInt32 { throw CodingError.unsupportedDecodingType("UInt32") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: UInt64.Type) throws(CodingError.Decoding) -> UInt64 { throw CodingError.unsupportedDecodingType("UInt64") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: UInt128.Type) throws(CodingError.Decoding) -> UInt128 { throw CodingError.unsupportedDecodingType("UInt128") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: Float.Type) throws(CodingError.Decoding) -> Float { throw CodingError.unsupportedDecodingType("Float") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_ hint: Double.Type) throws(CodingError.Decoding) -> Double { throw CodingError.unsupportedDecodingType("Double") }
-    
-    @_lifetime(self: copy self)
-    mutating func decode(_: String.Type) throws(CodingError.Decoding) -> String { throw CodingError.unsupportedDecodingType("string") }
-    
-    @_lifetime(self: copy self)
-    mutating func decodeString<V: DecodingStringVisitor & ~Copyable>(_ visitor: borrowing V) throws(CodingError.Decoding) -> V.DecodedValue { throw CodingError.unsupportedDecodingType("string") }
-
-    @_lifetime(self: copy self)
-    mutating func decodeNil() throws(CodingError.Decoding) -> Bool { throw CodingError.unsupportedDecodingType("nil") }
-    
-    @_lifetime(self: copy self)
-    mutating func decodeOptional(_ closure: (inout Self) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) { throw CodingError.unsupportedDecodingType("optional") }
-    
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_: Bool.Type) throws(CodingError.Decoding) -> Bool { throw CodingError.unsupportedDecodingType("boolean") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: Int.Type) throws(CodingError.Decoding) -> Int { throw CodingError.unsupportedDecodingType("Int") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: Int8.Type) throws(CodingError.Decoding) -> Int8 { throw CodingError.unsupportedDecodingType("Int8") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: Int16.Type) throws(CodingError.Decoding) -> Int16 { throw CodingError.unsupportedDecodingType("Int16") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: Int32.Type) throws(CodingError.Decoding) -> Int32 { throw CodingError.unsupportedDecodingType("Int32") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: Int64.Type) throws(CodingError.Decoding) -> Int64 { throw CodingError.unsupportedDecodingType("Int64") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: Int128.Type) throws(CodingError.Decoding) -> Int128 { throw CodingError.unsupportedDecodingType("Int128") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: UInt.Type) throws(CodingError.Decoding) -> UInt { throw CodingError.unsupportedDecodingType("UInt") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: UInt8.Type) throws(CodingError.Decoding) -> UInt8 { throw CodingError.unsupportedDecodingType("UInt8") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: UInt16.Type) throws(CodingError.Decoding) -> UInt16 { throw CodingError.unsupportedDecodingType("UInt16") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: UInt32.Type) throws(CodingError.Decoding) -> UInt32 { throw CodingError.unsupportedDecodingType("UInt32") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: UInt64.Type) throws(CodingError.Decoding) -> UInt64 { throw CodingError.unsupportedDecodingType("UInt64") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: UInt128.Type) throws(CodingError.Decoding) -> UInt128 { throw CodingError.unsupportedDecodingType("UInt128") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: Float.Type) throws(CodingError.Decoding) -> Float { throw CodingError.unsupportedDecodingType("Float") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_ hint: Double.Type) throws(CodingError.Decoding) -> Double { throw CodingError.unsupportedDecodingType("Double") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decode(_: String.Type) throws(CodingError.Decoding) -> String { throw CodingError.unsupportedDecodingType("string") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decodeString<V: DecodingStringVisitor & ~Copyable>(_ visitor: borrowing V) throws(CodingError.Decoding) -> V.DecodedValue { throw CodingError.unsupportedDecodingType("string") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decodeNil() throws(CodingError.Decoding) -> Bool { throw CodingError.unsupportedDecodingType("nil") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decodeOptional(_ closure: (inout Self) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) { throw CodingError.unsupportedDecodingType("optional") }
     var supportsDecodeAny: Bool { false }
-    
-    @_lifetime(self: copy self)
-    mutating func decodeAny<V: CommonDecodingVisitor>(_ visitor: V) throws(CodingError.Decoding) -> V.DecodedValue  { throw CodingError.unsupportedDecodingType("any") }
-    
-    //    @_lifetime(self: copy self)
-    //    mutating func decodePrimitive() throws(CodingError.Decoding) -> CommonCodingPrimitive { throw CodingError.unsupportedDecodingType("primitive") }
-    
-    
-    /// Decode a value using a visitor, with a hint that a collection of bytes is expected in the encoded data.
-    ///
-    /// - parameter visitor: An instance of the type that will create the `DecodedValue`
-    ///   from the bytes the decoder makes it visit.
-    /// - returns: The value created by the `visitor`.
-    /// - throws: TBD. An error thrown by the `visitor`. Others?
-    @_lifetime(self: copy self)
-    mutating func decodeBytes<V: DecodingBytesVisitor>(visitor: V) throws(CodingError.Decoding) -> V.DecodedValue  { throw CodingError.unsupportedDecodingType("bytes") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decodeAny<V: CommonDecodingVisitor>(_ visitor: V) throws(CodingError.Decoding) -> V.DecodedValue  { throw CodingError.unsupportedDecodingType("any") }
+    @_optimize(size) @_lifetime(self: copy self) mutating func decodeBytes<V: DecodingBytesVisitor>(visitor: V) throws(CodingError.Decoding) -> V.DecodedValue  { throw CodingError.unsupportedDecodingType("bytes") }
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonDecodingVisitor where Self: ~Copyable & ~Escapable {
-    @_lifetime(decoder: copy decoder)
-    func visit(decoder: inout some CommonStructDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue {
-        throw CodingError.unsupportedDecodingType("struct")
-    }
-    
-    @_lifetime(decoder: copy decoder)
-    func visit(decoder: inout some CommonArrayDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue {
-        throw CodingError.unsupportedDecodingType("sequence")
-    }
-
-    func visitNone() throws(CodingError.Decoding) -> DecodedValue {
-        throw CodingError.unsupportedDecodingType("none")
-    }
-    
-    // A conformer of just DecodingBytesVisitor or DecodingStringVisitor is expected to implement these methods, but a general CommonDecodingVisitor does not.
-    
-    func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> DecodedValue {
-        throw CodingError.unsupportedDecodingType("UTF8 string bytes")
-    }
-    
-    func visitBytes(_ array: [UInt8]) throws(CodingError.Decoding) -> DecodedValue {
-        throw CodingError.unsupportedDecodingType("bytes")
-    }
+    @_optimize(size) @_lifetime(decoder: copy decoder) func visit(decoder: inout some CommonStructDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue { throw CodingError.unsupportedDecodingType("struct") }
+    @_optimize(size) @_lifetime(decoder: copy decoder) func visit(decoder: inout some CommonArrayDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue { throw CodingError.unsupportedDecodingType("sequence") }
+    @_optimize(size) func visitNone() throws(CodingError.Decoding) -> DecodedValue { throw CodingError.unsupportedDecodingType("none") }
+    @_optimize(size) func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> DecodedValue { throw CodingError.unsupportedDecodingType("UTF8 string bytes") }
+    @_optimize(size) func visitBytes(_ array: [UInt8]) throws(CodingError.Decoding) -> DecodedValue { throw CodingError.unsupportedDecodingType("bytes") }
 }
 
 #if !hasFeature(Embedded)
@@ -605,6 +527,7 @@ public extension CommonDecoder where Self: ~Escapable {
     /// This implementation uses a visitor pattern to capture the raw value as `CommonCodablePrimitive` via `decodeAny`,
     /// then wraps it in an `AdaptorDecoder` to provide the standard `Decoder` interface expected by `Decodable` types.
     @_disfavoredOverload
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func decode<D: Decodable>(_: D.Type) throws(CodingError.Decoding) -> D {
         guard self.supportsDecodeAny else {

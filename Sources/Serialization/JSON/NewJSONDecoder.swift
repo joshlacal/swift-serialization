@@ -206,6 +206,7 @@ extension Double : PrevalidatedJSONNumberBufferConvertible {
 
     /// Parses a prevalidated, NUL-terminated JSON number slice using the C locale.
     @usableFromInline
+    @_optimize(size)
     init?(prevalidatedBuffer buffer: borrowing RawSpan) {
         let decodedValue = buffer.withUnsafeBytes { buff -> Double? in
             guard let base = buff.baseAddress else { return nil }
@@ -259,6 +260,7 @@ extension Float : PrevalidatedJSONNumberBufferConvertible {
 
     /// Parses a prevalidated, NUL-terminated JSON number slice using the C locale.
     @usableFromInline
+    @_optimize(size)
     init?(prevalidatedBuffer buffer: borrowing RawSpan) {
         let decodedValue = buffer.withUnsafeBytes { buff -> Float? in
             guard let base = buff.baseAddress else { return nil }

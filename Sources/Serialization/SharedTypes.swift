@@ -632,6 +632,7 @@ extension Int: CodingStringKeyRepresentable {
         
         public init() {}
         
+        @_optimize(size)
         public func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> Int {
             // Try to parse directly from UTF8 bytes for efficiency
             let bytes = buffer.span
@@ -685,12 +686,9 @@ extension Int: CodingStringKeyRepresentable {
             }
         }
         
+        @_optimize(size)
         public func visitString(_ string: String) throws(CodingError.Decoding) -> Int {
-            // Fallback to standard parsing for String case
-            guard let intValue = Int(string) else {
-                throw CodingError.dataCorrupted(debugDescription: "String '\(string)' cannot be converted to Int key")
-            }
-            return intValue
+            try visitUTF8Bytes(string.utf8Span)
         }
     }
     
@@ -749,6 +747,7 @@ extension Bool {
 /// (e.g. `300` as `UInt8`, `1.5` as `Int`). Outlined to keep the visitors' fast paths small.
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @inline(never)
+@_optimize(size)
 func _numberNotRepresentable<T>(_ value: some CustomStringConvertible, as type: T.Type) -> CodingError.Decoding {
     CodingError.dataCorrupted(debugDescription: "Number \(value) is not representable as \(type)")
 }
@@ -988,28 +987,34 @@ extension CodingPath {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath {
+    @_optimize(size)
     public func appending(_ key: String) -> CodingPath {
         .init(self.components + [.stringKey(key)])
     }
+    @_optimize(size)
     public func appending(index: Int) -> CodingPath {
         .init(self.components + [.index(index)])
     }
     @usableFromInline
+    @_optimize(size)
     internal mutating func replaceLast(with key: String) {
-        self.components = self.components.dropLast() + [.stringKey(key)]
+        self.components[self.components.count - 1] = .stringKey(key)
     }
     @usableFromInline
+    @_optimize(size)
     internal mutating func replaceLast(withIndex idx: Int) {
-        self.components = self.components.dropLast() + [.index(idx)]
+        self.components[self.components.count - 1] = .index(idx)
     }
     @usableFromInline
+    @_optimize(size)
     internal mutating func incrementLast() {
-        guard case let .index(idx) = components.last else {
+        let lastIdx = self.components.count - 1
+        guard lastIdx >= 0, case let .index(idx) = components[lastIdx] else {
             // Invariant: only called on paths whose last component was appended by this module via
             // `appending(index:)`; never reachable from input or public API.
             preconditionFailure("incrementLast() requires a trailing index component")
         }
-        self.components = self.components.dropLast() + [.index(idx + 1)]
+        self.components[lastIdx] = .index(idx + 1)
     }
 }
 
@@ -1134,6 +1139,7 @@ internal struct JSONBase64ByteIterator<B64ByteIterator: JSONByteIterator & ~Copy
     var index = 0
     var foundCloseQuote = false
 
+    @_optimize(size)
     @_lifetime(copy iterator)
     init(iterator: consuming B64ByteIterator) {
         self.iterator = iterator
@@ -1142,6 +1148,7 @@ internal struct JSONBase64ByteIterator<B64ByteIterator: JSONByteIterator & ~Copy
     /// Consumes and validates any base64 characters the visitor did not read, then checks that the
     /// total length is a whole number of 4-character groups, and finally lets the underlying
     /// iterator finish (e.g. skip the closing quote).
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func finish() throws(_JSONDecodingError) {
         while (try self.next() ^^ .decodingError) != nil {}
@@ -1176,6 +1183,7 @@ internal struct JSONBase64ByteIterator<B64ByteIterator: JSONByteIterator & ~Copy
         return CodingError.dataCorrupted(debugDescription: "Invalid base64: unexpected byte 0x\(hexStr)")
     }
 
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func processByte(_ base64Char: UInt8) throws(CodingError.Decoding) -> UInt8? {
         guard base64Char < base64Decode.utf8CodeUnitCount else {
@@ -1224,6 +1232,7 @@ internal struct JSONBase64ByteIterator<B64ByteIterator: JSONByteIterator & ~Copy
     }
 
     @usableFromInline
+    @_optimize(size)
     mutating func next() throws(CodingError.Decoding) -> UInt8? {
         while true {
             let nextChar: UInt8?

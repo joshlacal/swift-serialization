@@ -10,12 +10,6 @@
 //
 //===----------------------------------------------------------------------===//
 
-#if canImport(CollectionsInternal)
-internal import CollectionsInternal
-#elseif canImport(OrderedCollections)
-internal import OrderedCollections
-#endif
-
 /// Decoder reading from an already-materialized ``JSONPrimitive`` value tree.
 ///
 /// - Note: **Duplicate-key policy:** `[Key: Value]` dictionary decoding keeps the **first
@@ -23,10 +17,10 @@ internal import OrderedCollections
 ///   ``JSONParserDecoder`` in this fork (which intentionally differs from upstream
 ///   `swiftlang/swift-serialization` `d8815e97` last-occurrence-wins on its parser fast paths),
 ///   Swift Foundation's `JSONDecoder`, and Petrel's iOS 18↔26 backend parity contract.
-///   ``StructDecoder`` also collapses duplicate keys to the first occurrence via
-///   `OrderedDictionary` on construction, so its `decodeEachField`, `decodeEachKeyAndValue`, and
-///   `decodeEachKey` loops visit each key once (whereas ``JSONParserDecoder`` yields every pair in
-///   wire order and ``JSONPrimitive`` preserves all wire pairs).
+///   ``StructDecoder`` also collapses duplicate keys to the first occurrence on construction,
+///   so its `decodeEachField`, `decodeEachKeyAndValue`, and `decodeEachKey` loops visit each
+///   key once (whereas ``JSONParserDecoder`` yields every pair in wire order and
+///   ``JSONPrimitive`` preserves all wire pairs).
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
@@ -47,6 +41,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
     
     public internal(set) var codingPath: CodingPath
     
+    @_optimize(size)
     public init(keysAndValues: JSONIntermediateKeyValueStorage, codingPath: CodingPath) {
         self.value = .dictionary(keysAndValues.storage)
         self.options = keysAndValues.options
@@ -55,6 +50,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
     }
     
     /// Creates a decoder that reads from an already-materialized `JSONPrimitive` tree.
+    @_optimize(size)
     public init(value: JSONPrimitive, options: Options = .init()) {
         self.value = value
         self.options = options
@@ -63,6 +59,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
     }
     
     @usableFromInline
+    @_optimize(size)
     internal init(value: JSONPrimitive, options: Options, codingPath: CodingPath) {
         self.value = value
         self.options = options
@@ -71,6 +68,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
     }
     
     @usableFromInline
+    @_optimize(size)
     internal init(value: JSONPrimitive, options: Options, codingPath: CodingPath, depth: Int) {
         self.value = value
         self.options = options
@@ -83,8 +81,9 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         public typealias ValueDecoder = JSONPrimitiveDecoder
         public typealias KeyDecoder = JSONPrimitiveDecoder
         
-        internal var dictionary: OrderedDictionary<String, JSONPrimitive>
-        internal var lastPeekedKey: String? = nil
+        internal var elements: [(key: String, value: JSONPrimitive)]
+        internal var nextIndex: Int = 0
+        internal var lastPeekedIndex: Int? = nil
         
         internal let options: Options
         internal let depth: Int
@@ -93,32 +92,27 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         public let codingPath: CodingPath
         
         @_optimize(size)
-        init(elements: some Sequence<(key: String, value: JSONPrimitive)>, options: Options, codingPath: CodingPath, depth: Int = 0) throws(CodingError.Decoding) {
+        init(elements: [(key: String, value: JSONPrimitive)], options: Options, codingPath: CodingPath, depth: Int = 0) throws(CodingError.Decoding) {
             // Check depth limit before creating container
             guard depth < JSONPrimitiveDecoder.maximumRecursionDepth else {
                 throw CodingError.dataCorrupted(at: codingPath, debugDescription: "Too many nested arrays or dictionaries")
             }
             
-            // NOTE: Duplicate keys collapse to the FIRST occurrence here, so field-iteration APIs
-            // (`decodeEachField`, `decodeEachKeyAndValue`) see each key once, whereas
-            // `JSONParserDecoder` reports every occurrence. Keyed lookups (`peekField`,
-            // expected-order fields) agree on first-wins. Open question: should iteration over a
-            // `JSONPrimitive` expose duplicates too (would require dropping `OrderedDictionary`)?
-            self.dictionary = OrderedDictionary(elements, uniquingKeysWith: { (existing, new) in existing })
-            self.sizeHint = self.dictionary.count
-            self.options = options
-            self.codingPath = codingPath
-            self.depth = depth + 1
-        }
-        
-        init(dictionary: OrderedDictionary<String, JSONPrimitive>, options: Options, codingPath: CodingPath, depth: Int = 0) throws(CodingError.Decoding) {
-            // Check depth limit before creating container
-            guard depth < JSONPrimitiveDecoder.maximumRecursionDepth else {
-                throw CodingError.dataCorrupted(at: codingPath, debugDescription: "Too many nested arrays or dictionaries")
+            // Collapse duplicate keys to the first occurrence while preserving wire order.
+            var deduped = [(key: String, value: JSONPrimitive)]()
+            deduped.reserveCapacity(elements.count)
+            for pair in elements {
+                var isDup = false
+                for existing in deduped where existing.key == pair.key {
+                    isDup = true
+                    break
+                }
+                if !isDup {
+                    deduped.append(pair)
+                }
             }
-            
-            self.dictionary = dictionary
-            self.sizeHint = self.dictionary.count
+            self.elements = deduped
+            self.sizeHint = deduped.count
             self.options = options
             self.codingPath = codingPath
             self.depth = depth + 1
@@ -128,21 +122,23 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         public mutating func decodeEachField(_ fieldDecoderClosure: (inout FieldDecoder) throws(CodingError.Decoding) -> Void, andValue valueDecoderClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
             var fieldDecoder = FieldDecoder(string: "")
             var valueDecoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(""), depth: self.depth)
-            while let (key, value) = dictionary.elements.first {
+            while nextIndex < elements.count {
+                let (key, value) = elements[nextIndex]
                 fieldDecoder.string = key
                 valueDecoder.value = value
                 valueDecoder.codingPath.replaceLast(with: key)
                 try fieldDecoderClosure(&fieldDecoder)
                 try valueDecoderClosure(&valueDecoder)
-                dictionary.elements.removeFirst()
+                nextIndex += 1
             }
         }
         
         @_optimize(size)
         public mutating func decodeExpectedOrderField(required: Bool, matchingClosure: (UTF8Span) -> Bool, optimizedSafeStringKey: JSONSafeStringKey?, andValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
-            guard let (key, value) = dictionary.elements.first else {
+            guard nextIndex < elements.count else {
                 return !required
             }
+            let (key, value) = elements[nextIndex]
             
             let matches: Bool
             if let safeStringKey = optimizedSafeStringKey {
@@ -157,11 +153,12 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             
             var valueDecoder = JSONPrimitiveDecoder(value: value, options: self.options, codingPath: self.codingPath.appending(key), depth: self.depth)
             try valueDecoderClosure(&valueDecoder)
-            dictionary.elements.removeFirst()
+            nextIndex += 1
             
             return true
         }
         
+        @_optimize(size)
         public mutating func decodeExpectedOrderField(required: Bool, matchingClosure: (UTF8Span) -> Bool, andValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
             return try decodeExpectedOrderField(required: required, matchingClosure: matchingClosure, optimizedSafeStringKey: nil, andValue: valueDecoderClosure)
         }
@@ -170,21 +167,23 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         public mutating func decodeEachKeyAndValue(_ closure: (String, inout ValueDecoder) throws(CodingError.Decoding) -> Bool) throws(CodingError.Decoding) {
             var valueDecoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(""), depth: self.depth)
             var stop = false
-            while let (key, value) = dictionary.elements.first, !stop {
+            while nextIndex < elements.count && !stop {
+                let (key, value) = elements[nextIndex]
                 valueDecoder.codingPath.replaceLast(with: key)
                 valueDecoder.value = value
                 stop = try closure(key, &valueDecoder)
-                dictionary.elements.removeFirst()
+                nextIndex += 1
             }
         }
         
         @_optimize(size)
         public mutating func decodeKeyAndValue(_ closure: (String, inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
-            guard let (key, value) = dictionary.elements.first else { return false }
+            guard nextIndex < elements.count else { return false }
+            let (key, value) = elements[nextIndex]
             
             var valueDecoder = JSONPrimitiveDecoder(value: value, options: self.options, codingPath: self.codingPath.appending(key), depth: self.depth)
             try closure(key, &valueDecoder)
-            dictionary.elements.removeFirst()
+            nextIndex += 1
             
             return true
         }
@@ -192,27 +191,29 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         @_optimize(size)
         public mutating func decodeEachKey(_ keyDecodingClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void, andValue valueDecoderClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
             var decoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(""), depth: self.depth)
-            while let (key, value) = dictionary.elements.first {
+            while nextIndex < elements.count {
+                let (key, value) = elements[nextIndex]
                 decoder.codingPath.replaceLast(with: key)
                 decoder.value = .string(key)
                 try keyDecodingClosure(&decoder)
                 
                 decoder.value = value
                 try valueDecoderClosure(&decoder)
-                dictionary.elements.removeFirst()
+                nextIndex += 1
             }
         }
         
         @_optimize(size)
         public mutating func decodeKey(_ keyDecodingClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void, andValue valueDecoderClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
-            guard let (key, value) = dictionary.elements.first else { return false }
+            guard nextIndex < elements.count else { return false }
+            let (key, value) = elements[nextIndex]
             
             var decoder = JSONPrimitiveDecoder(value: .string(key), options: self.options, codingPath: self.codingPath.appending(key), depth: self.depth)
             try keyDecodingClosure(&decoder)
             
             decoder.value = value
             try valueDecoderClosure(&decoder)
-            dictionary.elements.removeFirst()
+            nextIndex += 1
             
             return true
         }
@@ -223,23 +224,25 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             // The wrapped decoder sees every remaining field and takes ownership of them, exactly
             // like `JSONParserDecoder`'s wrapping decoder consumes the rest of the object: once it
             // returns, this struct decoder has no fields left to iterate.
-            var subDecoder = JSONPrimitiveDecoder(value: .dictionary(Array(self.dictionary)), options: self.options, codingPath: self.codingPath, depth: self.depth)
+            let remaining = nextIndex == 0 ? elements : Array(elements[nextIndex...])
+            var subDecoder = JSONPrimitiveDecoder(value: .dictionary(remaining), options: self.options, codingPath: self.codingPath, depth: self.depth)
             let result = try closure(&subDecoder)
-            self.dictionary.removeAll()
-            self.lastPeekedKey = nil
+            self.nextIndex = elements.count
+            self.lastPeekedIndex = nil
             return result
         }
 
         @_optimize(size)
         public mutating func withWrappingDecoderSkippingPeekedField<T>(_ closure: (inout ValueDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
-            var remaining = self.dictionary
-            if let key = self.lastPeekedKey {
-                remaining.removeValue(forKey: key)
+            var remaining = [(key: String, value: JSONPrimitive)]()
+            remaining.reserveCapacity(elements.count - nextIndex)
+            for i in nextIndex..<elements.count where i != lastPeekedIndex {
+                remaining.append(elements[i])
             }
-            var subDecoder = JSONPrimitiveDecoder(value: .dictionary(Array(remaining)), options: self.options, codingPath: self.codingPath, depth: self.depth)
+            var subDecoder = JSONPrimitiveDecoder(value: .dictionary(remaining), options: self.options, codingPath: self.codingPath, depth: self.depth)
             let result = try closure(&subDecoder)
-            self.dictionary.removeAll()
-            self.lastPeekedKey = nil
+            self.nextIndex = elements.count
+            self.lastPeekedIndex = nil
             return result
         }
 
@@ -248,20 +251,27 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             key: StaticString,
             decodeValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> T
         ) throws(CodingError.Decoding) -> T? {
-            self.lastPeekedKey = nil
+            self.lastPeekedIndex = nil
             let keyStr = key.description
-            guard let val = dictionary[keyStr] else { return nil }
-            var valueDecoder = JSONPrimitiveDecoder(
-                value: val,
-                options: self.options,
-                codingPath: self.codingPath.appending(keyStr),
-                depth: self.depth
-            )
-            let result = try valueDecoderClosure(&valueDecoder)
-            self.lastPeekedKey = keyStr
-            return result
+            var i = nextIndex
+            while i < elements.count {
+                if elements[i].key == keyStr {
+                    var valueDecoder = JSONPrimitiveDecoder(
+                        value: elements[i].value,
+                        options: self.options,
+                        codingPath: self.codingPath.appending(keyStr),
+                        depth: self.depth
+                    )
+                    let result = try valueDecoderClosure(&valueDecoder)
+                    self.lastPeekedIndex = i
+                    return result
+                }
+                i += 1
+            }
+            return nil
         }
         
+        @_optimize(size)
         public func prepareIntermediateValueStorage() -> JSONIntermediateKeyValueStorage {
             .init(options: self.options)
         }
@@ -283,6 +293,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             return field.matches(self.string)
         }
         
+        @_optimize(size)
         public func matches(_ key: StaticString) -> Bool {
             return key.description == self.string
         }
@@ -299,6 +310,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         var elementCodingPath: CodingPath
         var idx: Int = 0
         
+        @_optimize(size)
         init(array: [JSONPrimitive], options: NewJSONDecoder.Options, codingPath: CodingPath, depth: Int = 0) throws(CodingError.Decoding) {
             // Check depth limit before creating container
             guard depth < JSONPrimitiveDecoder.maximumRecursionDepth else {
@@ -312,6 +324,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             self.depth = depth + 1
         }
         
+        @_optimize(size)
         public var sizeHint: Int? {
             array.count
         }
@@ -395,63 +408,74 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
     }
         
     @_optimize(size)
-    public mutating func decode<Key: CodingStringKeyRepresentable, Value: JSONDecodable>(_: [Key:Value].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Key:Value] {
+    private func _decodeDictionary<Key: CodingStringKeyRepresentable, Value>(
+        decodeValue: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Value
+    ) throws(CodingError.Decoding) -> [Key: Value] {
         guard case let .dictionary(elements) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
         }
         guard self.depth < Self.maximumRecursionDepth else {
             throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
         }
-        
-        let options = self.options
-        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: self.codingPath.appending(""), depth: self.depth + 1)
-        let mapped = try elements.map { pair throws(CodingError.Decoding) in
+        var decoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(""), depth: self.depth + 1)
+        var result = [Key: Value]()
+        result.reserveCapacity(elements.count)
+        for pair in elements {
             decoder.codingPath.replaceLast(with: pair.key)
             decoder.value = pair.value
-            return (try Key.codingStringKeyVisitor.visitString(pair.key), try decoder.decode(Value.self))
+            let k = try Key.codingStringKeyVisitor.visitString(pair.key)
+            let v = try decodeValue(&decoder)
+            _noopTouch(&result[k, default: v])
         }
-        return Dictionary(mapped, uniquingKeysWith: { (existing, new) in existing })
+        return result
     }
-        
+
     @_optimize(size)
-    public mutating func decode<Element: JSONDecodable>(_: [Element].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Element] {
+    private func _decodeArray<Element>(
+        decodeElement: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Element
+    ) throws(CodingError.Decoding) -> [Element] {
         guard case let .array(array) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "array", at: self.codingPath)
         }
         guard self.depth < Self.maximumRecursionDepth else {
             throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
         }
-        
-        let options = self.options
-        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: self.codingPath.appending(index: -1), depth: self.depth + 1)
-        return try array.map { el throws(CodingError.Decoding) in
+        var decoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(index: -1), depth: self.depth + 1)
+        var result = [Element]()
+        result.reserveCapacity(array.count)
+        for el in array {
             decoder.codingPath.incrementLast()
             decoder.value = el
-            return try decoder.decode(Element.self)
+            result.append(try decodeElement(&decoder))
+        }
+        return result
+    }
+
+    @_optimize(size)
+    public mutating func decode<Key: CodingStringKeyRepresentable, Value: JSONDecodable>(_: [Key:Value].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Key:Value] {
+        try _decodeDictionary { decoder throws(CodingError.Decoding) in
+            try decoder.decode(Value.self)
+        }
+    }
+        
+    @_optimize(size)
+    public mutating func decode<Element: JSONDecodable>(_: [Element].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Element] {
+        try _decodeArray { decoder throws(CodingError.Decoding) in
+            try decoder.decode(Element.self)
         }
     }
     
     @_optimize(size)
     public mutating func decode<Element: JSONDecodableWithContext>(_: [Element].Type, context: inout Element.JSONDecodingContext, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Element] {
-        guard case let .array(array) = value else {
-            throw value.typeMismatchError(expectedTypeDescription: "array", at: self.codingPath)
-        }
-        guard self.depth < Self.maximumRecursionDepth else {
-            throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
-        }
-        
-        let options = self.options
-        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: self.codingPath.appending(index: -1), depth: self.depth + 1)
-        return try array.map { el throws(CodingError.Decoding) in
-            decoder.codingPath.incrementLast()
-            decoder.value = el
-            return try decoder.decode(Element.self, context: &context)
+        try _decodeArray { decoder throws(CodingError.Decoding) in
+            try decoder.decode(Element.self, context: &context)
         }
     }
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitiveDecoder {
+    @_optimize(size)
     public func decode(_: Bool.Type) throws(CodingError.Decoding) -> Bool {
         guard case let .bool(bool) = value else {
             throw value.typeMismatchError(expectedType: Bool.self, at: self.codingPath)
@@ -506,6 +530,7 @@ extension JSONPrimitiveDecoder {
         }
     }
     
+    @_optimize(size)
     public func decode(_: String.Type) throws(CodingError.Decoding) -> String {
         guard case let .string(string) = value else {
             throw value.typeMismatchError(expectedType: String.self, at: self.codingPath)
@@ -513,11 +538,13 @@ extension JSONPrimitiveDecoder {
         return string
     }
     
+    @_optimize(size)
     public func decodeString<V: DecodingStringVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V) throws(CodingError.Decoding) -> V.DecodedValue {
         let string = try self.decode(String.self)
         return try visitor.visitString(string)
     }
     
+    @_optimize(size)
     public func decodeNumber() throws(CodingError.Decoding) -> JSONPrimitive.Number {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "number", at: self.codingPath)
@@ -525,10 +552,12 @@ extension JSONPrimitiveDecoder {
         return number
     }
     
+    @_optimize(size)
     public func decodeNil() throws(CodingError.Decoding) -> Bool {
         return value == .null
     }
     
+    @_optimize(size)
     public func decodeOptional(_ closure: (inout Self) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
         if try self.decodeNil() {
             return
@@ -537,6 +566,7 @@ extension JSONPrimitiveDecoder {
         try closure(&copy)
     }
     
+    @_optimize(size)
     func decodeUnhintedNumber<V: JSONDecodingVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V, number: JSONPrimitive.Number) throws(CodingError.Decoding) -> V.DecodedValue {
         // Check if the visitor wants arbitrary precision numbers
         if visitor.prefersArbitraryPrecisionNumbers {
@@ -552,6 +582,7 @@ extension JSONPrimitiveDecoder {
         return try decodeUnhintedNumberCommon(visitor, number: number)
     }
     
+    @_optimize(size)
     func decodeUnhintedNumberCommon<V: DecodingNumberVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V, number: JSONPrimitive.Number) throws(CodingError.Decoding) -> V.DecodedValue {
         do throws(_JSONDecodingError) {
             return try number.visit(visitor)
@@ -565,6 +596,7 @@ extension JSONPrimitiveDecoder {
         }
     }
     
+    @_optimize(size)
     public func decodeAny<V: JSONDecodingVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V) throws(CodingError.Decoding) -> V.DecodedValue {
         switch value {
         case .string(let string):
@@ -584,6 +616,7 @@ extension JSONPrimitiveDecoder {
         }
     }
     
+    @_optimize(size)
     public func decodeJSONPrimitive() -> JSONPrimitive {
         self.value
     }
@@ -602,6 +635,7 @@ extension JSONPrimitiveDecoder {
         return try body(encoded.span)
     }
 
+    @_optimize(size)
     public mutating func tryDecode<T: ~Copyable>(
         _ closure: (inout Self) throws(CodingError.Decoding) -> T
     ) -> Result<T, CodingError.Decoding> {
@@ -623,12 +657,14 @@ extension JSONPrimitiveDecoder {
         return try asJSON(type)
     }
     
+    @_optimize(size)
     public mutating func decode<T: CommonDecodable & ~Copyable>(_ type: T.Type) throws(CodingError.Decoding) -> T {
         return try T.decode(from: &self)
     }
     
 #if !hasFeature(Embedded)
     @_disfavoredOverload
+    @_optimize(size)
     public mutating func decode<T: Decodable>(_ t: T.Type) throws(CodingError.Decoding) -> T {
         // JSONPrimitiveDecoder already has a JSONPrimitive, so we can directly create an AdaptorDecoder
         let decoder = AdaptorDecoder(
@@ -653,6 +689,7 @@ extension JSONPrimitiveDecoder {
 extension JSONPrimitiveDecoder: CommonDecoder {
     // NOTE: Identical to `decodeStruct` because `DictionaryDecoder == StructDecoder` here. Open API
     // question: should `CommonDecoder` provide this as a default when the two associated types match?
+    @_optimize(size)
     public mutating func decodeDictionary<T: ~Copyable>(_ closure: (inout StructDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         try decodeStruct(closure)
     }
@@ -661,38 +698,15 @@ extension JSONPrimitiveDecoder: CommonDecoder {
     // disambiguation technique used by `decode(_:)` above, and/or `Decodable` element variants.
     @_optimize(size)
     public mutating func decode<Key: CodingStringKeyRepresentable & Hashable, Value: CommonDecodable>(_: [Key : Value].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Key : Value] {
-        guard case let .dictionary(elements) = value else {
-            throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
+        try _decodeDictionary { decoder throws(CodingError.Decoding) in
+            try decoder.decode(Value.self)
         }
-        guard self.depth < Self.maximumRecursionDepth else {
-            throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
-        }
-        
-        let options = self.options
-        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: codingPath.appending(""), depth: self.depth + 1)
-        let mapped = try elements.map { pair throws(CodingError.Decoding) in
-            decoder.codingPath.replaceLast(with: pair.key)
-            decoder.value = pair.value
-            return (try Key.codingStringKeyVisitor.visitString(pair.key), try decoder.decode(Value.self))
-        }
-        return Dictionary(mapped, uniquingKeysWith: { (existing, new) in existing })
     }
     
     @_optimize(size)
     public mutating func decode<Element: CommonDecodable>(_: [Element].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Element] {
-        guard case let .array(array) = value else {
-            throw value.typeMismatchError(expectedTypeDescription: "array", at: self.codingPath)
-        }
-        guard self.depth < Self.maximumRecursionDepth else {
-            throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
-        }
-        
-        let options = self.options
-        var decoder = JSONPrimitiveDecoder(value: .null, options: options, codingPath: codingPath.appending(index: -1), depth: self.depth + 1)
-        return try array.map { el throws(CodingError.Decoding) in
-            decoder.codingPath.incrementLast()
-            decoder.value = el
-            return try decoder.decode(Element.self)
+        try _decodeArray { decoder throws(CodingError.Decoding) in
+            try decoder.decode(Element.self)
         }
     }
     
@@ -728,14 +742,17 @@ extension JSONPrimitiveDecoder: CommonDecoder {
     struct JSONPrimitiveStringByteIterator: JSONByteIterator {
         var iterator: String.UTF8View.Iterator
         
+        @_optimize(size)
         init(string: String) {
             self.iterator = string.utf8.makeIterator()
         }
         
+        @_optimize(size)
         mutating func nextByte() -> UInt8? {
             self.iterator.next()
         }
         
+        @_optimize(size)
         func finish() {}
     }
     
@@ -764,42 +781,6 @@ extension JSONPrimitiveDecoder: CommonDecoder {
         do throws(_JSONDecodingError) {
             switch self.value {
             case .string(let string):
-                let rawSpan = string.utf8Span.span.bytes
-                let srcCount = rawSpan.byteCount
-                let maxDecoded = (srcCount &>> 2) &* 3
-                if maxDecoded <= 256 {
-                    let maybeValue: V.DecodedValue? = try rawSpan.withUnsafeBytes { srcBuf throws(CodingError.Decoding) in
-                        try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { dstBuf throws(CodingError.Decoding) in
-                            let decodedLen: Int
-                            if srcCount == 0 {
-                                decodedLen = 0
-                            } else if let srcBase = srcBuf.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                                      let dstBase = dstBuf.baseAddress {
-                                decodedLen = JSONParserDecoder.ParserState.DocumentReader._decodeBase64SIMD16(src: srcBase, count: srcCount, dst: dstBase)
-                            } else {
-                                decodedLen = -1
-                            }
-                            guard decodedLen >= 0 else { return nil }
-                            let outSpan = RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: dstBuf.baseAddress, count: decodedLen))
-                            return try visitor.visitBytes(outSpan)
-                        }
-                    } ^^ .decodingError
-                    if let value = maybeValue {
-                        return value
-                    }
-                } else {
-                    let dstBuf = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: maxDecoded)
-                    defer { dstBuf.deallocate() }
-                    let decodedLen: Int = rawSpan.withUnsafeBytes { srcBuf in
-                        guard let srcBase = srcBuf.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                              let dstBase = dstBuf.baseAddress else { return -1 }
-                        return JSONParserDecoder.ParserState.DocumentReader._decodeBase64SIMD16(src: srcBase, count: srcCount, dst: dstBase)
-                    }
-                    if decodedLen >= 0 {
-                        let outSpan = RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: dstBuf.baseAddress, count: decodedLen))
-                        return try visitor.visitBytes(outSpan) ^^ .decodingError
-                    }
-                }
                 var iterator = JSONBase64ByteIterator(iterator: JSONPrimitiveStringByteIterator(string: string))
                 let result = try visitor.visitBytes(&iterator) ^^ .decodingError
                 try iterator.finish()
