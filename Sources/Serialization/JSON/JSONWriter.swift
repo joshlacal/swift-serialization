@@ -1152,6 +1152,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     // inlined once inside `NewCodable`.
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, boolValue value: Bool) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
@@ -1174,6 +1175,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, uint64Value value: UInt64) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
@@ -1189,6 +1191,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, int64Value value: Int64) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
@@ -1209,6 +1212,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, uint128Value value: UInt128) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
@@ -1224,6 +1228,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, int128Value value: Int128) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
@@ -1244,6 +1249,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, stringValue value: borrowing String) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
@@ -1274,6 +1280,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, finiteDoubleValue value: Double) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
@@ -1289,6 +1296,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, finiteFloatValue value: Float) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
@@ -1304,6 +1312,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writeObjectFieldNil(_ key: StaticString, first: Bool, checkForEscapes: Bool) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
@@ -1449,6 +1458,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writePreformattedField(_ prefix: StaticString, int128Value value: Int128) {
         if _fastPath(!pretty) {
@@ -1467,6 +1477,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writePreformattedField(_ prefix: StaticString, uint128Value value: UInt128) {
         if _fastPath(!pretty) {

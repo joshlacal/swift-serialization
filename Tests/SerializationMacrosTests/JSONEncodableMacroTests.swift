@@ -34,7 +34,7 @@ struct JSONEncodableMacroTests {
                 let age: Int
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Person {
                 let name: String
                 let age: Int
@@ -46,7 +46,7 @@ struct JSONEncodableMacroTests {
                     case name
                     case age
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -62,12 +62,13 @@ struct JSONEncodableMacroTests {
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields.name, value: self.name)
-                        try structEncoder.encode(field: JSONCodingFields.age, value: self.age)
+                        structEncoder._reserveCompactCapacity(32)
+                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
                     }
                 }
             }
-            """,
+            """#,
             macros: testMacros
         )
     }
@@ -81,7 +82,7 @@ struct JSONEncodableMacroTests {
                 let title: String
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Post {
                 let publishDate: String
                 let title: String
@@ -93,7 +94,7 @@ struct JSONEncodableMacroTests {
                     case publishDate
                     case title
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .publishDate:
@@ -109,12 +110,13 @@ struct JSONEncodableMacroTests {
             extension Post: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields.publishDate, value: self.publishDate)
-                        try structEncoder.encode(field: JSONCodingFields.title, value: self.title)
+                        structEncoder._reserveCompactCapacity(44)
+                        try structEncoder._encodePreformatted("\"date_published\":", value: self.publishDate)
+                        try structEncoder._encodePreformatted(",\"title\":", value: self.title)
                     }
                 }
             }
-            """,
+            """#,
             macros: testMacros
         )
     }
@@ -128,7 +130,7 @@ struct JSONEncodableMacroTests {
                 let rating: Double?
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Item {
                 let name: String
                 let rating: Double?
@@ -140,7 +142,7 @@ struct JSONEncodableMacroTests {
                     case name
                     case rating
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -156,12 +158,13 @@ struct JSONEncodableMacroTests {
             extension Item: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields.name, value: self.name)
-                        try structEncoder.encode(field: JSONCodingFields.rating, value: self.rating)
+                        structEncoder._reserveCompactCapacity(35)
+                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                        try structEncoder._encodePreformatted(",\"rating\":", value: self.rating)
                     }
                 }
             }
-            """,
+            """#,
             macros: testMacros
         )
     }
@@ -177,7 +180,7 @@ struct JSONEncodableMacroTests {
                 }
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Thing {
                 let name: String
                 var displayName: String {
@@ -190,7 +193,7 @@ struct JSONEncodableMacroTests {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -204,11 +207,12 @@ struct JSONEncodableMacroTests {
             extension Thing: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields.name, value: self.name)
+                        structEncoder._reserveCompactCapacity(17)
+                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
                     }
                 }
             }
-            """,
+            """#,
             macros: testMacros
         )
     }
@@ -222,7 +226,7 @@ struct JSONEncodableMacroTests {
                 let name: String
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Config {
                 static let defaultName = "test"
                 let name: String
@@ -233,7 +237,7 @@ struct JSONEncodableMacroTests {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -247,11 +251,12 @@ struct JSONEncodableMacroTests {
             extension Config: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields.name, value: self.name)
+                        structEncoder._reserveCompactCapacity(17)
+                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
                     }
                 }
             }
-            """,
+            """#,
             macros: testMacros
         )
     }
@@ -308,7 +313,7 @@ struct JSONEncodableMacroTests {
                 lazy var uppercasedName: String = name.uppercased()
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Cached {
                 let name: String
                 lazy var uppercasedName: String = name.uppercased()
@@ -319,7 +324,7 @@ struct JSONEncodableMacroTests {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -333,11 +338,12 @@ struct JSONEncodableMacroTests {
             extension Cached: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields.name, value: self.name)
+                        structEncoder._reserveCompactCapacity(17)
+                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
                     }
                 }
             }
-            """,
+            """#,
             macros: testMacros
         )
     }
@@ -351,19 +357,19 @@ struct JSONEncodableMacroTests {
                 let age: Int
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct WithDefault {
                 let name: String = "default"
                 let age: Int
             }
-            
+
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension WithDefault {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
                     case age
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -379,12 +385,13 @@ struct JSONEncodableMacroTests {
             extension WithDefault: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields.name, value: self.name)
-                        try structEncoder.encode(field: JSONCodingFields.age, value: self.age)
+                        structEncoder._reserveCompactCapacity(32)
+                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
                     }
                 }
             }
-            """,
+            """#,
             macros: testMacros
         )
     }
@@ -398,7 +405,7 @@ struct JSONEncodableMacroTests {
                 let age: Int
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct User {
                 let userName: String
                 let age: Int
@@ -410,7 +417,7 @@ struct JSONEncodableMacroTests {
                     case userName
                     case age
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .userName:
@@ -426,12 +433,13 @@ struct JSONEncodableMacroTests {
             extension User: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields.userName, value: self.userName)
-                        try structEncoder.encode(field: JSONCodingFields.age, value: self.age)
+                        structEncoder._reserveCompactCapacity(36)
+                        try structEncoder._encodePreformatted("\"userName\":", value: self.userName)
+                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
                     }
                 }
             }
-            """,
+            """#,
             macros: testMacros
         )
     }
@@ -447,7 +455,7 @@ struct JSONEncodableMacroTests {
                 let name: String
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Observed {
                 var count: Int {
                     didSet { print(count) }
@@ -461,7 +469,7 @@ struct JSONEncodableMacroTests {
                     case count
                     case name
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .count:
@@ -477,12 +485,13 @@ struct JSONEncodableMacroTests {
             extension Observed: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields.count, value: self.count)
-                        try structEncoder.encode(field: JSONCodingFields.name, value: self.name)
+                        structEncoder._reserveCompactCapacity(34)
+                        try structEncoder._encodePreformatted("\"count\":", value: self.count)
+                        try structEncoder._encodePreformatted(",\"name\":", value: self.name)
                     }
                 }
             }
-            """,
+            """#,
             macros: testMacros
         )
     }
@@ -495,7 +504,7 @@ struct JSONEncodableMacroTests {
                 public let name: String
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             public struct Person {
                 public let name: String
             }
@@ -505,7 +514,7 @@ struct JSONEncodableMacroTests {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -519,11 +528,12 @@ struct JSONEncodableMacroTests {
             extension Person: JSONEncodable {
                 public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields.name, value: self.name)
+                        structEncoder._reserveCompactCapacity(17)
+                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
                     }
                 }
             }
-            """,
+            """#,
             macros: testMacros
         )
     }
@@ -557,7 +567,7 @@ struct JSONEncodableMacroTests {
                     case east
                     case west
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .north:
@@ -614,7 +624,7 @@ struct JSONEncodableMacroTests {
                     case circle
                     case rectangle
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .circle:
@@ -627,7 +637,7 @@ struct JSONEncodableMacroTests {
                     enum CircleFields: JSONOptimizedEncodingField {
                         case radius
 
-                        @_transparent
+                        @_optimize(size)
                         var staticString: StaticString {
                             switch self {
                             case .radius:
@@ -640,7 +650,7 @@ struct JSONEncodableMacroTests {
                         case width
                         case height
 
-                        @_transparent
+                        @_optimize(size)
                         var staticString: StaticString {
                             switch self {
                             case .width:
@@ -695,7 +705,7 @@ struct JSONEncodableMacroTests {
                     case success
                     case failure
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .success:
@@ -708,7 +718,7 @@ struct JSONEncodableMacroTests {
                     enum SuccessFields: JSONOptimizedEncodingField {
                         case value
 
-                        @_transparent
+                        @_optimize(size)
                         var staticString: StaticString {
                             switch self {
                             case .value:
@@ -758,7 +768,7 @@ struct JSONEncodableMacroTests {
                     case single
                     case pair
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .single:
@@ -771,7 +781,7 @@ struct JSONEncodableMacroTests {
                     enum SingleFields: JSONOptimizedEncodingField {
                         case _0
 
-                        @_transparent
+                        @_optimize(size)
                         var staticString: StaticString {
                             switch self {
                             case ._0:
@@ -784,7 +794,7 @@ struct JSONEncodableMacroTests {
                         case _0
                         case _1
 
-                        @_transparent
+                        @_optimize(size)
                         var staticString: StaticString {
                             switch self {
                             case ._0:
@@ -839,7 +849,7 @@ struct JSONEncodableMacroTests {
                     case inProgress
                     case done
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .inProgress:

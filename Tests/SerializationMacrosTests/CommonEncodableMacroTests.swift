@@ -46,7 +46,7 @@ struct CommonEncodableMacroTests {
                     case name
                     case age
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -93,7 +93,7 @@ struct CommonEncodableMacroTests {
                     case publishDate
                     case title
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .publishDate:
@@ -140,7 +140,7 @@ struct CommonEncodableMacroTests {
                     case name
                     case rating
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -190,7 +190,7 @@ struct CommonEncodableMacroTests {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case name
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -233,7 +233,7 @@ struct CommonEncodableMacroTests {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case name
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -319,7 +319,7 @@ struct CommonEncodableMacroTests {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case name
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -363,7 +363,7 @@ struct CommonEncodableMacroTests {
                     case name
                     case age
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -410,7 +410,7 @@ struct CommonEncodableMacroTests {
                     case userName
                     case age
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .userName:
@@ -461,7 +461,7 @@ struct CommonEncodableMacroTests {
                     case count
                     case name
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .count:
@@ -505,7 +505,7 @@ struct CommonEncodableMacroTests {
                 enum CommonCodingFields: StaticStringEncodingField {
                     case name
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -551,7 +551,7 @@ struct CommonEncodableMacroTests {
                     case north
                     case south
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .north:
@@ -600,7 +600,7 @@ struct CommonEncodableMacroTests {
                     case circle
                     case point
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .circle:
@@ -613,7 +613,7 @@ struct CommonEncodableMacroTests {
                     enum CircleFields: StaticStringEncodingField {
                         case radius
 
-                        @_transparent
+                        @inline(__always)
                         var staticString: StaticString {
                             switch self {
                             case .radius:
@@ -663,7 +663,7 @@ struct CommonEncodableMacroTests {
                     case single
                     case pair
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .single:
@@ -676,7 +676,7 @@ struct CommonEncodableMacroTests {
                     enum SingleFields: StaticStringEncodingField {
                         case _0
 
-                        @_transparent
+                        @inline(__always)
                         var staticString: StaticString {
                             switch self {
                             case ._0:
@@ -689,7 +689,7 @@ struct CommonEncodableMacroTests {
                         case _0
                         case _1
 
-                        @_transparent
+                        @inline(__always)
                         var staticString: StaticString {
                             switch self {
                             case ._0:
@@ -744,7 +744,7 @@ struct CommonEncodableMacroTests {
                     case inProgress
                     case done
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .inProgress:

@@ -28,12 +28,12 @@ struct CommonCodableMacroTests {
                 let age: Int
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Person {
                 let name: String
                 let age: Int
             }
-            
+
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
                 enum CommonCodingFields: StaticStringCodingField {
@@ -41,7 +41,7 @@ struct CommonCodableMacroTests {
                     case age
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -53,15 +53,43 @@ struct CommonCodableMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "name":
+                    .name
+                case "age":
+                    .age
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "name":
-                            .name
-                        case "age":
-                            .age
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 3:
+                                if _NewCodableMacroSupport.loadU24(_base) == 0x656761 {
+                            return .age
                         }
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                            return .name
+                        }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -95,17 +123,23 @@ struct CommonCodableMacroTests {
                                 break
                             }
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Person(name: name, age: age)
                         }
-                        guard let age else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'age'")
-                        }
-                        return Person(name: name, age: age)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
                     }
                 }
             }
-            """,
+            """#,
             macros: codableTestMacros
         )
     }
@@ -124,7 +158,7 @@ struct CommonCodableMacroTests {
                 let name: String
                 let rating: Double?
             }
-            
+
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
                 enum CommonCodingFields: StaticStringCodingField {
@@ -132,7 +166,7 @@ struct CommonCodableMacroTests {
                     case rating
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -144,15 +178,43 @@ struct CommonCodableMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "name":
+                    .name
+                case "rating":
+                    .rating
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "name":
-                            .name
-                        case "rating":
-                            .rating
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                            return .name
                         }
+                            case 6:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x676e697469746172 {
+                            return .rating
+                        }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -187,7 +249,7 @@ struct CommonCodableMacroTests {
                             }
                         }
                         guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                try CodingError._throwMissingRequiredField("name")
                         }
                         return Item(name: name, rating: rating)
                     }
@@ -207,12 +269,12 @@ struct CommonCodableMacroTests {
                 let title: String
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Post {
                 let publishDate: String
                 let title: String
             }
-            
+
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post {
                 enum CommonCodingFields: StaticStringCodingField {
@@ -220,7 +282,7 @@ struct CommonCodableMacroTests {
                     case title
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .publishDate:
@@ -232,15 +294,43 @@ struct CommonCodableMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "date_published":
+                    .publishDate
+                case "title":
+                    .title
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "date_published":
-                            .publishDate
-                        case "title":
-                            .title
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 5:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x656c74696c746974 {
+                            return .title
                         }
+                            case 14:
+                                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6275705f65746164) | (_NewCodableMacroSupport.loadU64(_base, offset: 6) ^ 0x64656873696c6275)) == 0 {
+                            return .publishDate
+                        }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -274,17 +364,23 @@ struct CommonCodableMacroTests {
                                 break
                             }
                         }
-                        guard let publishDate else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'date_published'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let publishDate else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let title else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Post(publishDate: publishDate, title: title)
                         }
-                        guard let title else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'title'")
-                        }
-                        return Post(publishDate: publishDate, title: title)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "date_published\0title")
                     }
                 }
             }
-            """,
+            """#,
             macros: codableTestMacros
         )
     }
@@ -335,7 +431,7 @@ struct CommonCodableMacroTests {
                 let name: String
                 let locale: String
             }
-            
+
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config {
                 enum CommonCodingFields: StaticStringCodingField {
@@ -343,7 +439,7 @@ struct CommonCodableMacroTests {
                     case locale
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -355,15 +451,43 @@ struct CommonCodableMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "name":
+                    .name
+                case "locale":
+                    .locale
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "name":
-                            .name
-                        case "locale":
-                            .locale
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                            return .name
                         }
+                            case 6:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x656c616361636f6c {
+                            return .locale
+                        }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -398,7 +522,7 @@ struct CommonCodableMacroTests {
                             }
                         }
                         guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                try CodingError._throwMissingRequiredField("name")
                         }
                         return Config(name: name, locale: locale ?? "en")
                     }
@@ -423,7 +547,7 @@ struct CommonCodableMacroTests {
                 let name: String
                 var locale: String = "en"
             }
-            
+
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config {
                 enum CommonCodingFields: StaticStringCodingField {
@@ -431,7 +555,7 @@ struct CommonCodableMacroTests {
                     case locale
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -443,15 +567,43 @@ struct CommonCodableMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "name":
+                    .name
+                case "locale":
+                    .locale
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "name":
-                            .name
-                        case "locale":
-                            .locale
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                            return .name
                         }
+                            case 6:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x656c616361636f6c {
+                            return .locale
+                        }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -486,7 +638,7 @@ struct CommonCodableMacroTests {
                             }
                         }
                         guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                try CodingError._throwMissingRequiredField("name")
                         }
                         return Config(name: name, locale: locale ?? "en")
                     }
@@ -535,14 +687,14 @@ struct CommonCodableMacroTests {
             struct User {
                 let userName: String
             }
-            
+
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
                 enum CommonCodingFields: StaticStringCodingField {
                     case userName
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .userName:
@@ -552,15 +704,43 @@ struct CommonCodableMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "userName":
+                    .userName
+                case "user_name":
+                    .userName
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "userName":
-                            .userName
-                        case "user_name":
-                            .userName
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 8:
+                                if _NewCodableMacroSupport.loadU64(_base) == 0x656d614e72657375 {
+                            return .userName
                         }
+                            case 9:
+                                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6d616e5f72657375) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x656d616e5f726573)) == 0 {
+                            return .userName
+                        }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -591,7 +771,7 @@ struct CommonCodableMacroTests {
                             }
                         }
                         guard let userName else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'userName'")
+                try CodingError._throwMissingRequiredField("userName")
                         }
                         return User(userName: userName)
                     }
@@ -614,14 +794,14 @@ struct CommonCodableMacroTests {
             struct User {
                 let userName: String
             }
-            
+
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
                 enum CommonCodingFields: StaticStringCodingField {
                     case userName
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .userName:
@@ -631,15 +811,43 @@ struct CommonCodableMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "user_name":
+                    .userName
+                case "username":
+                    .userName
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "user_name":
-                            .userName
-                        case "username":
-                            .userName
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 8:
+                                if _NewCodableMacroSupport.loadU64(_base) == 0x656d616e72657375 {
+                            return .userName
                         }
+                            case 9:
+                                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6d616e5f72657375) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x656d616e5f726573)) == 0 {
+                            return .userName
+                        }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -670,7 +878,7 @@ struct CommonCodableMacroTests {
                             }
                         }
                         guard let userName else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'user_name'")
+                try CodingError._throwMissingRequiredField("user_name")
                         }
                         return User(userName: userName)
                     }
@@ -690,7 +898,7 @@ struct CommonCodableMacroTests {
                 public let age: Int
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             public struct Person {
                 public let name: String
                 public let age: Int
@@ -703,7 +911,7 @@ struct CommonCodableMacroTests {
                     case age
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -715,15 +923,43 @@ struct CommonCodableMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "name":
+                    .name
+                case "age":
+                    .age
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "name":
-                            .name
-                        case "age":
-                            .age
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 3:
+                                if _NewCodableMacroSupport.loadU24(_base) == 0x656761 {
+                            return .age
                         }
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                            return .name
+                        }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -757,17 +993,23 @@ struct CommonCodableMacroTests {
                                 break
                             }
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Person(name: name, age: age)
                         }
-                        guard let age else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'age'")
-                        }
-                        return Person(name: name, age: age)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
                     }
                 }
             }
-            """,
+            """#,
             macros: codableTestMacros
         )
     }
@@ -815,7 +1057,7 @@ struct CommonCodableMacroTests {
                     case north
                     case south
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .north:
@@ -825,15 +1067,44 @@ struct CommonCodableMacroTests {
                         }
                     }
 
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                        return switch UTF8SpanComparator(key) {
                         case "north":
                             .north
                         case "south":
                             .south
                         default:
-                            throw CodingError.unknownKey(key)
+                            try CodingError._throwUnknownKey(key)
                         }
+                    }
+
+                    @inline(never)
+                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 5:
+                                switch _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) {
+                                case 0x6874726f74726f6e:
+                                    return .north
+                                case 0x6874756f74756f73:
+                                    return .south
+                                default:
+                                    break
+                                }
+                            default:
+                                break
+                            }
+                        }
+                        try CodingError._throwUnknownKey(key)
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -852,6 +1123,7 @@ struct CommonCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction: CommonDecodable {
+                @_optimize(size)
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Direction {
                     var _codingField: CommonCodingFields?
                     return try decoder.decodeEnumCase { fieldDecoder throws(CodingError.Decoding) in
@@ -892,7 +1164,7 @@ struct CommonCodableMacroTests {
                     case circle
                     case point
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .circle:
@@ -902,21 +1174,49 @@ struct CommonCodableMacroTests {
                         }
                     }
 
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                        return switch UTF8SpanComparator(key) {
                         case "circle":
                             .circle
                         case "point":
                             .point
                         default:
-                            throw CodingError.unknownKey(key)
+                            try CodingError._throwUnknownKey(key)
                         }
+                    }
+
+                    @inline(never)
+                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 5:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x746e696f6e696f70 {
+                                    return .point
+                                }
+                            case 6:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x656c637263726963 {
+                                    return .circle
+                                }
+                            default:
+                                break
+                            }
+                        }
+                        try CodingError._throwUnknownKey(key)
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
 
                     enum CircleFields: StaticStringCodingField {
                         case radius
 
-                        @_transparent
+                        @inline(__always)
                         var staticString: StaticString {
                             switch self {
                             case .radius:
@@ -924,15 +1224,40 @@ struct CommonCodableMacroTests {
                             }
                         }
 
-                        static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CircleFields {
-                            switch UTF8SpanComparator(key) {
-                            case "radius":
-                                .radius
-                            default:
-                                throw CodingError.unknownKey(key)
-                            }
+                        @inline(never)
+                        @_optimize(size)
+                        private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CircleFields {
+                        return switch UTF8SpanComparator(key) {
+                        case "radius":
+                            .radius
+                        default:
+                            try CodingError._throwUnknownKey(key)
+                        }
                         }
 
+                        @inline(never)
+                        static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CircleFields {
+                            #if _endian(little)
+                            if _fastPath(key.isKnownASCII) {
+                                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                            let _buf = _cmp.buffer
+                            if let _base = _buf.baseAddress {
+                                switch _buf.count {
+                                case 6:
+                                    if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x7375696469646172 {
+                                    return .radius
+                                }
+                                default:
+                                break
+                                }
+                            }
+                            try CodingError._throwUnknownKey(key)
+                            }
+                            #endif
+                            return try _fieldCanonicalFallback(for: key)
+                        }
+
+                        @_optimize(size)
                         static func decode(from decoder: inout some CommonStructDecoder & ~Escapable) throws(CodingError.Decoding) -> Shape {
                             var radius: Double?
                             var _field: CircleFields?
@@ -945,7 +1270,7 @@ struct CommonCodableMacroTests {
                                 }
                             }
                             guard let radius else {
-                                throw CodingError.dataCorrupted(debugDescription: "Missing required fields")
+                                try CodingError._throwMissingRequiredFields()
                             }
                             return .circle(radius: radius)
                         }
@@ -969,6 +1294,7 @@ struct CommonCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape: CommonDecodable {
+                @_optimize(size)
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Shape {
                     var _codingField: CommonCodingFields?
                     return try decoder.decodeEnumCase { fieldDecoder throws(CodingError.Decoding) in
@@ -1009,7 +1335,7 @@ struct CommonCodableMacroTests {
                     case single
                     case pair
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .single:
@@ -1019,21 +1345,49 @@ struct CommonCodableMacroTests {
                         }
                     }
 
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                        return switch UTF8SpanComparator(key) {
                         case "single":
                             .single
                         case "pair":
                             .pair
                         default:
-                            throw CodingError.unknownKey(key)
+                            try CodingError._throwUnknownKey(key)
                         }
+                    }
+
+                    @inline(never)
+                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x72696170 {
+                                    return .pair
+                                }
+                            case 6:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x656c676e676e6973 {
+                                    return .single
+                                }
+                            default:
+                                break
+                            }
+                        }
+                        try CodingError._throwUnknownKey(key)
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
 
                     enum SingleFields: StaticStringCodingField {
                         case _0
 
-                        @_transparent
+                        @inline(__always)
                         var staticString: StaticString {
                             switch self {
                             case ._0:
@@ -1041,15 +1395,40 @@ struct CommonCodableMacroTests {
                             }
                         }
 
-                        static func field(for key: UTF8Span) throws(CodingError.Decoding) -> SingleFields {
-                            switch UTF8SpanComparator(key) {
-                            case "_0":
-                                ._0
-                            default:
-                                throw CodingError.unknownKey(key)
-                            }
+                        @inline(never)
+                        @_optimize(size)
+                        private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> SingleFields {
+                        return switch UTF8SpanComparator(key) {
+                        case "_0":
+                            ._0
+                        default:
+                            try CodingError._throwUnknownKey(key)
+                        }
                         }
 
+                        @inline(never)
+                        static func field(for key: UTF8Span) throws(CodingError.Decoding) -> SingleFields {
+                            #if _endian(little)
+                            if _fastPath(key.isKnownASCII) {
+                                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                            let _buf = _cmp.buffer
+                            if let _base = _buf.baseAddress {
+                                switch _buf.count {
+                                case 2:
+                                    if _NewCodableMacroSupport.loadU16(_base) == 0x305f {
+                                    return ._0
+                                }
+                                default:
+                                break
+                                }
+                            }
+                            try CodingError._throwUnknownKey(key)
+                            }
+                            #endif
+                            return try _fieldCanonicalFallback(for: key)
+                        }
+
+                        @_optimize(size)
                         static func decode(from decoder: inout some CommonStructDecoder & ~Escapable) throws(CodingError.Decoding) -> Wrapper {
                             var _0: Int?
                             var _field: SingleFields?
@@ -1062,7 +1441,7 @@ struct CommonCodableMacroTests {
                                 }
                             }
                             guard let _0 else {
-                                throw CodingError.dataCorrupted(debugDescription: "Missing required fields")
+                                try CodingError._throwMissingRequiredFields()
                             }
                             return .single(_0)
                         }
@@ -1072,7 +1451,7 @@ struct CommonCodableMacroTests {
                         case _0
                         case _1
 
-                        @_transparent
+                        @inline(__always)
                         var staticString: StaticString {
                             switch self {
                             case ._0:
@@ -1082,17 +1461,47 @@ struct CommonCodableMacroTests {
                             }
                         }
 
-                        static func field(for key: UTF8Span) throws(CodingError.Decoding) -> PairFields {
-                            switch UTF8SpanComparator(key) {
-                            case "_0":
-                                ._0
-                            case "_1":
-                                ._1
-                            default:
-                                throw CodingError.unknownKey(key)
-                            }
+                        @inline(never)
+                        @_optimize(size)
+                        private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> PairFields {
+                        return switch UTF8SpanComparator(key) {
+                        case "_0":
+                            ._0
+                        case "_1":
+                            ._1
+                        default:
+                            try CodingError._throwUnknownKey(key)
+                        }
                         }
 
+                        @inline(never)
+                        static func field(for key: UTF8Span) throws(CodingError.Decoding) -> PairFields {
+                            #if _endian(little)
+                            if _fastPath(key.isKnownASCII) {
+                                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                            let _buf = _cmp.buffer
+                            if let _base = _buf.baseAddress {
+                                switch _buf.count {
+                                case 2:
+                                    switch _NewCodableMacroSupport.loadU16(_base) {
+                                    case 0x305f:
+                                    return ._0
+                                    case 0x315f:
+                                    return ._1
+                                    default:
+                                    break
+                                    }
+                                default:
+                                break
+                                }
+                            }
+                            try CodingError._throwUnknownKey(key)
+                            }
+                            #endif
+                            return try _fieldCanonicalFallback(for: key)
+                        }
+
+                        @_optimize(size)
                         static func decode(from decoder: inout some CommonStructDecoder & ~Escapable) throws(CodingError.Decoding) -> Wrapper {
                             var _0: String?
                             var _1: Int?
@@ -1108,7 +1517,7 @@ struct CommonCodableMacroTests {
                                 }
                             }
                             guard let _0, let _1 else {
-                                throw CodingError.dataCorrupted(debugDescription: "Missing required fields")
+                                try CodingError._throwMissingRequiredFields()
                             }
                             return .pair(_0, _1)
                         }
@@ -1135,6 +1544,7 @@ struct CommonCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Wrapper: CommonDecodable {
+                @_optimize(size)
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Wrapper {
                     var _codingField: CommonCodingFields?
                     return try decoder.decodeEnumCase { fieldDecoder throws(CodingError.Decoding) in
@@ -1175,7 +1585,7 @@ struct CommonCodableMacroTests {
                     case inProgress
                     case done
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .inProgress:
@@ -1185,15 +1595,43 @@ struct CommonCodableMacroTests {
                         }
                     }
 
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                        return switch UTF8SpanComparator(key) {
                         case "in_progress":
                             .inProgress
                         case "done":
                             .done
                         default:
-                            throw CodingError.unknownKey(key)
+                            try CodingError._throwUnknownKey(key)
                         }
+                    }
+
+                    @inline(never)
+                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656e6f64 {
+                                    return .done
+                                }
+                            case 11:
+                                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x72676f72705f6e69) | (_NewCodableMacroSupport.loadU64(_base, offset: 3) ^ 0x73736572676f7270)) == 0 {
+                                    return .inProgress
+                                }
+                            default:
+                                break
+                            }
+                        }
+                        try CodingError._throwUnknownKey(key)
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -1212,6 +1650,7 @@ struct CommonCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status: CommonDecodable {
+                @_optimize(size)
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Status {
                     var _codingField: CommonCodingFields?
                     return try decoder.decodeEnumCase { fieldDecoder throws(CodingError.Decoding) in
@@ -1252,7 +1691,7 @@ struct CommonCodableMacroTests {
                     case inProgress
                     case done
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .inProgress:
@@ -1262,8 +1701,10 @@ struct CommonCodableMacroTests {
                         }
                     }
 
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                        return switch UTF8SpanComparator(key) {
                         case "in_progress":
                             .inProgress
                         case "in-progress":
@@ -1271,8 +1712,43 @@ struct CommonCodableMacroTests {
                         case "done":
                             .done
                         default:
-                            throw CodingError.unknownKey(key)
+                            try CodingError._throwUnknownKey(key)
                         }
+                    }
+
+                    @inline(never)
+                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656e6f64 {
+                                    return .done
+                                }
+                            case 11:
+                                switch _NewCodableMacroSupport.loadU64(_base) {
+                                case 0x72676f72705f6e69:
+                                    if _NewCodableMacroSupport.loadU64(_base, offset: 3) == 0x73736572676f7270 {
+                                        return .inProgress
+                                    }
+                                case 0x72676f72702d6e69:
+                                    if _NewCodableMacroSupport.loadU64(_base, offset: 3) == 0x73736572676f7270 {
+                                        return .inProgress
+                                    }
+                                default:
+                                    break
+                                }
+                            default:
+                                break
+                            }
+                        }
+                        try CodingError._throwUnknownKey(key)
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -1291,6 +1767,7 @@ struct CommonCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status: CommonDecodable {
+                @_optimize(size)
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Status {
                     var _codingField: CommonCodingFields?
                     return try decoder.decodeEnumCase { fieldDecoder throws(CodingError.Decoding) in
@@ -1333,7 +1810,7 @@ struct CommonCodableMacroTests {
                     case foo
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .foo:
@@ -1343,13 +1820,37 @@ struct CommonCodableMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "foo":
+                    .foo
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "foo":
-                            .foo
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 3:
+                                if _NewCodableMacroSupport.loadU24(_base) == 0x6f6f66 {
+                            return .foo
                         }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -1382,7 +1883,7 @@ struct CommonCodableMacroTests {
                             }
                         }
                         guard let foo else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'foo'")
+                try CodingError._throwMissingRequiredField("foo")
                         }
                         return MyType(foo: foo)
                     }
@@ -1413,7 +1914,7 @@ struct CommonCodableMacroTests {
                     case payload
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .payload:
@@ -1423,13 +1924,37 @@ struct CommonCodableMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "payload":
+                    .payload
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "payload":
-                            .payload
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 7:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 7) == 0x64616f6c6c796170 {
+                            return .payload
                         }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -1462,7 +1987,7 @@ struct CommonCodableMacroTests {
                             }
                         }
                         guard let payload else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'payload'")
+                try CodingError._throwMissingRequiredField("payload")
                         }
                         return MyType(payload: payload)
                     }
@@ -1485,7 +2010,7 @@ struct CommonCodableMacroTests {
                 let data: Data
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct MyType {
                 let createdAt: Date
                 let name: String
@@ -1500,7 +2025,7 @@ struct CommonCodableMacroTests {
                     case data
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .createdAt:
@@ -1514,17 +2039,50 @@ struct CommonCodableMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "createdAt":
+                    .createdAt
+                case "name":
+                    .name
+                case "data":
+                    .data
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "createdAt":
-                            .createdAt
-                        case "name":
-                            .name
-                        case "data":
-                            .data
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 4:
+                                switch _NewCodableMacroSupport.loadU32(_base) {
+                                case 0x656d616e:
+                            return .name
+                                case 0x61746164:
+                            return .data
+                                default:
+                            break
+                                }
+                            case 9:
+                                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x4164657461657263) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x7441646574616572)) == 0 {
+                            return .createdAt
                         }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -1566,20 +2124,27 @@ struct CommonCodableMacroTests {
                                 break
                             }
                         }
-                        guard let createdAt else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'createdAt'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let createdAt else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let name else {
+                    _missingIdx = 1
+                    break _check
+                }
+                guard let data else {
+                    _missingIdx = 2
+                    break _check
+                }
+                            return MyType(createdAt: createdAt, name: name, data: data)
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
-                        }
-                        guard let data else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'data'")
-                        }
-                        return MyType(createdAt: createdAt, name: name, data: data)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "createdAt\0name\0data")
                     }
                 }
             }
-            """,
+            """#,
             macros: codableTestMacros
         )
     }

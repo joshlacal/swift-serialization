@@ -45,6 +45,7 @@ struct CommonCodableExpansion: CodableExpansion {
     let type: CodableExpansionType
     let accessLevel: CodableDeclarationAccessLevel
 
+    let isJSONFormat = false
     let encodableProtocolName = "CommonEncodable"
     let decodableProtocolName = "CommonDecodable"
     let combinedProtocolName = "CommonCodable"

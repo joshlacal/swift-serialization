@@ -300,8 +300,7 @@ extension CodingError {
     @inline(never)
     @_optimize(size)
     public static func _throwMissingRequiredField(_ fieldName: StaticString) throws(CodingError.Decoding) -> Never {
-        let name = fieldName.withUTF8SpanForCodable { String(copying: $0) }
-        throw CodingError.dataCorrupted(debugDescription: "Missing required field '\(name)'")
+        try _throwMissingRequiredField(missingBit: 0, nulSeparatedNames: fieldName)
     }
 
     /// Throws a `dataCorrupted` error for the required field at `missingBit` within a
@@ -413,7 +412,7 @@ extension CodingError._Decoding.SourceLocation: CustomDebugStringConvertible {
     public var debugDescription: String {
         var result = ""
         var space: String {
-            result.count == 0 ? "" : " "
+            result.isEmpty ? "" : " "
         }
         if let line {
             result += "Line: \(line)"

@@ -36,7 +36,7 @@ struct CombinedMacroTests {
                 let age: Int
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Person {
                 let name: String
                 let age: Int
@@ -49,7 +49,7 @@ struct CombinedMacroTests {
                     case age
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -61,7 +61,30 @@ struct CombinedMacroTests {
                         }
                     }
 
-                    @inline(__always)
+                    #if _endian(little)
+                    @inline(never)
+                    static func _fieldRawBytes(for key: UTF8Span) -> CodingFields {
+                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 3:
+                                if _NewCodableMacroSupport.loadU24(_base) == 0x656761 {
+                        return .age
+                    }
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                        return .name
+                    }
+                            default:
+                    break
+                            }
+                        }
+                        return .unknown
+                    }
+                    #endif
+
+                    @_optimize(size)
                     static func field(for key: UTF8Span, comparator: some DecodingFieldUTF8SpanComparator & ~Escapable) throws(CodingError.Decoding) -> CodingFields {
                         switch comparator {
                         case "name":
@@ -83,14 +106,18 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        return .init(CodingFields._fieldRawBytes(for: key))
+                        #else
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #endif
                     }
                 }
             }
@@ -99,8 +126,9 @@ struct CombinedMacroTests {
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields(.name), value: self.name)
-                        try structEncoder.encode(field: JSONCodingFields(.age), value: self.age)
+                        structEncoder._reserveCompactCapacity(32)
+                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
                     }
                 }
             }
@@ -124,13 +152,19 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Person(name: name, age: age)
                         }
-                        guard let age else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'age'")
-                        }
-                        return Person(name: name, age: age)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
                     }
                 }
             }
@@ -143,14 +177,19 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            return .init(CodingFields._fieldRawBytes(for: key))
+                        }
+                        #endif
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
                     }
                 }
             }
@@ -184,17 +223,23 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Person(name: name, age: age)
                         }
-                        guard let age else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'age'")
-                        }
-                        return Person(name: name, age: age)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
                     }
                 }
             }
-            """,
+            """#,
             macros: combinedTestMacros
         )
     }
@@ -210,7 +255,7 @@ struct CombinedMacroTests {
                 let age: Int
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Person {
                 let name: String
                 let age: Int
@@ -223,7 +268,7 @@ struct CombinedMacroTests {
                     case age
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -235,7 +280,30 @@ struct CombinedMacroTests {
                         }
                     }
 
-                    @inline(__always)
+                    #if _endian(little)
+                    @inline(never)
+                    static func _fieldRawBytes(for key: UTF8Span) -> CodingFields {
+                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 3:
+                                if _NewCodableMacroSupport.loadU24(_base) == 0x656761 {
+                        return .age
+                    }
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                        return .name
+                    }
+                            default:
+                    break
+                            }
+                        }
+                        return .unknown
+                    }
+                    #endif
+
+                    @_optimize(size)
                     static func field(for key: UTF8Span, comparator: some DecodingFieldUTF8SpanComparator & ~Escapable) throws(CodingError.Decoding) -> CodingFields {
                         switch comparator {
                         case "name":
@@ -257,14 +325,19 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            return .init(CodingFields._fieldRawBytes(for: key))
+                        }
+                        #endif
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
                     }
                 }
             }
@@ -298,13 +371,19 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Person(name: name, age: age)
                         }
-                        guard let age else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'age'")
-                        }
-                        return Person(name: name, age: age)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
                     }
                 }
             }
@@ -317,14 +396,18 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        return .init(CodingFields._fieldRawBytes(for: key))
+                        #else
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #endif
                     }
                 }
             }
@@ -333,8 +416,9 @@ struct CombinedMacroTests {
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields(.name), value: self.name)
-                        try structEncoder.encode(field: JSONCodingFields(.age), value: self.age)
+                        structEncoder._reserveCompactCapacity(32)
+                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
                     }
                 }
             }
@@ -358,17 +442,23 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Person(name: name, age: age)
                         }
-                        guard let age else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'age'")
-                        }
-                        return Person(name: name, age: age)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
                     }
                 }
             }
-            """,
+            """#,
             macros: combinedTestMacros
         )
     }
@@ -384,7 +474,7 @@ struct CombinedMacroTests {
                 let value: Int
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Item {
                 let name: String
                 let value: Int
@@ -397,7 +487,7 @@ struct CombinedMacroTests {
                     case value
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -409,7 +499,30 @@ struct CombinedMacroTests {
                         }
                     }
 
-                    @inline(__always)
+                    #if _endian(little)
+                    @inline(never)
+                    static func _fieldRawBytes(for key: UTF8Span) -> CodingFields {
+                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                        return .name
+                    }
+                            case 5:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x65756c61756c6176 {
+                        return .value
+                    }
+                            default:
+                    break
+                            }
+                        }
+                        return .unknown
+                    }
+                    #endif
+
+                    @_optimize(size)
                     static func field(for key: UTF8Span, comparator: some DecodingFieldUTF8SpanComparator & ~Escapable) throws(CodingError.Decoding) -> CodingFields {
                         switch comparator {
                         case "name":
@@ -431,7 +544,7 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         base.staticString
                     }
@@ -442,8 +555,9 @@ struct CombinedMacroTests {
             extension Item: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields(.name), value: self.name)
-                        try structEncoder.encode(field: JSONCodingFields(.value), value: self.value)
+                        structEncoder._reserveCompactCapacity(34)
+                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                        try structEncoder._encodePreformatted(",\"value\":", value: self.value)
                     }
                 }
             }
@@ -456,14 +570,19 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            return .init(CodingFields._fieldRawBytes(for: key))
+                        }
+                        #endif
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
                     }
                 }
             }
@@ -487,17 +606,23 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let value else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Item(name: name, value: value)
                         }
-                        guard let value else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'value'")
-                        }
-                        return Item(name: name, value: value)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0value")
                     }
                 }
             }
-            """,
+            """#,
             macros: combinedTestMacros
         )
     }
@@ -511,7 +636,7 @@ struct CombinedMacroTests {
                 let value: Int
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Item {
                 let name: String
                 let value: Int
@@ -524,7 +649,7 @@ struct CombinedMacroTests {
                     case value
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -536,7 +661,30 @@ struct CombinedMacroTests {
                         }
                     }
 
-                    @inline(__always)
+                    #if _endian(little)
+                    @inline(never)
+                    static func _fieldRawBytes(for key: UTF8Span) -> CodingFields {
+                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                        return .name
+                    }
+                            case 5:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x65756c61756c6176 {
+                        return .value
+                    }
+                            default:
+                    break
+                            }
+                        }
+                        return .unknown
+                    }
+                    #endif
+
+                    @_optimize(size)
                     static func field(for key: UTF8Span, comparator: some DecodingFieldUTF8SpanComparator & ~Escapable) throws(CodingError.Decoding) -> CodingFields {
                         switch comparator {
                         case "name":
@@ -558,7 +706,7 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         base.staticString
                     }
@@ -583,14 +731,18 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        return .init(CodingFields._fieldRawBytes(for: key))
+                        #else
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #endif
                     }
                 }
             }
@@ -614,17 +766,23 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let value else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Item(name: name, value: value)
                         }
-                        guard let value else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'value'")
-                        }
-                        return Item(name: name, value: value)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0value")
                     }
                 }
             }
-            """,
+            """#,
             macros: combinedTestMacros
         )
     }
@@ -691,7 +849,7 @@ struct CombinedMacroTests {
                 let title: String
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Post {
                 let publishDate: String
                 let title: String
@@ -704,7 +862,7 @@ struct CombinedMacroTests {
                     case title
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .publishDate:
@@ -716,7 +874,30 @@ struct CombinedMacroTests {
                         }
                     }
 
-                    @inline(__always)
+                    #if _endian(little)
+                    @inline(never)
+                    static func _fieldRawBytes(for key: UTF8Span) -> CodingFields {
+                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 5:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x656c74696c746974 {
+                        return .title
+                    }
+                            case 14:
+                                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6275705f65746164) | (_NewCodableMacroSupport.loadU64(_base, offset: 6) ^ 0x64656873696c6275)) == 0 {
+                        return .publishDate
+                    }
+                            default:
+                    break
+                            }
+                        }
+                        return .unknown
+                    }
+                    #endif
+
+                    @_optimize(size)
                     static func field(for key: UTF8Span, comparator: some DecodingFieldUTF8SpanComparator & ~Escapable) throws(CodingError.Decoding) -> CodingFields {
                         switch comparator {
                         case "date_published":
@@ -738,14 +919,18 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        return .init(CodingFields._fieldRawBytes(for: key))
+                        #else
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #endif
                     }
                 }
             }
@@ -754,8 +939,9 @@ struct CombinedMacroTests {
             extension Post: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields(.publishDate), value: self.publishDate)
-                        try structEncoder.encode(field: JSONCodingFields(.title), value: self.title)
+                        structEncoder._reserveCompactCapacity(44)
+                        try structEncoder._encodePreformatted("\"date_published\":", value: self.publishDate)
+                        try structEncoder._encodePreformatted(",\"title\":", value: self.title)
                     }
                 }
             }
@@ -779,13 +965,19 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let publishDate else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'date_published'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let publishDate else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let title else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Post(publishDate: publishDate, title: title)
                         }
-                        guard let title else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'title'")
-                        }
-                        return Post(publishDate: publishDate, title: title)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "date_published\0title")
                     }
                 }
             }
@@ -798,14 +990,19 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            return .init(CodingFields._fieldRawBytes(for: key))
+                        }
+                        #endif
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
                     }
                 }
             }
@@ -839,17 +1036,23 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let publishDate else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'date_published'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let publishDate else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let title else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Post(publishDate: publishDate, title: title)
                         }
-                        guard let title else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'title'")
-                        }
-                        return Post(publishDate: publishDate, title: title)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "date_published\0title")
                     }
                 }
             }
-            """,
+            """#,
             macros: combinedTestMacros
         )
     }
@@ -877,7 +1080,7 @@ struct CombinedMacroTests {
                     case north
                     case south
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .north:
@@ -887,7 +1090,31 @@ struct CombinedMacroTests {
                         }
                     }
 
-                    @inline(__always)
+                    #if _endian(little)
+                    @inline(never)
+                    static func _fieldRawBytes(for key: UTF8Span) -> CodingFields? {
+                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 5:
+                                switch _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) {
+                                case 0x6874726f74726f6e:
+                                return .north
+                                case 0x6874756f74756f73:
+                                return .south
+                                default:
+                                break
+                                }
+                            default:
+                            break
+                            }
+                        }
+                        return nil
+                    }
+                    #endif
+
+                    @_optimize(size)
                     static func field(for key: UTF8Span, comparator: some DecodingFieldUTF8SpanComparator & ~Escapable) throws(CodingError.Decoding) -> CodingFields {
                         switch comparator {
                         case "north":
@@ -895,7 +1122,7 @@ struct CombinedMacroTests {
                         case "south":
                             .south
                         default:
-                            throw CodingError.unknownKey(key)
+                            try CodingError._throwUnknownKey(key)
                         }
                     }
                 }
@@ -909,14 +1136,21 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        if let _matched = CodingFields._fieldRawBytes(for: key) {
+                            return .init(_matched)
+                        }
+                        try CodingError._throwUnknownKey(key)
+                        #else
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #endif
                     }
                 }
             }
@@ -935,6 +1169,7 @@ struct CombinedMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction: JSONDecodable {
+                @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Direction {
                     var _codingField: JSONCodingFields?
                     return try decoder.decodeEnumCase { fieldDecoder throws(CodingError.Decoding) in
@@ -958,14 +1193,22 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            if let _matched = CodingFields._fieldRawBytes(for: key) {
+                                return .init(_matched)
+                            }
+                            try CodingError._throwUnknownKey(key)
+                        }
+                        #endif
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
                     }
                 }
             }
@@ -984,6 +1227,7 @@ struct CombinedMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction: CommonDecodable {
+                @_optimize(size)
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Direction {
                     var _codingField: CommonCodingFields?
                     return try decoder.decodeEnumCase { fieldDecoder throws(CodingError.Decoding) in
@@ -1026,7 +1270,7 @@ struct CombinedMacroTests {
                     case circle
                     case point
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .circle:
@@ -1036,7 +1280,30 @@ struct CombinedMacroTests {
                         }
                     }
 
-                    @inline(__always)
+                    #if _endian(little)
+                    @inline(never)
+                    static func _fieldRawBytes(for key: UTF8Span) -> CodingFields? {
+                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 5:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x746e696f6e696f70 {
+                                return .point
+                            }
+                            case 6:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x656c637263726963 {
+                                return .circle
+                            }
+                            default:
+                            break
+                            }
+                        }
+                        return nil
+                    }
+                    #endif
+
+                    @_optimize(size)
                     static func field(for key: UTF8Span, comparator: some DecodingFieldUTF8SpanComparator & ~Escapable) throws(CodingError.Decoding) -> CodingFields {
                         switch comparator {
                         case "circle":
@@ -1044,14 +1311,14 @@ struct CombinedMacroTests {
                         case "point":
                             .point
                         default:
-                            throw CodingError.unknownKey(key)
+                            try CodingError._throwUnknownKey(key)
                         }
                     }
 
                     enum CircleFields {
                         case radius
 
-                        @_transparent
+                        @inline(__always)
                         var staticString: StaticString {
                             switch self {
                             case .radius:
@@ -1059,13 +1326,32 @@ struct CombinedMacroTests {
                             }
                         }
 
-                        @inline(__always)
+                        #if _endian(little)
+                        @inline(never)
+                        static func _fieldRawBytes(for key: UTF8Span) -> CircleFields? {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                            let _buf = _cmp.buffer
+                            if let _base = _buf.baseAddress {
+                                switch _buf.count {
+                                case 6:
+                                    if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x7375696469646172 {
+                                    return .radius
+                                }
+                                default:
+                                break
+                                }
+                            }
+                            return nil
+                        }
+                        #endif
+
+                        @_optimize(size)
                         static func field(for key: UTF8Span, comparator: some DecodingFieldUTF8SpanComparator & ~Escapable) throws(CodingError.Decoding) -> CircleFields {
                             switch comparator {
                             case "radius":
                                 .radius
                             default:
-                                throw CodingError.unknownKey(key)
+                                try CodingError._throwUnknownKey(key)
                             }
                         }
                     }
@@ -1080,14 +1366,21 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        if let _matched = CodingFields._fieldRawBytes(for: key) {
+                            return .init(_matched)
+                        }
+                        try CodingError._throwUnknownKey(key)
+                        #else
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #endif
                     }
 
                     struct CircleFields: JSONOptimizedCodingField {
@@ -1096,16 +1389,24 @@ struct CombinedMacroTests {
                             self.base = base
                         }
 
-                        @_transparent
+                        @_optimize(size)
                         var staticString: StaticString {
                             base.staticString
                         }
 
                         @inline(__always)
                         static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CircleFields {
-                            .init(try CodingFields.CircleFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                            #if _endian(little)
+                            if let _matched = CodingFields.CircleFields._fieldRawBytes(for: key) {
+                                return .init(_matched)
+                            }
+                            try CodingError._throwUnknownKey(key)
+                            #else
+                            return .init(try CodingFields.CircleFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                            #endif
                         }
 
+                        @_optimize(size)
                         static func decode(from decoder: inout some JSONDictionaryDecoder & ~Escapable) throws(CodingError.Decoding) -> Shape {
                             var radius: Double?
                             var _field: CircleFields?
@@ -1118,7 +1419,7 @@ struct CombinedMacroTests {
                                 }
                             }
                             guard let radius else {
-                                throw CodingError.dataCorrupted(debugDescription: "Missing required fields")
+                                try CodingError._throwMissingRequiredFields()
                             }
                             return .circle(radius: radius)
                         }
@@ -1142,6 +1443,7 @@ struct CombinedMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape: JSONDecodable {
+                @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Shape {
                     var _codingField: JSONCodingFields?
                     return try decoder.decodeEnumCase { fieldDecoder throws(CodingError.Decoding) in
@@ -1165,14 +1467,22 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            if let _matched = CodingFields._fieldRawBytes(for: key) {
+                                return .init(_matched)
+                            }
+                            try CodingError._throwUnknownKey(key)
+                        }
+                        #endif
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
                     }
 
                     struct CircleFields: StaticStringCodingField {
@@ -1181,16 +1491,25 @@ struct CombinedMacroTests {
                             self.base = base
                         }
 
-                        @_transparent
+                        @inline(__always)
                         var staticString: StaticString {
                             base.staticString
                         }
 
                         @inline(__always)
                         static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CircleFields {
-                            .init(try CodingFields.CircleFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                            #if _endian(little)
+                            if _fastPath(key.isKnownASCII) {
+                                if let _matched = CodingFields.CircleFields._fieldRawBytes(for: key) {
+                                    return .init(_matched)
+                                }
+                                try CodingError._throwUnknownKey(key)
+                            }
+                            #endif
+                            return .init(try CodingFields.CircleFields.field(for: key, comparator: UTF8SpanComparator(key)))
                         }
 
+                        @_optimize(size)
                         static func decode(from decoder: inout some CommonStructDecoder & ~Escapable) throws(CodingError.Decoding) -> Shape {
                             var radius: Double?
                             var _field: CircleFields?
@@ -1203,7 +1522,7 @@ struct CombinedMacroTests {
                                 }
                             }
                             guard let radius else {
-                                throw CodingError.dataCorrupted(debugDescription: "Missing required fields")
+                                try CodingError._throwMissingRequiredFields()
                             }
                             return .circle(radius: radius)
                         }
@@ -1227,6 +1546,7 @@ struct CombinedMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape: CommonDecodable {
+                @_optimize(size)
                 static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Shape {
                     var _codingField: CommonCodingFields?
                     return try decoder.decodeEnumCase { fieldDecoder throws(CodingError.Decoding) in
@@ -1258,7 +1578,7 @@ struct CombinedMacroTests {
                 let name: String
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Event {
                 let timestamp: Date
                 let name: String
@@ -1271,7 +1591,7 @@ struct CombinedMacroTests {
                     case name
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .timestamp:
@@ -1283,7 +1603,30 @@ struct CombinedMacroTests {
                         }
                     }
 
-                    @inline(__always)
+                    #if _endian(little)
+                    @inline(never)
+                    static func _fieldRawBytes(for key: UTF8Span) -> CodingFields {
+                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                        return .name
+                    }
+                            case 9:
+                                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6d617473656d6974) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x706d617473656d69)) == 0 {
+                        return .timestamp
+                    }
+                            default:
+                    break
+                            }
+                        }
+                        return .unknown
+                    }
+                    #endif
+
+                    @_optimize(size)
                     static func field(for key: UTF8Span, comparator: some DecodingFieldUTF8SpanComparator & ~Escapable) throws(CodingError.Decoding) -> CodingFields {
                         switch comparator {
                         case "timestamp":
@@ -1305,14 +1648,18 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        return .init(CodingFields._fieldRawBytes(for: key))
+                        #else
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #endif
                     }
                 }
             }
@@ -1321,10 +1668,11 @@ struct CombinedMacroTests {
             extension Event: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields(.timestamp)) { valueEncoder throws(CodingError.Encoding) in
+                        structEncoder._reserveCompactCapacity(38)
+                        try structEncoder._encodePreformatted("\"timestamp\":") { valueEncoder throws(CodingError.Encoding) in
                             try valueEncoder.encode(self.timestamp, using: .dateFormat(.iso8601))
                         }
-                        try structEncoder.encode(field: JSONCodingFields(.name), value: self.name)
+                        try structEncoder._encodePreformatted(",\"name\":", value: self.name)
                     }
                 }
             }
@@ -1348,13 +1696,19 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let timestamp else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'timestamp'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let timestamp else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let name else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Event(timestamp: timestamp, name: name)
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
-                        }
-                        return Event(timestamp: timestamp, name: name)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "timestamp\0name")
                     }
                 }
             }
@@ -1367,14 +1721,19 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            return .init(CodingFields._fieldRawBytes(for: key))
+                        }
+                        #endif
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
                     }
                 }
             }
@@ -1410,17 +1769,23 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let timestamp else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'timestamp'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let timestamp else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let name else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Event(timestamp: timestamp, name: name)
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
-                        }
-                        return Event(timestamp: timestamp, name: name)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "timestamp\0name")
                     }
                 }
             }
-            """,
+            """#,
             macros: combinedTestMacros
         )
     }
@@ -1434,7 +1799,7 @@ struct CombinedMacroTests {
                 let events: [(Int, [Date])]
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Schedule {
                 let events: [(Int, [Date])]
             }
@@ -1445,7 +1810,7 @@ struct CombinedMacroTests {
                     case events
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .events:
@@ -1455,7 +1820,26 @@ struct CombinedMacroTests {
                         }
                     }
 
-                    @inline(__always)
+                    #if _endian(little)
+                    @inline(never)
+                    static func _fieldRawBytes(for key: UTF8Span) -> CodingFields {
+                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 6:
+                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x73746e656e657665 {
+                        return .events
+                    }
+                            default:
+                    break
+                            }
+                        }
+                        return .unknown
+                    }
+                    #endif
+
+                    @_optimize(size)
                     static func field(for key: UTF8Span, comparator: some DecodingFieldUTF8SpanComparator & ~Escapable) throws(CodingError.Decoding) -> CodingFields {
                         switch comparator {
                         case "events":
@@ -1475,14 +1859,18 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        return .init(CodingFields._fieldRawBytes(for: key))
+                        #else
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #endif
                     }
                 }
             }
@@ -1491,7 +1879,8 @@ struct CombinedMacroTests {
             extension Schedule: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 1) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields(.events)) { valueEncoder throws(CodingError.Encoding) in
+                        structEncoder._reserveCompactCapacity(19)
+                        try structEncoder._encodePreformatted("\"events\":") { valueEncoder throws(CodingError.Encoding) in
                             try valueEncoder.encode(self.events, using: .dictionary(key: .losslessStringConversion(), value: .array(.dateFormat(.iso8601))))
                         }
                     }
@@ -1515,7 +1904,7 @@ struct CombinedMacroTests {
                             }
                         }
                         guard let events else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'events'")
+                try CodingError._throwMissingRequiredField("events")
                         }
                         return Schedule(events: events)
                     }
@@ -1530,14 +1919,19 @@ struct CombinedMacroTests {
                         self.base = base
                     }
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         base.staticString
                     }
 
                     @inline(__always)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            return .init(CodingFields._fieldRawBytes(for: key))
+                        }
+                        #endif
+                        return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
                     }
                 }
             }
@@ -1570,13 +1964,13 @@ struct CombinedMacroTests {
                             }
                         }
                         guard let events else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'events'")
+                try CodingError._throwMissingRequiredField("events")
                         }
                         return Schedule(events: events)
                     }
                 }
             }
-            """,
+            """#,
             macros: combinedTestMacros
         )
     }
@@ -1592,7 +1986,7 @@ struct CombinedMacroTests {
                 let age: Int
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Person {
                 let name: String
                 let age: Int
@@ -1605,7 +1999,7 @@ struct CombinedMacroTests {
                     case age
                     case unknown
 
-                    @_transparent
+                    @_optimize(size)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -1617,15 +2011,36 @@ struct CombinedMacroTests {
                         }
                     }
 
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "name":
-                            .name
-                        case "age":
-                            .age
-                        default:
-                            .unknown
-                        }
+                #if _endian(little)
+                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                let _buf = _cmp.buffer
+                if let _base = _buf.baseAddress {
+                    switch _buf.count {
+                    case 3:
+                        if _NewCodableMacroSupport.loadU24(_base) == 0x656761 {
+                        return .age
+                    }
+                    case 4:
+                        if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                        return .name
+                    }
+                    default:
+                    break
+                    }
+                }
+                return .unknown
+                #else
+                return switch UTF8SpanComparator(key) {
+                case "name":
+                    .name
+                case "age":
+                    .age
+                default:
+                    .unknown
+                }
+                #endif
                     }
                 }
             }
@@ -1634,8 +2049,9 @@ struct CombinedMacroTests {
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        try structEncoder.encode(field: JSONCodingFields.name, value: self.name)
-                        try structEncoder.encode(field: JSONCodingFields.age, value: self.age)
+                        structEncoder._reserveCompactCapacity(32)
+                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
                     }
                 }
             }
@@ -1659,17 +2075,23 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Person(name: name, age: age)
                         }
-                        guard let age else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'age'")
-                        }
-                        return Person(name: name, age: age)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
                     }
                 }
             }
-            """,
+            """#,
             macros: combinedTestMacros
         )
     }
@@ -1683,7 +2105,7 @@ struct CombinedMacroTests {
                 let age: Int
             }
             """,
-            expandedSource: """
+            expandedSource: #"""
             struct Person {
                 let name: String
                 let age: Int
@@ -1696,7 +2118,7 @@ struct CombinedMacroTests {
                     case age
                     case unknown
 
-                    @_transparent
+                    @inline(__always)
                     var staticString: StaticString {
                         switch self {
                         case .name:
@@ -1708,15 +2130,43 @@ struct CombinedMacroTests {
                         }
                     }
 
+                    @inline(never)
+                    @_optimize(size)
+                    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
+                return switch UTF8SpanComparator(key) {
+                case "name":
+                    .name
+                case "age":
+                    .age
+                default:
+                    .unknown
+                }
+                    }
+
+                    @inline(never)
                     static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
-                        switch UTF8SpanComparator(key) {
-                        case "name":
-                            .name
-                        case "age":
-                            .age
-                        default:
-                            .unknown
+                        #if _endian(little)
+                        if _fastPath(key.isKnownASCII) {
+                            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                        let _buf = _cmp.buffer
+                        if let _base = _buf.baseAddress {
+                            switch _buf.count {
+                            case 3:
+                                if _NewCodableMacroSupport.loadU24(_base) == 0x656761 {
+                            return .age
                         }
+                            case 4:
+                                if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                            return .name
+                        }
+                            default:
+                        break
+                            }
+                        }
+                        return .unknown
+                        }
+                        #endif
+                        return try _fieldCanonicalFallback(for: key)
                     }
                 }
             }
@@ -1750,17 +2200,23 @@ struct CombinedMacroTests {
                                 break
                             }
                         }
-                        guard let name else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'name'")
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Person(name: name, age: age)
                         }
-                        guard let age else {
-                            throw CodingError.dataCorrupted(debugDescription: "Missing required field 'age'")
-                        }
-                        return Person(name: name, age: age)
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
                     }
                 }
             }
-            """,
+            """#,
             macros: combinedTestMacros
         )
     }
