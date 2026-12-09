@@ -156,6 +156,76 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             innerParser.codingPath
         }
         
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        internal static func _rawSpanMatchesKeyLong(
+            _ bytes: RawSpan,
+            at offset: Int,
+            keyStart ptr: UnsafePointer<UInt8>,
+            count len: Int
+        ) -> Bool {
+            var i = 0
+            while i &+ 8 <= len {
+                if bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ i, as: UInt64.self)
+                    != UnsafeRawPointer(ptr).loadUnaligned(fromByteOffset: i, as: UInt64.self) {
+                    return false
+                }
+                i &+= 8
+            }
+            return bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ len &- 8, as: UInt64.self)
+                == UnsafeRawPointer(ptr).loadUnaligned(fromByteOffset: len &- 8, as: UInt64.self)
+        }
+
+        /// Closure-free unaligned raw-byte comparison between `bytes[offset..<(offset+len)]`
+        /// and a `StaticString` pointer (`ptr`), avoiding `RawSpan.withUnsafeBytes` closure overhead.
+        @inlinable
+        @inline(__always)
+        internal static func _rawSpanMatchesKey(
+            _ bytes: RawSpan,
+            at offset: Int,
+            keyStart ptr: UnsafePointer<UInt8>,
+            count len: Int
+        ) -> Bool {
+            if _fastPath(bytes._loadByteUnchecked(offset &+ len) == ._quote) {
+                if len == 0 { return true }
+                if len >= 16 {
+                    if _fastPath(len <= 32) {
+                        let l0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
+                        let r0 = UnsafeRawPointer(ptr).loadUnaligned(as: SIMD16<UInt8>.self)
+                        let l1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ len &- 16, as: SIMD16<UInt8>.self)
+                        let r1 = UnsafeRawPointer(ptr).loadUnaligned(fromByteOffset: len &- 16, as: SIMD16<UInt8>.self)
+                        let diff = unsafeBitCast((l0 ^ r0) | (l1 ^ r1), to: SIMD2<UInt64>.self)
+                        return (diff[0] | diff[1]) == 0
+                    }
+                    return _rawSpanMatchesKeyLong(bytes, at: offset, keyStart: ptr, count: len)
+                }
+                if len >= 8 {
+                    let l0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
+                    let r0 = UnsafeRawPointer(ptr).loadUnaligned(as: UInt64.self)
+                    let l1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ len &- 8, as: UInt64.self)
+                    let r1 = UnsafeRawPointer(ptr).loadUnaligned(fromByteOffset: len &- 8, as: UInt64.self)
+                    return ((l0 ^ r0) | (l1 ^ r1)) == 0
+                }
+                if len >= 4 {
+                    let l0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt32.self)
+                    let r0 = UnsafeRawPointer(ptr).loadUnaligned(as: UInt32.self)
+                    let l1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ len &- 4, as: UInt32.self)
+                    let r1 = UnsafeRawPointer(ptr).loadUnaligned(fromByteOffset: len &- 4, as: UInt32.self)
+                    return ((l0 ^ r0) | (l1 ^ r1)) == 0
+                }
+                if len >= 2 {
+                    let l0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt16.self)
+                    let r0 = UnsafeRawPointer(ptr).loadUnaligned(as: UInt16.self)
+                    let l1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ len &- 2, as: UInt16.self)
+                    let r1 = UnsafeRawPointer(ptr).loadUnaligned(fromByteOffset: len &- 2, as: UInt16.self)
+                    return ((l0 ^ r0) | (l1 ^ r1)) == 0
+                }
+                return bytes._loadByteUnchecked(offset) == ptr[0]
+            }
+            return false
+        }
+
         @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeExpectedOrderField(required: Bool, matchingClosure: (UTF8Span) -> Bool, optimizedSafeStringKey: JSONSafeStringKey?, andValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
@@ -182,21 +252,9 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 if _fastPath(key.string.hasPointerRepresentation) {
                     let keyLen = key.string.utf8CodeUnitCount
                     let end = innerParser.state.reader.endOffset
-                    if _fastPath((end &- keyStart) >= keyLen &+ 1) {
-                        let ok = innerParser.state.reader.bytes.withUnsafeBytes { buf in
-                            let base = buf.baseAddress!.assumingMemoryBound(to: UInt8.self) + keyStart
-                            if keyLen == 0 {
-                                return base[0] == ._quote
-                            }
-                            return base[keyLen] == ._quote &&
-                                DecodingFieldUTF8SpanRawByteEquivalanceComparator._rawBytesEqual(base, key.string.utf8Start, count: keyLen)
-                        }
-                        if _fastPath(ok) {
-                            innerParser.state.reader.readOffset = keyStart &+ keyLen &+ 1
-                            matches = true
-                        } else {
-                            matches = false
-                        }
+                    if _fastPath((end &- keyStart) >= keyLen &+ 1 && Self._rawSpanMatchesKey(innerParser.state.reader.bytes, at: keyStart, keyStart: key.string.utf8Start, count: keyLen)) {
+                        innerParser.state.reader.readOffset = keyStart &+ keyLen &+ 1
+                        matches = true
                     } else {
                         matches = false
                     }
@@ -230,10 +288,16 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             
             let rawKeyEnd = innerParser.state.reader.readOffset &- 1
             
-            // Fast path for immediate `:` after closing quote (compact JSON).
+            // Fast path for immediate `:` (and optional single `' '` in pretty JSON).
             let colonPos = innerParser.state.reader.readOffset
-            if _fastPath(colonPos < innerParser.state.reader.endOffset && innerParser.state.reader.bytes._loadByteUnchecked(colonPos) == ._colon) {
-                innerParser.state.reader.readOffset = colonPos &+ 1
+            let end = innerParser.state.reader.endOffset
+            if _fastPath(colonPos < end && innerParser.state.reader.bytes._loadByteUnchecked(colonPos) == ._colon) {
+                let afterColon = colonPos &+ 1
+                if _fastPath(afterColon < end && innerParser.state.reader.bytes._loadByteUnchecked(afterColon) == ._space) {
+                    innerParser.state.reader.readOffset = colonPos &+ 2
+                } else {
+                    innerParser.state.reader.readOffset = afterColon
+                }
             } else {
                 try innerParser.state._consumeColonSlowDecoding()
             }
@@ -246,13 +310,17 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 try innerParser.state.skipValue()
             }
             
-            // Fast path for compact `,"` separator between consecutive object fields.
+            // Fast path for compact `,"` or `}` separator between consecutive object fields.
             let sepPos = innerParser.state.reader.readOffset
-            let end = innerParser.state.reader.endOffset
-            if _fastPath(sepPos &+ 1 < end && innerParser.state.reader.bytes._loadByteUnchecked(sepPos) == ._comma) {
-                let afterComma = innerParser.state.reader.bytes._loadByteUnchecked(sepPos &+ 1)
-                if _fastPath(afterComma == ._quote) {
-                    innerParser.state.reader.readOffset = sepPos &+ 1
+            if _fastPath(sepPos < end) {
+                let sep = innerParser.state.reader.bytes._loadByteUnchecked(sepPos)
+                if _fastPath(sep == ._comma && sepPos &+ 1 < end) {
+                    let afterComma = innerParser.state.reader.bytes._loadByteUnchecked(sepPos &+ 1)
+                    if _fastPath(afterComma == ._quote) {
+                        innerParser.state.reader.readOffset = sepPos &+ 1
+                        return true
+                    }
+                } else if sep == ._closebrace {
                     return true
                 }
             }
@@ -302,8 +370,14 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 let rawKeyEnd = innerParser.state.reader.readOffset &- 1
                 
                 let colonPos = innerParser.state.reader.readOffset
-                if _fastPath(colonPos < innerParser.state.reader.endOffset && innerParser.state.reader.bytes._loadByteUnchecked(colonPos) == ._colon) {
-                    innerParser.state.reader.readOffset = colonPos &+ 1
+                let end = innerParser.state.reader.endOffset
+                if _fastPath(colonPos < end && innerParser.state.reader.bytes._loadByteUnchecked(colonPos) == ._colon) {
+                    let afterColon = colonPos &+ 1
+                    if _fastPath(afterColon < end && innerParser.state.reader.bytes._loadByteUnchecked(afterColon) == ._space) {
+                        innerParser.state.reader.readOffset = colonPos &+ 2
+                    } else {
+                        innerParser.state.reader.readOffset = afterColon
+                    }
                 } else {
                     try innerParser.state._consumeColonSlowDecoding()
                 }
@@ -323,7 +397,6 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 
                 // Fast path for compact `,"` or `}` separator; pretty/whitespace/error outlined.
                 let sepPos = innerParser.state.reader.readOffset
-                let end = innerParser.state.reader.endOffset
                 if _fastPath(sepPos < end) {
                     let sep = innerParser.state.reader.bytes._loadByteUnchecked(sepPos)
                     if _fastPath(sep == ._comma && sepPos &+ 1 < end) {
@@ -1059,8 +1132,14 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @_lifetime(self: copy self)
     internal mutating func prepareForDictValueDecoding() throws(CodingError.Decoding) {
         let colonPos = state.reader.readOffset
-        if _fastPath(colonPos < state.reader.endOffset && state.reader.bytes._loadByteUnchecked(colonPos) == ._colon) {
-            state.reader.readOffset = colonPos &+ 1
+        let end = state.reader.endOffset
+        if _fastPath(colonPos < end && state.reader.bytes._loadByteUnchecked(colonPos) == ._colon) {
+            let afterColon = colonPos &+ 1
+            if _fastPath(afterColon < end && state.reader.bytes._loadByteUnchecked(afterColon) == ._space) {
+                state.reader.readOffset = colonPos &+ 2
+            } else {
+                state.reader.readOffset = afterColon
+            }
         } else {
             try state._consumeColonSlowDecoding()
         }
@@ -1223,6 +1302,16 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         sizeHint: Int,
         decodeElement: (inout JSONParserDecoder) throws(CodingError.Decoding) -> Element
     ) throws(CodingError.Decoding) -> [Element] {
+        #if _endian(little)
+        let fastStart = state.reader.readOffset
+        if _fastPath((state.reader.endOffset &- fastStart) >= 2 && state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: fastStart, as: UInt16.self) == 0x5D5B) {
+            if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+                try state._throwTooManyNestedContainersAtLocation()
+            }
+            state.reader.readOffset = fastStart &+ 2
+            return []
+        }
+        #endif
         if _slowPath(state.depth >= Self.maximumRecursionDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
@@ -1325,6 +1414,16 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         sizeHint: Int,
         decodeOne: (inout ParserState, UInt8) throws(CodingError.Decoding) -> T
     ) throws(CodingError.Decoding) -> [T] {
+        #if _endian(little)
+        let fastStart = state.reader.readOffset
+        if _fastPath((state.reader.endOffset &- fastStart) >= 2 && state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: fastStart, as: UInt16.self) == 0x5D5B) {
+            if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+                try state._throwTooManyNestedContainersAtLocation()
+            }
+            state.reader.readOffset = fastStart &+ 2
+            return []
+        }
+        #endif
         if _slowPath(state.depth >= Self.maximumRecursionDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
@@ -1484,6 +1583,16 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @usableFromInline
     @_lifetime(self: copy self)
     internal mutating func _decodeStringArray(sizeHint: Int) throws(CodingError.Decoding) -> [String] {
+        #if _endian(little)
+        let fastStart = state.reader.readOffset
+        if _fastPath((state.reader.endOffset &- fastStart) >= 2 && state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: fastStart, as: UInt16.self) == 0x5D5B) {
+            if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+                try state._throwTooManyNestedContainersAtLocation()
+            }
+            state.reader.readOffset = fastStart &+ 2
+            return []
+        }
+        #endif
         if _slowPath(state.depth >= Self.maximumRecursionDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }

@@ -317,6 +317,23 @@ public struct DecodingFieldUTF8SpanCanonicalEquivalenceComparator: DecodingField
     public func matchesSpan(_ span: UTF8Span) -> Bool {
         self.span.isCanonicallyEquivalent(to: span)
     }
+
+    /// Two ASCII strings are canonically equivalent iff they are byte-equal (no ASCII code point
+    /// has a canonical decomposition or is a combining mark); bypasses libswiftCore NFC/NFD setup.
+    @_alwaysEmitIntoClient
+    @inline(__always)
+    public static func ~= (lhs: StaticString, rhs: Self) -> Bool {
+        if _fastPath(lhs.hasPointerRepresentation && lhs.isASCII && rhs.span.isKnownASCII) {
+            let len = lhs.utf8CodeUnitCount
+            guard rhs.span.count == len else { return false }
+            if len == 0 { return true }
+            return rhs.span.span.withUnsafeBufferPointer { buf in
+                guard let base = buf.baseAddress else { return false }
+                return DecodingFieldUTF8SpanRawByteEquivalanceComparator._rawBytesEqual(lhs.utf8Start, base, count: len)
+            }
+        }
+        return lhs.withUTF8SpanForCodable { (span: UTF8Span) -> Bool in rhs.matchesSpan(span) }
+    }
 }
 
 /// Invokes `Dictionary.subscript(_:default:)._modify` without mutating an existing value,
