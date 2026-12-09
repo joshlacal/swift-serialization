@@ -1068,6 +1068,11 @@ struct Wave2MacroHillclimbTests {
         #expect(try decodeJSON(Wave4EDualAssocEnum.self, from: d1JSON) == d1)
         #expect(try decodeCommon(Wave4EDualAssocEnum.self, from: d1JSON) == d1)
         #expect(try decodeViaPrimitive(Wave4EDualAssocEnum.self, from: d1JSON) == d1)
+        // Verify dual-macro enum `case none` does not shadow Optional<CodingFields>.none
+        let dNoneJSON = try encodeJSONString(Wave4EDualAssocEnum.none)
+        #expect(try decodeJSON(Wave4EDualAssocEnum.self, from: dNoneJSON) == .none)
+        #expect(try decodeCommon(Wave4EDualAssocEnum.self, from: dNoneJSON) == .none)
+        #expect(try decodeViaPrimitive(Wave4EDualAssocEnum.self, from: dNoneJSON) == .none)
         #expect(throws: CodingError.Decoding.self) {
             _ = try decodeJSON(Wave4EDualAssocEnum.self, from: #"{"tagged":{"label":"dual","extra":1}}"#)
         }

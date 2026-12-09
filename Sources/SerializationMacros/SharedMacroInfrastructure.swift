@@ -607,6 +607,11 @@ private func generatePackedKeyLookupBody(
     let emptyEntry = byLength[0]?.first
     let nonEmptyLengths = lengths.filter { $0 > 0 }
 
+    let returnsOptional = onMissStatement == "return nil"
+    func returnCase(_ name: String) -> String {
+        (returnsOptional && name == "none") ? "return Self.none" : "return .\(name)"
+    }
+
     var lines: [String] = []
     if !rawBaseAndCount {
         lines.append("let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)")
@@ -614,7 +619,7 @@ private func generatePackedKeyLookupBody(
     }
     let countExpr = rawBaseAndCount ? "_count" : "_buf.count"
     if let emptyEntry {
-        lines.append("if \(countExpr) == 0 { return .\(emptyEntry.caseName) }")
+        lines.append("if \(countExpr) == 0 { \(returnCase(emptyEntry.caseName)) }")
     }
     if nonEmptyLengths.isEmpty {
         lines.append(onMissStatement)
@@ -634,12 +639,12 @@ private func generatePackedKeyLookupBody(
         case 1:
             if bucket.count == 1 {
                 let b0 = Array(bucket[0].key.utf8)[0]
-                lines.append("\(pad)    if _base[0] == \(hexUInt8(b0)) { return .\(bucket[0].caseName) }")
+                lines.append("\(pad)    if _base[0] == \(hexUInt8(b0)) { \(returnCase(bucket[0].caseName)) }")
             } else {
                 lines.append("\(pad)    switch _base[0] {")
                 for e in bucket {
                     let b0 = Array(e.key.utf8)[0]
-                    lines.append("\(pad)    case \(hexUInt8(b0)): return .\(e.caseName)")
+                    lines.append("\(pad)    case \(hexUInt8(b0)): \(returnCase(e.caseName))")
                 }
                 lines.append("\(pad)    default: break")
                 lines.append("\(pad)    }")
@@ -647,12 +652,12 @@ private func generatePackedKeyLookupBody(
         case 2:
             if bucket.count == 1 {
                 let k = packLE16(Array(bucket[0].key.utf8)[0..<2])
-                lines.append("\(pad)    if _NewCodableMacroSupport.loadU16(_base) == \(hexUInt16(k)) { return .\(bucket[0].caseName) }")
+                lines.append("\(pad)    if _NewCodableMacroSupport.loadU16(_base) == \(hexUInt16(k)) { \(returnCase(bucket[0].caseName)) }")
             } else {
                 lines.append("\(pad)    switch _NewCodableMacroSupport.loadU16(_base) {")
                 for e in bucket {
                     let k = packLE16(Array(e.key.utf8)[0..<2])
-                    lines.append("\(pad)    case \(hexUInt16(k)): return .\(e.caseName)")
+                    lines.append("\(pad)    case \(hexUInt16(k)): \(returnCase(e.caseName))")
                 }
                 lines.append("\(pad)    default: break")
                 lines.append("\(pad)    }")
@@ -660,12 +665,12 @@ private func generatePackedKeyLookupBody(
         case 3:
             if bucket.count == 1 {
                 let k = packLE24(Array(bucket[0].key.utf8)[0..<3])
-                lines.append("\(pad)    if _NewCodableMacroSupport.loadU24(_base) == \(hexUInt32(k)) { return .\(bucket[0].caseName) }")
+                lines.append("\(pad)    if _NewCodableMacroSupport.loadU24(_base) == \(hexUInt32(k)) { \(returnCase(bucket[0].caseName)) }")
             } else {
                 lines.append("\(pad)    switch _NewCodableMacroSupport.loadU24(_base) {")
                 for e in bucket {
                     let k = packLE24(Array(e.key.utf8)[0..<3])
-                    lines.append("\(pad)    case \(hexUInt32(k)): return .\(e.caseName)")
+                    lines.append("\(pad)    case \(hexUInt32(k)): \(returnCase(e.caseName))")
                 }
                 lines.append("\(pad)    default: break")
                 lines.append("\(pad)    }")
@@ -673,12 +678,12 @@ private func generatePackedKeyLookupBody(
         case 4:
             if bucket.count == 1 {
                 let k = packLE32(Array(bucket[0].key.utf8)[0..<4])
-                lines.append("\(pad)    if _NewCodableMacroSupport.loadU32(_base) == \(hexUInt32(k)) { return .\(bucket[0].caseName) }")
+                lines.append("\(pad)    if _NewCodableMacroSupport.loadU32(_base) == \(hexUInt32(k)) { \(returnCase(bucket[0].caseName)) }")
             } else {
                 lines.append("\(pad)    switch _NewCodableMacroSupport.loadU32(_base) {")
                 for e in bucket {
                     let k = packLE32(Array(e.key.utf8)[0..<4])
-                    lines.append("\(pad)    case \(hexUInt32(k)): return .\(e.caseName)")
+                    lines.append("\(pad)    case \(hexUInt32(k)): \(returnCase(e.caseName))")
                 }
                 lines.append("\(pad)    default: break")
                 lines.append("\(pad)    }")
@@ -686,12 +691,12 @@ private func generatePackedKeyLookupBody(
         case 5...7:
             if bucket.count == 1 {
                 let k = packLE5to7(Array(bucket[0].key.utf8))
-                lines.append("\(pad)    if _NewCodableMacroSupport.loadPacked5to7(_base, count: \(length)) == \(hexUInt64(k)) { return .\(bucket[0].caseName) }")
+                lines.append("\(pad)    if _NewCodableMacroSupport.loadPacked5to7(_base, count: \(length)) == \(hexUInt64(k)) { \(returnCase(bucket[0].caseName)) }")
             } else {
                 lines.append("\(pad)    switch _NewCodableMacroSupport.loadPacked5to7(_base, count: \(length)) {")
                 for e in bucket {
                     let k = packLE5to7(Array(e.key.utf8))
-                    lines.append("\(pad)    case \(hexUInt64(k)): return .\(e.caseName)")
+                    lines.append("\(pad)    case \(hexUInt64(k)): \(returnCase(e.caseName))")
                 }
                 lines.append("\(pad)    default: break")
                 lines.append("\(pad)    }")
@@ -699,12 +704,12 @@ private func generatePackedKeyLookupBody(
         case 8:
             if bucket.count == 1 {
                 let k = packLE64(Array(bucket[0].key.utf8)[0..<8])
-                lines.append("\(pad)    if _NewCodableMacroSupport.loadU64(_base) == \(hexUInt64(k)) { return .\(bucket[0].caseName) }")
+                lines.append("\(pad)    if _NewCodableMacroSupport.loadU64(_base) == \(hexUInt64(k)) { \(returnCase(bucket[0].caseName)) }")
             } else {
                 lines.append("\(pad)    switch _NewCodableMacroSupport.loadU64(_base) {")
                 for e in bucket {
                     let k = packLE64(Array(e.key.utf8)[0..<8])
-                    lines.append("\(pad)    case \(hexUInt64(k)): return .\(e.caseName)")
+                    lines.append("\(pad)    case \(hexUInt64(k)): \(returnCase(e.caseName))")
                 }
                 lines.append("\(pad)    default: break")
                 lines.append("\(pad)    }")
@@ -715,7 +720,7 @@ private func generatePackedKeyLookupBody(
                 let bytes = Array(bucket[0].key.utf8)
                 let k0 = packLE64(bytes[0..<8])
                 let k1 = packLE64(bytes[tailOffset..<length])
-                lines.append("\(pad)    if ((_NewCodableMacroSupport.loadU64(_base) ^ \(hexUInt64(k0))) | (_NewCodableMacroSupport.loadU64(_base, offset: \(tailOffset)) ^ \(hexUInt64(k1)))) == 0 { return .\(bucket[0].caseName) }")
+                lines.append("\(pad)    if ((_NewCodableMacroSupport.loadU64(_base) ^ \(hexUInt64(k0))) | (_NewCodableMacroSupport.loadU64(_base, offset: \(tailOffset)) ^ \(hexUInt64(k1)))) == 0 { \(returnCase(bucket[0].caseName)) }")
             } else {
                 var w0Order: [UInt64] = []
                 var byW0: [UInt64: [(k1: UInt64, caseName: String)]] = [:]
@@ -731,11 +736,11 @@ private func generatePackedKeyLookupBody(
                     let group = byW0[k0]!
                     lines.append("\(pad)    case \(hexUInt64(k0)):")
                     if group.count == 1 {
-                        lines.append("\(pad)        if _NewCodableMacroSupport.loadU64(_base, offset: \(tailOffset)) == \(hexUInt64(group[0].k1)) { return .\(group[0].caseName) }")
+                        lines.append("\(pad)        if _NewCodableMacroSupport.loadU64(_base, offset: \(tailOffset)) == \(hexUInt64(group[0].k1)) { \(returnCase(group[0].caseName)) }")
                     } else {
                         lines.append("\(pad)        switch _NewCodableMacroSupport.loadU64(_base, offset: \(tailOffset)) {")
                         for item in group {
-                            lines.append("\(pad)        case \(hexUInt64(item.k1)): return .\(item.caseName)")
+                            lines.append("\(pad)        case \(hexUInt64(item.k1)): \(returnCase(item.caseName))")
                         }
                         lines.append("\(pad)        default: break")
                         lines.append("\(pad)        }")
@@ -746,7 +751,7 @@ private func generatePackedKeyLookupBody(
             }
         default:
             for e in bucket {
-                lines.append("\(pad)    if _NewCodableMacroSupport.rawBytesEqual(_base, \(swiftStringLiteral(e.key)), count: \(length)) { return .\(e.caseName) }")
+                lines.append("\(pad)    if _NewCodableMacroSupport.rawBytesEqual(_base, \(swiftStringLiteral(e.key)), count: \(length)) { \(returnCase(e.caseName)) }")
             }
         }
     }
