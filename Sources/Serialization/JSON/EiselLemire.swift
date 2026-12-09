@@ -34,6 +34,7 @@ internal enum _FastFloatParser {
         1e8, 1e9, 1e10,
     ]
 
+    #if !hasFeature(Embedded)
     /// Upper 64 bits of normalized 128-bit significands for 5^q, q in -342...308.
     /// Stored as a split InlineArray so it lives in read-only __TEXT,__const with half the
     /// L1D footprint (the lower 64-bit table is only loaded on ~0.5% boundary cases).
@@ -1347,6 +1348,92 @@ internal enum _FastFloatParser {
         0x58180FDDD97723A6, // 5^307
         0x570F09EAA7EA7648, // 5^308
     ]
+    #endif
+
+    // MARK: - 776-Byte Compressed Embedded 128-bit Power-of-5 Table
+    //
+    // Replaces the 10,416-byte flat Hi/Lo tables under `#if hasFeature(Embedded)` (-9,640 B ROM)
+    // while keeping host builds on the zero-overhead flat split tables above. Kept callable as
+    // an internal helper on host builds (dead-stripped from Release binaries, exhaustively verified
+    // 651/651 bit-exact in unit tests).
+
+    private static let _compressedStride: Int = 28
+
+    /// Exact bit-63 normalized `5^r` for `r ∈ 0..<28` (224 bytes).
+    private static let _compressedPow5Norm28: InlineArray<28, UInt64> = [
+        0x8000000000000000, 0xA000000000000000, 0xC800000000000000, 0xFA00000000000000,
+        0x9C40000000000000, 0xC350000000000000, 0xF424000000000000, 0x9896800000000000,
+        0xBEBC200000000000, 0xEE6B280000000000, 0x9502F90000000000, 0xBA43B74000000000,
+        0xE8D4A51000000000, 0x9184E72A00000000, 0xB5E620F480000000, 0xE35FA931A0000000,
+        0x8E1BC9BF04000000, 0xB1A2BC2EC5000000, 0xDE0B6B3A76400000, 0x8AC7230489E80000,
+        0xAD78EBC5AC620000, 0xD8D726B7177A8000, 0x878678326EAC9000, 0xA968163F0A57B400,
+        0xD3C21BCECCEDA100, 0x84595161401484A0, 0xA56FA5B99019A5C8, 0xCECB8F27F4200F3A,
+    ]
+
+    /// Coarse base upper 64 bits at `idx = 28 * grp` for `grp ∈ 0..<24` (192 bytes).
+    private static let _compressedCoarseBaseHi: InlineArray<24, UInt64> = [
+        0xEEF453D6923BD65A, 0xF148440A256E2C76, 0xF3A20279ED56D48A, 0xF6019DA07F549B2B,
+        0xF867241C8CC6D4C0, 0xFAD2A4B13D1B5D6C, 0xFD442E4688BD304A, 0xFFBBCFE994E5C61F,
+        0x811CCC668829B887, 0x825ECC24C873782F, 0x83A3EEEEF9153E89, 0x84EC3C97DA624AB4,
+        0x8637BD05AF6C69B5, 0x878678326EAC9000, 0x88D8762BF324CD0F, 0x8A2DBF142DFCC7AB,
+        0x8B865B215899F46C, 0x8CE2529E2734BB1D, 0x8E41ADE9FBEBC27D, 0x8FA475791A569D10,
+        0x910AB1D4DB9914A0, 0x92746B9BE2F8552C, 0x93E1AB8252F33B45, 0x95527A5202DF0CCB,
+    ]
+
+    /// Coarse base lower 64 bits at `idx = 28 * grp` for `grp ∈ 0..<24` (192 bytes).
+    private static let _compressedCoarseBaseLo: InlineArray<24, UInt64> = [
+        0x113FAA2906A13B40, 0xC00670EA43CA250E, 0x6B43527578C11110, 0x7E2A53A146606A49,
+        0xC30163D203C94B63, 0x796B805720085F82, 0x908F4A166D1DA664, 0xFDF17746497F7053,
+        0x0806357D5A3F5260, 0x8ED400668C0C28C9, 0x1953CF68300424AD, 0xBD5AF13BEF0B113F,
+        0xA63F9A49C2C1B110, 0x0000000000000000, 0xA5880A69FB6AC800, 0x6E3569326C784337,
+        0xBD79E0D20082EE74, 0x1899E4A65F58660C, 0x14588F13BE847307, 0xF96E017D694487BC,
+        0x1D9C9892400A22A2, 0x32FD3CF5B4E49BB4, 0xCABB90E5C942B503, 0x0F37801E0C43EBC8,
+    ]
+
+    /// Packed 2-bit biased deltas `(exact - approx) + 1 ∈ {0, 1, 2, 3}` for `idx ∈ 0..<651` (168 bytes).
+    private static let _compressedCorrBits: InlineArray<21, UInt64> = [
+        0x69AA66AA6AAAAA95, 0x55555555965A5656, 0x95A9596695996956,
+        0x5555A959A9A9966A, 0xA5A96659955665A5, 0x95659595965995AA,
+        0xAAAAAAAAA5AA6969, 0x9555AAAA69559955, 0x4595AAA6AA99A9AA,
+        0x966AA95555451555, 0x55555595A65A96AA, 0x5555555555555555,
+        0x5555555555555555, 0x569565A555696555, 0xA5956AAA59995A55,
+        0x5565AAAA69A9AA66, 0xEAABB96555665655, 0x996A5A59EAAAAAFA,
+        0xA9BAA6AAA56AAA69, 0x9555555A5595AAAA, 0x0000000000266596,
+    ]
+
+    /// Reconstructs the exact 128-bit normalized `5^q` entry (`idx = q - minExponent`, `0..<651`)
+    /// from the 776-byte compressed table. Bit-identical to `(powerOfFive128Hi[idx], powerOfFive128Lo[idx])`.
+    #if hasFeature(Embedded)
+    @usableFromInline
+    #endif
+    @inline(never)
+    @_optimize(size)
+    internal static func _compressedPowerOfFive128(index idx: Int) -> (hi: UInt64, lo: UInt64) {
+        // Exact division by 28 for idx in 0..<651: floor(2^18 / 28) + 1 = 9363.
+        let grp = (idx &* 9363) &>> 18
+        let rem = idx &- grp &* _compressedStride
+        let b1 = _compressedCoarseBaseHi[grp]
+        let b0 = _compressedCoarseBaseLo[grp]
+        let p5 = _compressedPow5Norm28[rem]
+        let p0 = b0.multipliedFullWidth(by: p5)
+        let p1 = b1.multipliedFullWidth(by: p5)
+        let (mid, carryMid) = p1.low.addingReportingOverflow(p0.high)
+        let top = p1.high &+ (carryMid ? 1 : 0)
+        let g1: UInt64
+        let g0: UInt64
+        if (top &>> 63) != 0 {
+            g1 = top
+            g0 = mid
+        } else {
+            g1 = (top &<< 1) | (mid &>> 63)
+            g0 = (mid &<< 1) | (p0.low &>> 63)
+        }
+        let stored = (_compressedCorrBits[idx &>> 5] &>> UInt64((idx & 31) &<< 1)) & 3
+        let signedDelta = Int64(bitPattern: stored) &- 1
+        let (lo, carryLo) = g0.addingReportingOverflow(UInt64(bitPattern: signedDelta))
+        let hiDelta = UInt64(bitPattern: signedDelta &>> 63)
+        return (g1 &+ hiDelta &+ (carryLo ? 1 : 0), lo)
+    }
 
     /// Fast exact-mantissa (Clinger) + single-mask inline Eisel-Lemire binary64 conversion.
     /// Returns `nil` when rounding is ambiguous, subnormal, or overflows (caller falls back to `strtod`).
@@ -1384,7 +1471,11 @@ internal enum _FastFloatParser {
         let lz = mantissa.leadingZeroBitCount
         let wNorm = mantissa &<< lz
         let idx = exponent &- minExponent
+        #if hasFeature(Embedded)
+        let hi = _compressedPowerOfFive128(index: idx).hi
+        #else
         let hi = powerOfFive128Hi[idx]
+        #endif
         let p1 = wNorm.multipliedFullWidth(by: hi)
         let hiProd = p1.high
 
@@ -1438,7 +1529,11 @@ internal enum _FastFloatParser {
         p1High: UInt64,
         p1Low: UInt64
     ) -> Double? {
+        #if hasFeature(Embedded)
+        let lo = _compressedPowerOfFive128(index: idx).lo
+        #else
         let lo = powerOfFive128Lo[idx]
+        #endif
         let p2 = wNorm.multipliedFullWidth(by: lo)
         var hiProd = p1High
         let (sLo, carry) = p1Low.addingReportingOverflow(p2.high)
@@ -1519,7 +1614,11 @@ internal enum _FastFloatParser {
         let lz = mantissa.leadingZeroBitCount
         let wNorm = mantissa &<< lz
         let idx = exponent &- minExponent
+        #if hasFeature(Embedded)
+        let (hi, cachedLo) = _compressedPowerOfFive128(index: idx)
+        #else
         let hi = powerOfFive128Hi[idx]
+        #endif
 
         let p1 = wNorm.multipliedFullWidth(by: hi)
         var hiProd = p1.high
@@ -1528,7 +1627,11 @@ internal enum _FastFloatParser {
         let mask38: UInt64 = (1 &<< 38) &- 1
         let m: UInt64
         if _slowPath(((shifted &- mask38) & ((mask38 &<< 1) | 1)) <= 1) {
+            #if hasFeature(Embedded)
+            let lo = cachedLo
+            #else
             let lo = powerOfFive128Lo[idx]
+            #endif
             let p2 = wNorm.multipliedFullWidth(by: lo)
             let (sLo, carry) = p1.low.addingReportingOverflow(p2.high)
             if carry {
