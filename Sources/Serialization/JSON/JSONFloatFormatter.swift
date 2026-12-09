@@ -555,7 +555,9 @@ internal enum JSONFloatFormatter {
     /// and returns the number of ASCII bytes written.
     @usableFromInline
     @inline(never)
+#if hasFeature(Embedded)
     @_optimize(size)
+#endif
     internal static func writeFiniteFloat(_ value: Float, into dst: UnsafeMutableRawPointer) -> Int {
         let bits = value.bitPattern
         let mag = bits & 0x7FFF_FFFF

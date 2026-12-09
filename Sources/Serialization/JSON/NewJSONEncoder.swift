@@ -1308,7 +1308,6 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     }
 
     @usableFromInline
-    @_optimize(size)
     @_lifetime(self: copy self)
     internal mutating func _encodeCompactUInt32Array(_ array: [UInt32]) throws(CodingError.Encoding) {
         guard state.depth < JSONWriter.maximumRecursionDepth else {
@@ -2357,7 +2356,7 @@ extension JSONDirectEncoder.DictionaryEncoder {
         }
     }
 
-    @usableFromInline @_optimize(size) @_lifetime(self: copy self)
+    @usableFromInline @_lifetime(self: copy self)
     internal mutating func _encodeFieldUInt32Array(_ key: StaticString, isPreformatted: Bool = false, value: [UInt32]) throws(CodingError.Encoding) {
         if _fastPath(!innerEncoder.state.writer.pretty && (isPreformatted || key.hasPointerRepresentation) && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
             _encodeFieldCollectionKey(key, isPreformatted: isPreformatted)

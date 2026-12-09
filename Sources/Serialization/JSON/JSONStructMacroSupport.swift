@@ -48,19 +48,6 @@ extension StaticString {
     @usableFromInline
     @inline(never)
     @_optimize(size)
-    internal func _withUTF8SpanOutlined<T: ~Copyable, E>(
-        _ closure: (UTF8Span) throws(E) -> T
-    ) throws(E) -> T {
-        if _fastPath(self.hasPointerRepresentation) {
-            let span = Span<UInt8>(_unsafeStart: self.utf8Start, count: self.utf8CodeUnitCount)
-            return try closure(UTF8Span(unchecked: span, isKnownASCII: self.isASCII))
-        }
-        return try _withUTF8SpanScalarSlow(closure)
-    }
-
-    @usableFromInline
-    @inline(never)
-    @_optimize(size)
     internal func _matchesRawBytesOutlined(_ key: UTF8Span) -> Bool {
         self ~= DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
     }
@@ -73,26 +60,20 @@ public extension JSONOptimizedDecodingField where Self: ~Escapable {
         self.staticString._matchesRawBytesOutlined(key)
     }
 
-    @_optimize(size)
-    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
-        try self.staticString._withUTF8SpanOutlined(closure)
-    }
-}
-
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-public extension JSONOptimizedEncodingField where Self: ~Escapable {
-#if hasFeature(Embedded)
     @inline(__always)
     @_alwaysEmitIntoClient
     func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
         try self.staticString._withUTF8SpanFast(closure)
     }
-#else
-    @_optimize(size)
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+public extension JSONOptimizedEncodingField where Self: ~Escapable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
-        try self.staticString._withUTF8SpanOutlined(closure)
+        try self.staticString._withUTF8SpanFast(closure)
     }
-#endif
 }
 
 /// Internal protocol conformed to by macro-generated JSON field enums/wrappers so
@@ -231,16 +212,26 @@ public enum _NewCodableMacroSupport {
         return s.utf8Start
     }
 
-    /// Outlined `withUTF8Span` helper callable from macro-generated `CommonCodingFields` to avoid
-    /// duplicating `StaticString.withUTF8SpanForCodable` (~600 B) in every protocol witness thunk.
+    /// `withUTF8Span` helper callable from macro-generated `CommonCodingFields`.
+#if hasFeature(Embedded)
     @inline(never)
     @_optimize(size)
     public static func withUTF8Span<T: ~Copyable, E>(
         _ staticString: StaticString,
         _ closure: (UTF8Span) throws(E) -> T
     ) throws(E) -> T {
-        try staticString._withUTF8SpanOutlined(closure)
+        try staticString._withUTF8SpanFast(closure)
     }
+#else
+    @inlinable
+    @inline(__always)
+    public static func withUTF8Span<T: ~Copyable, E>(
+        _ staticString: StaticString,
+        _ closure: (UTF8Span) throws(E) -> T
+    ) throws(E) -> T {
+        try staticString._withUTF8SpanFast(closure)
+    }
+#endif
 
     /// Outlined canonical Unicode `matches` helper callable from macro-generated `CommonCodingFields`
     /// to avoid duplicating `UTF8SpanComparator` (~450 B) in every `DecodingField.matches` witness.

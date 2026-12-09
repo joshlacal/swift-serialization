@@ -644,6 +644,24 @@ internal struct JSONWriter: ~Copyable {
         data._count &+= start.distance(to: dst)
     }
 
+    /// Branchless 8-byte SWAR JSON escape test (little-endian). Returns non-zero iff any lane
+    /// holds a control byte (`< 0x20`), `"`, `\`, or (when `escapeSlash`) `/`. When non-zero,
+    /// `trailingZeroBitCount >> 3` is the exact index of the first byte needing escaping.
+    @inlinable
+    @inline(__always)
+    internal static func _swarWordNeedsEscape(_ u64: UInt64, escapeSlash: Bool) -> UInt64 {
+        let ones: UInt64 = 0x0101_0101_0101_0101
+        let hasCtrl = u64 &- 0x2020_2020_2020_2020
+        let hasQuote = (u64 ^ (ones &* UInt64(UInt8._quote))) &- ones
+        let hasBackslash = (u64 ^ (ones &* UInt64(UInt8._backslash))) &- ones
+        var m = hasCtrl | hasQuote | hasBackslash
+        if escapeSlash {
+            let hasSlash = (u64 ^ (ones &* UInt64(UInt8._slash))) &- ones
+            m |= hasSlash
+        }
+        return m & ~u64 & 0x8080_8080_8080_8080
+    }
+
     /// Single-pass SIMD16 scan-and-store for clean quoted strings (with optional trailing `:` for keys).
     /// Caller must reserve at least `count + (appendColon ? 3 : 2)` bytes of free capacity before calling.
     @usableFromInline
@@ -681,21 +699,37 @@ internal struct JSONWriter: ~Copyable {
             }
 
             #if _endian(little)
-            if (count &- i) >= 8 {
-                let u64 = rawSrc.loadUnaligned(fromByteOffset: i, as: UInt64.self)
-                let ones: UInt64 = 0x0101_0101_0101_0101
-                let hasCtrl = u64 &- 0x2020_2020_2020_2020
-                let hasQuote = (u64 ^ (ones &* UInt64(UInt8._quote))) &- ones
-                let hasBackslash = (u64 ^ (ones &* UInt64(UInt8._backslash))) &- ones
-                let bits = (hasCtrl | hasQuote | hasBackslash) & ~u64 & 0x8080_8080_8080_8080
-                dst.storeBytes(of: u64, toByteOffset: i, as: UInt64.self)
-                if _slowPath(bits != 0) {
-                    let escOff = i &+ (bits.trailingZeroBitCount &>> 3)
+            let rem = count &- i
+            if rem >= 8 {
+                let w0 = rawSrc.loadUnaligned(fromByteOffset: i, as: UInt64.self)
+                let w1 = rawSrc.loadUnaligned(fromByteOffset: count &- 8, as: UInt64.self)
+                let b0 = Self._swarWordNeedsEscape(w0, escapeSlash: false)
+                let b1 = Self._swarWordNeedsEscape(w1, escapeSlash: false)
+                dst.storeBytes(of: w0, toByteOffset: i, as: UInt64.self)
+                if _fastPath((b0 | b1) == 0) {
+                    dst.storeBytes(of: w1, toByteOffset: count &- 8, as: UInt64.self)
+                    i = count
+                } else {
+                    let escOff: Int
+                    if b0 != 0 {
+                        escOff = i &+ (b0.trailingZeroBitCount &>> 3)
+                    } else {
+                        dst.storeBytes(of: w1, toByteOffset: count &- 8, as: UInt64.self)
+                        escOff = (count &- 8) &+ (b1.trailingZeroBitCount &>> 3)
+                    }
                     data._count = startCount &+ 1 &+ escOff
                     _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: false, appendColon: appendColon)
                     return
                 }
-                i &+= 8
+            } else if rem >= 4 {
+                let w0 = rawSrc.loadUnaligned(fromByteOffset: i, as: UInt32.self)
+                let w1 = rawSrc.loadUnaligned(fromByteOffset: count &- 4, as: UInt32.self)
+                let combined = UInt64(w0) | (UInt64(w1) &<< 32)
+                if _fastPath(Self._swarWordNeedsEscape(combined, escapeSlash: false) == 0) {
+                    dst.storeBytes(of: w0, toByteOffset: i, as: UInt32.self)
+                    dst.storeBytes(of: w1, toByteOffset: count &- 4, as: UInt32.self)
+                    i = count
+                }
             }
             #endif
 
@@ -730,22 +764,37 @@ internal struct JSONWriter: ~Copyable {
             }
 
             #if _endian(little)
-            if (count &- i) >= 8 {
-                let u64 = rawSrc.loadUnaligned(fromByteOffset: i, as: UInt64.self)
-                let ones: UInt64 = 0x0101_0101_0101_0101
-                let hasCtrl = u64 &- 0x2020_2020_2020_2020
-                let hasQuote = (u64 ^ (ones &* UInt64(UInt8._quote))) &- ones
-                let hasSlash = (u64 ^ (ones &* UInt64(UInt8._slash))) &- ones
-                let hasBackslash = (u64 ^ (ones &* UInt64(UInt8._backslash))) &- ones
-                let bits = (hasCtrl | hasQuote | hasSlash | hasBackslash) & ~u64 & 0x8080_8080_8080_8080
-                dst.storeBytes(of: u64, toByteOffset: i, as: UInt64.self)
-                if _slowPath(bits != 0) {
-                    let escOff = i &+ (bits.trailingZeroBitCount &>> 3)
+            let rem = count &- i
+            if rem >= 8 {
+                let w0 = rawSrc.loadUnaligned(fromByteOffset: i, as: UInt64.self)
+                let w1 = rawSrc.loadUnaligned(fromByteOffset: count &- 8, as: UInt64.self)
+                let b0 = Self._swarWordNeedsEscape(w0, escapeSlash: true)
+                let b1 = Self._swarWordNeedsEscape(w1, escapeSlash: true)
+                dst.storeBytes(of: w0, toByteOffset: i, as: UInt64.self)
+                if _fastPath((b0 | b1) == 0) {
+                    dst.storeBytes(of: w1, toByteOffset: count &- 8, as: UInt64.self)
+                    i = count
+                } else {
+                    let escOff: Int
+                    if b0 != 0 {
+                        escOff = i &+ (b0.trailingZeroBitCount &>> 3)
+                    } else {
+                        dst.storeBytes(of: w1, toByteOffset: count &- 8, as: UInt64.self)
+                        escOff = (count &- 8) &+ (b1.trailingZeroBitCount &>> 3)
+                    }
                     data._count = startCount &+ 1 &+ escOff
                     _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: true, appendColon: appendColon)
                     return
                 }
-                i &+= 8
+            } else if rem >= 4 {
+                let w0 = rawSrc.loadUnaligned(fromByteOffset: i, as: UInt32.self)
+                let w1 = rawSrc.loadUnaligned(fromByteOffset: count &- 4, as: UInt32.self)
+                let combined = UInt64(w0) | (UInt64(w1) &<< 32)
+                if _fastPath(Self._swarWordNeedsEscape(combined, escapeSlash: true) == 0) {
+                    dst.storeBytes(of: w0, toByteOffset: i, as: UInt32.self)
+                    dst.storeBytes(of: w1, toByteOffset: count &- 4, as: UInt32.self)
+                    i = count
+                }
             }
             #endif
 
@@ -775,7 +824,6 @@ internal struct JSONWriter: ~Copyable {
     /// in each 16-byte vector via a single register cursor with zero inner `reserveCapacity` calls.
     @usableFromInline
     @inline(never)
-    @_optimize(size)
     mutating func _finishQuotedSlowPath(
         _ ptr: UnsafePointer<UInt8>,
         count: Int,
@@ -866,7 +914,6 @@ internal struct JSONWriter: ~Copyable {
     /// Scans `buf` starting at `start` for the first byte requiring JSON escaping.
     /// Returns `buf.count` if no remaining bytes need escaping.
     @usableFromInline
-    @_optimize(size)
     internal static func findFirstEscapedByte(
         in base: UnsafePointer<UInt8>,
         count: Int,
@@ -1006,62 +1053,95 @@ internal struct JSONWriter: ~Copyable {
     @usableFromInline
     @inline(never)
     @_optimize(size)
-    mutating func _writeObjectKeySlowPath(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool, checkForEscapes: Bool) {
-        if _fastPath(!pretty) {
-            let extra = first ? 3 : 4
-            data.reserveCapacity(data._count &+ count &+ extra)
-            if count == 0 || base == nil {
-                _writeCompactKeyUnchecked(nil, count: 0, first: first)
-                return
-            }
-            let ptr = base.unsafelyUnwrapped
-            if _fastPath(count <= 24) {
-                let startCount = data._count
-                var dst = data._freePointer
-                if !first {
-                    dst.storeBytes(of: ._comma, as: UInt8.self)
-                    dst = dst.advanced(by: 1)
-                }
-                dst.storeBytes(of: ._quote, as: UInt8.self)
+    mutating func _writeObjectKeyPretty(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool, checkForEscapes: Bool) {
+        prepareForObjectKey(first: first)
+        serializeQuotedBuffer(base, count: count, checkForEscapes: checkForEscapes)
+        prepareForObjectValue()
+    }
+
+    @usableFromInline
+    mutating func _writeCompactKeyChecked(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool) {
+        let extra = first ? 3 : 4
+        data.reserveCapacity(data._count &+ count &+ extra)
+        if count == 0 || base == nil {
+            _writeCompactKeyUnchecked(nil, count: 0, first: first)
+            return
+        }
+        let ptr = base.unsafelyUnwrapped
+        let escapeSlash = !withoutEscapingSlashes
+        #if _endian(little)
+        if _fastPath(count <= 16) {
+            let startCount = data._count
+            var dst = data._freePointer
+            if !first {
+                dst.storeBytes(of: ._comma, as: UInt8.self)
                 dst = dst.advanced(by: 1)
-                let escapeSlash = !withoutEscapingSlashes
+            }
+            dst.storeBytes(of: ._quote, as: UInt8.self)
+            dst = dst.advanced(by: 1)
+            let rawSrc = UnsafeRawPointer(ptr)
+            if count >= 8 {
+                let w0 = rawSrc.loadUnaligned(fromByteOffset: 0, as: UInt64.self)
+                let w1 = rawSrc.loadUnaligned(fromByteOffset: count &- 8, as: UInt64.self)
+                if _fastPath((Self._swarWordNeedsEscape(w0, escapeSlash: escapeSlash) | Self._swarWordNeedsEscape(w1, escapeSlash: escapeSlash)) == 0) {
+                    dst.storeBytes(of: w0, toByteOffset: 0, as: UInt64.self)
+                    dst.storeBytes(of: w1, toByteOffset: count &- 8, as: UInt64.self)
+                    Self._storeQuoteColon(at: dst.advanced(by: count))
+                    data._count = startCount &+ count &+ extra
+                    return
+                }
+            } else if count >= 4 {
+                let w0 = rawSrc.loadUnaligned(fromByteOffset: 0, as: UInt32.self)
+                let w1 = rawSrc.loadUnaligned(fromByteOffset: count &- 4, as: UInt32.self)
+                let combined = UInt64(w0) | (UInt64(w1) &<< 32)
+                if _fastPath(Self._swarWordNeedsEscape(combined, escapeSlash: escapeSlash) == 0) {
+                    dst.storeBytes(of: w0, toByteOffset: 0, as: UInt32.self)
+                    dst.storeBytes(of: w1, toByteOffset: count &- 4, as: UInt32.self)
+                    Self._storeQuoteColon(at: dst.advanced(by: count))
+                    data._count = startCount &+ count &+ extra
+                    return
+                }
+            } else {
                 var i = 0
+                var clean = true
                 while i < count {
                     let b = ptr[i]
                     if _slowPath(b < ._space || b == ._quote || b == ._backslash || (escapeSlash && b == ._slash)) {
-                        data._count = startCount &+ (first ? 1 : 2) &+ i
-                        _finishQuotedSlowPath(ptr, count: count, from: i, escapeSlash: escapeSlash, appendColon: true)
-                        return
+                        clean = false
+                        break
                     }
                     dst.storeBytes(of: b, toByteOffset: i, as: UInt8.self)
                     i &+= 1
                 }
-                Self._storeQuoteColon(at: dst.advanced(by: count))
-                data._count = startCount &+ count &+ extra
-                return
+                if _fastPath(clean) {
+                    Self._storeQuoteColon(at: dst.advanced(by: count))
+                    data._count = startCount &+ count &+ extra
+                    return
+                }
             }
-            if !first {
-                data._appendUnchecked(._comma)
-            }
-            _writeQuotedBytesReserved(ptr, count: count, escapeSlash: !withoutEscapingSlashes, appendColon: true)
-            return
         }
-        prepareForObjectKey(first: first)
-        serializeQuotedBuffer(base, count: count, checkForEscapes: checkForEscapes)
-        prepareForObjectValue()
+        #endif
+        if !first {
+            data._appendUnchecked(._comma)
+        }
+        _writeQuotedBytesReserved(ptr, count: count, escapeSlash: escapeSlash, appendColon: true)
     }
 
     /// Fused key emitter operating on raw UTF-8 key bytes (avoids redundant `UTF8Span` unwraps).
     @inlinable
     @inline(__always)
     mutating func writeObjectKeyBuffer(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool, checkForEscapes: Bool) {
-        if _fastPath(!pretty && !checkForEscapes) {
-            let extra = first ? 3 : 4
-            data.reserveCapacity(data._count &+ count &+ extra)
-            _writeCompactKeyUnchecked(base, count: count, first: first)
+        if _fastPath(!pretty) {
+            if !checkForEscapes {
+                let extra = first ? 3 : 4
+                data.reserveCapacity(data._count &+ count &+ extra)
+                _writeCompactKeyUnchecked(base, count: count, first: first)
+                return
+            }
+            _writeCompactKeyChecked(base, count: count, first: first)
             return
         }
-        _writeObjectKeySlowPath(base, count: count, first: first, checkForEscapes: checkForEscapes)
+        _writeObjectKeyPretty(base, count: count, first: first, checkForEscapes: checkForEscapes)
     }
 
     /// Fused key emitter for compact JSON objects: writes optional `,`, `"`, key bytes, `"`, `:`
@@ -1080,18 +1160,24 @@ internal struct JSONWriter: ~Copyable {
         }
     }
 
-    /// Direct `StaticString` key emitter avoiding `UTF8Span` construction when `hasPointerRepresentation`.
     @usableFromInline
     @inline(never)
     @_optimize(size)
+    mutating func _writeObjectKeyScalarSlow(_ key: StaticString, first: Bool, checkForEscapes: Bool) {
+        key.withUTF8SpanForCodable { span in
+            self.writeObjectKey(span, first: first, checkForEscapes: checkForEscapes)
+        }
+    }
+
+    /// Direct `StaticString` key emitter avoiding `UTF8Span` construction when `hasPointerRepresentation`.
+    @inlinable
+    @inline(__always)
     mutating func writeObjectKey(_ key: StaticString, first: Bool, checkForEscapes: Bool) {
         if _fastPath(key.hasPointerRepresentation) {
             writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: first, checkForEscapes: checkForEscapes)
             return
         }
-        key.withUTF8SpanForCodable { span in
-            self.writeObjectKey(span, first: first, checkForEscapes: checkForEscapes)
-        }
+        _writeObjectKeyScalarSlow(key, first: first, checkForEscapes: checkForEscapes)
     }
 
     /// Direct `String` key emitter avoiding `String.utf8Span` when contiguous UTF-8 storage is available.
@@ -1113,7 +1199,6 @@ internal struct JSONWriter: ~Copyable {
     // inlined once inside `NewCodable`.
 
     @usableFromInline
-    @_optimize(size)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, boolValue value: Bool) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1135,7 +1220,6 @@ internal struct JSONWriter: ~Copyable {
     }
 
     @usableFromInline
-    @_optimize(size)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, uint64Value value: UInt64) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1150,7 +1234,6 @@ internal struct JSONWriter: ~Copyable {
     }
 
     @usableFromInline
-    @_optimize(size)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, int64Value value: Int64) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1184,7 +1267,6 @@ internal struct JSONWriter: ~Copyable {
     }
 
     @usableFromInline
-    @_optimize(size)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, stringValue value: borrowing String) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1214,7 +1296,6 @@ internal struct JSONWriter: ~Copyable {
     }
 
     @usableFromInline
-    @_optimize(size)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, finiteDoubleValue value: Double) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1229,14 +1310,20 @@ internal struct JSONWriter: ~Copyable {
     }
 
     @usableFromInline
-    @_optimize(size)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, finiteFloatValue value: Float) {
+        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
+            let keyLen = key.utf8CodeUnitCount
+            let extra = first ? 3 : 4
+            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 36)
+            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+            writeFiniteFloatReserved(value)
+            return
+        }
         writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
         writeFiniteFloat(value)
     }
 
     @usableFromInline
-    @_optimize(size)
     mutating func writeObjectFieldNil(_ key: StaticString, first: Bool, checkForEscapes: Bool) {
         if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
             let keyLen = key.utf8CodeUnitCount
@@ -1400,9 +1487,14 @@ internal struct JSONWriter: ~Copyable {
     }
 
     @usableFromInline
-    @_optimize(size)
     mutating func writePreformattedField(_ prefix: StaticString, finiteFloatValue value: Float) {
-        writePreformattedKey(prefix)
+        if _fastPath(!pretty) {
+            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 36)
+            _writePreformattedPrefixReserved(prefix)
+            writeFiniteFloatReserved(value)
+            return
+        }
+        _writePreformattedKeyPretty(prefix)
         writeFiniteFloat(value)
     }
 
