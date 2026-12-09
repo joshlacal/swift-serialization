@@ -415,9 +415,9 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     }
     
     @usableFromInline
-    @inline(__always)
+    @inline(never)
     @_lifetime(self: copy self)
-    internal mutating func encodeFloat<T: BinaryFloatingPoint & CustomStringConvertible>(_ value: T) throws(CodingError.Encoding) {
+    internal mutating func _encodeNonConformingFloat<T: BinaryFloatingPoint>(_ value: T) throws(CodingError.Encoding) {
         let nonConforming: String?
         do {
             nonConforming = try state.options.nonConformingFloatEncodingStrategy.handleNonConformingFloat(value)
@@ -425,16 +425,12 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             throw Self._nonConformingFloatError(value, at: self.codingPath)
         }
         if let string = nonConforming {
-            self.state.writer.serializeString(string, checkForEscapes: false)
+            self.state.writer.serializeString(string, checkForEscapes: true)
         } else {
-            var description = value.description
-            if description.hasSuffix(".0") {
-                description.removeLast(2)
-            }
-            self.state.writer.serializeSimpleStringContents(description)
+            throw Self._nonConformingFloatError(value, at: self.codingPath)
         }
     }
-    
+
     @usableFromInline
     @inline(never)
     internal static func _nonConformingFloatError<T: BinaryFloatingPoint>(_ value: T, at codingPath: CodingPath) -> CodingError.Encoding {
@@ -445,13 +441,21 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Float) throws(CodingError.Encoding) {
-        try encodeFloat(value)
+        if _fastPath((value.bitPattern & 0x7F80_0000) != 0x7F80_0000) {
+            self.state.writer.writeFiniteFloat(value)
+            return
+        }
+        try _encodeNonConformingFloat(value)
     }
-    
+
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ value: Double) throws(CodingError.Encoding) {
-        try encodeFloat(value)
+        if _fastPath((value.bitPattern & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000) {
+            self.state.writer.writeFiniteDouble(value)
+            return
+        }
+        try _encodeNonConformingFloat(value)
     }
     @inlinable
     @_lifetime(self: copy self)
@@ -1190,6 +1194,92 @@ extension JSONDirectEncoder.DictionaryEncoder {
         encodedFirstKey = true
     }
 
+    @usableFromInline
+    @inline(never)
+    @_lifetime(self: copy self)
+    internal mutating func _encodeNonConformingFloatField<T: BinaryFloatingPoint>(
+        _ key: StaticString,
+        checkForEscapes: Bool,
+        value: T
+    ) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.writeObjectKey(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes)
+        encodedFirstKey = true
+        if key.hasPointerRepresentation {
+            let keyBuffer = UnsafeBufferPointer(start: key.utf8Start, count: key.utf8CodeUnitCount)
+            innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
+            defer {
+                innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
+            }
+            try innerEncoder._encodeNonConformingFloat(value)
+        } else {
+            var caughtError: CodingError.Encoding?
+            key.withUTF8Buffer { keyBuffer in
+                innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
+                defer {
+                    innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey()
+                }
+                do throws(CodingError.Encoding) {
+                    try innerEncoder._encodeNonConformingFloat(value)
+                } catch {
+                    caughtError = error
+                }
+            }
+            if let caughtError {
+                throw caughtError
+            }
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Double) throws(CodingError.Encoding) {
+        if _fastPath((value.bitPattern & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000) {
+            innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, finiteDoubleValue: value)
+            encodedFirstKey = true
+            return
+        }
+        try _encodeNonConformingFloatField(field.staticString, checkForEscapes: false, value: value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Float) throws(CodingError.Encoding) {
+        if _fastPath((value.bitPattern & 0x7F80_0000) != 0x7F80_0000) {
+            innerEncoder.state.writer.writeObjectField(field.staticString, first: !encodedFirstKey, checkForEscapes: false, finiteFloatValue: value)
+            encodedFirstKey = true
+            return
+        }
+        try _encodeNonConformingFloatField(field.staticString, checkForEscapes: false, value: value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Double?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writeObjectFieldNil(field.staticString, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+        case .some(let v):
+            try encode(field: field, value: v)
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: Float?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writeObjectFieldNil(field.staticString, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+        case .some(let v):
+            try encode(field: field, value: v)
+        }
+    }
+
     // Optional primitive fields on JSONOptimizedEncodingField (non-throwing, skips CodingPathNode).
     @inline(__always)
     @_alwaysEmitIntoClient
@@ -1322,6 +1412,30 @@ extension JSONDirectEncoder.DictionaryEncoder {
     public mutating func encode(key: StaticString, checkForEscapes: Bool, value: UInt64) throws(CodingError.Encoding) {
         innerEncoder.state.writer.writeObjectField(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes, uint64Value: value)
         encodedFirstKey = true
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: StaticString, checkForEscapes: Bool, value: Double) throws(CodingError.Encoding) {
+        if _fastPath((value.bitPattern & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000) {
+            innerEncoder.state.writer.writeObjectField(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes, finiteDoubleValue: value)
+            encodedFirstKey = true
+            return
+        }
+        try _encodeNonConformingFloatField(key, checkForEscapes: checkForEscapes, value: value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(key: StaticString, checkForEscapes: Bool, value: Float) throws(CodingError.Encoding) {
+        if _fastPath((value.bitPattern & 0x7F80_0000) != 0x7F80_0000) {
+            innerEncoder.state.writer.writeObjectField(key, first: !encodedFirstKey, checkForEscapes: checkForEscapes, finiteFloatValue: value)
+            encodedFirstKey = true
+            return
+        }
+        try _encodeNonConformingFloatField(key, checkForEscapes: checkForEscapes, value: value)
     }
 
     // --- General EncodingField / String / UTF8Span keys with non-throwing primitives ---
@@ -1555,6 +1669,34 @@ extension JSONDirectEncoder.ArrayEncoder {
     @_lifetime(self: copy self)
     public mutating func encode<T: JSONEncodable & ~Copyable>(_ value: borrowing T) throws(CodingError.Encoding) {
         try self.encodeElement { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ value: Double) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.prepareForArrayElement(first: !encodedFirstValue)
+        encodedFirstValue = true
+        innerEncoder.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+        if _fastPath((value.bitPattern & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000) {
+            innerEncoder.state.writer.writeFiniteDouble(value)
+            return
+        }
+        try innerEncoder._encodeNonConformingFloat(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ value: Float) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.prepareForArrayElement(first: !encodedFirstValue)
+        encodedFirstValue = true
+        innerEncoder.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+        if _fastPath((value.bitPattern & 0x7F80_0000) != 0x7F80_0000) {
+            innerEncoder.state.writer.writeFiniteFloat(value)
+            return
+        }
+        try innerEncoder._encodeNonConformingFloat(value)
     }
     
 #if !hasFeature(Embedded)

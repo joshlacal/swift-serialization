@@ -310,6 +310,38 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     @inlinable
     @inline(__always)
     @_lifetime(self: copy self)
+    mutating func writeFiniteDoubleReserved(_ value: Double) {
+        let written = JSONFloatFormatter.writeFiniteDouble(value, into: data._freePointer)
+        data._count &+= written
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeFiniteDouble(_ value: Double) {
+        data.reserveCapacity(data._count &+ 36)
+        writeFiniteDoubleReserved(value)
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeFiniteFloatReserved(_ value: Float) {
+        let written = JSONFloatFormatter.writeFiniteFloat(value, into: data._freePointer)
+        data._count &+= written
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func writeFiniteFloat(_ value: Float) {
+        data.reserveCapacity(data._count &+ 36)
+        writeFiniteFloatReserved(value)
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
     mutating func writeInteger(_ value: UInt64) {
         let currentCount = data._count
         if _fastPath(value < 100) {
@@ -972,6 +1004,36 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
         }
         writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
         serializeString(value, checkForEscapes: true)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, finiteDoubleValue value: Double) {
+        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
+            let keyLen = key.utf8CodeUnitCount
+            let extra = first ? 3 : 4
+            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 36)
+            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+            writeFiniteDoubleReserved(value)
+            return
+        }
+        writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
+        writeFiniteDouble(value)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, finiteFloatValue value: Float) {
+        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
+            let keyLen = key.utf8CodeUnitCount
+            let extra = first ? 3 : 4
+            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 36)
+            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+            writeFiniteFloatReserved(value)
+            return
+        }
+        writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
+        writeFiniteFloat(value)
     }
 
     @usableFromInline
