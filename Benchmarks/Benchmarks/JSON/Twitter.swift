@@ -11,23 +11,9 @@
 //===----------------------------------------------------------------------===//
 
 
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Bionic)
-import Bionic
-#elseif canImport(Glibc)
-@preconcurrency import Glibc
-#elseif canImport(Musl)
-@preconcurrency import Musl
-#elseif canImport(ucrt)
-import ucrt
-#elseif canImport(WASILibc)
-@preconcurrency import WASILibc
-#endif
-
 import NewCodable
 
-public struct Indices {
+public struct Indices: Equatable {
     let _0: UInt8
     let _1: UInt8
 }
@@ -63,8 +49,71 @@ extension Indices: JSONDecodable {
     }
 }
 
-struct IntString<T: FixedWidthInteger> {
+struct IntString<T: FixedWidthInteger>: Equatable {
     let integer: T
+
+    /// Strict full-span base-10 integer parser matching Swift's `T(_ text: String)` semantics:
+    /// rejects empty strings, leading/trailing whitespace, non-ASCII-digit characters,
+    /// trailing garbage, and overflow/underflow outside `T.min...T.max`.
+    static func parseStrictUTF8(_ buffer: UTF8Span) throws(CodingError.Decoding) -> IntString<T> {
+        let span = buffer.span
+        let count = span.count
+        guard count > 0 else {
+            throw CodingError.dataCorrupted(debugDescription: "Bad integer string")
+        }
+
+        var index = 0
+        var isNegative = false
+        let first = span[unchecked: 0]
+        if first == 0x2D /* '-' */ {
+            isNegative = true
+            index = 1
+        } else if first == 0x2B /* '+' */ {
+            index = 1
+        }
+        guard index < count else {
+            throw CodingError.dataCorrupted(debugDescription: "Bad integer string")
+        }
+
+        var value: T = 0
+        if isNegative {
+            while index < count {
+                let digit = span[unchecked: index] &- 0x30
+                guard digit < 10 else {
+                    throw CodingError.dataCorrupted(debugDescription: "Bad integer string")
+                }
+                let (multiplied, mulOverflow) = value.multipliedReportingOverflow(by: 10)
+                if mulOverflow {
+                    throw CodingError.dataCorrupted(debugDescription: "Bad integer string")
+                }
+                let (next, subOverflow) = multiplied.subtractingReportingOverflow(T(digit))
+                if subOverflow {
+                    throw CodingError.dataCorrupted(debugDescription: "Bad integer string")
+                }
+                value = next
+                index &+= 1
+            }
+        } else {
+            while index < count {
+                let digit = span[unchecked: index] &- 0x30
+                guard digit < 10 else {
+                    throw CodingError.dataCorrupted(debugDescription: "Bad integer string")
+                }
+                let (multiplied, mulOverflow) = value.multipliedReportingOverflow(by: 10)
+                if mulOverflow {
+                    throw CodingError.dataCorrupted(debugDescription: "Bad integer string")
+                }
+                let (next, addOverflow) = multiplied.addingReportingOverflow(T(digit))
+                if addOverflow {
+                    throw CodingError.dataCorrupted(debugDescription: "Bad integer string")
+                }
+                value = next
+                index &+= 1
+            }
+        }
+
+        return IntString(integer: value)
+    }
 }
 
 extension IntString: Codable {
@@ -88,10 +137,7 @@ extension IntString: JSONDecodable {
         typealias DecodedValue = IntString
         
         func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> DecodedValue {
-            buffer.span.withUnsafeBytes {
-                var end: UnsafeMutablePointer<CChar>? = UnsafeMutablePointer(mutating: $0.baseAddress!.assumingMemoryBound(to: CChar.self) + $0.count)
-                return .init(integer: T(strtol($0.baseAddress!, &end, 10)))
-            }
+            try IntString.parseStrictUTF8(buffer)
         }
     }
     
@@ -112,7 +158,7 @@ extension IntString: JSONEncodable {
     }
 }
 
-struct Twitter: Decodable, Encodable {
+struct Twitter: Decodable, Encodable, Equatable {
     let statuses: [Status]
     let search_metadata: SearchMetadata
 
@@ -180,7 +226,7 @@ typealias LongId = UInt64
 typealias ShortId = UInt32
 typealias Color = String
 
-final class Status: Decodable, Encodable {
+final class Status: Decodable, Encodable, Equatable {
     let metadata: Metadata
     let created_at: String
     let id: LongId
@@ -229,6 +275,30 @@ final class Status: Decodable, Encodable {
         self.retweeted = retweeted
         self.possibly_sensitive = possibly_sensitive
         self.lang = lang
+    }
+
+    static func == (lhs: Status, rhs: Status) -> Bool {
+        lhs.metadata == rhs.metadata &&
+        lhs.created_at == rhs.created_at &&
+        lhs.id == rhs.id &&
+        lhs.id_str == rhs.id_str &&
+        lhs.text == rhs.text &&
+        lhs.source == rhs.source &&
+        lhs.truncated == rhs.truncated &&
+        lhs.in_reply_to_status_id == rhs.in_reply_to_status_id &&
+        lhs.in_reply_to_status_id_str == rhs.in_reply_to_status_id_str &&
+        lhs.in_reply_to_user_id == rhs.in_reply_to_user_id &&
+        lhs.in_reply_to_user_id_str == rhs.in_reply_to_user_id_str &&
+        lhs.in_reply_to_screen_name == rhs.in_reply_to_screen_name &&
+        lhs.user == rhs.user &&
+        lhs.retweeted_status == rhs.retweeted_status &&
+        lhs.retweet_count == rhs.retweet_count &&
+        lhs.favorite_count == rhs.favorite_count &&
+        lhs.entities == rhs.entities &&
+        lhs.favorited == rhs.favorited &&
+        lhs.retweeted == rhs.retweeted &&
+        lhs.possibly_sensitive == rhs.possibly_sensitive &&
+        lhs.lang == rhs.lang
     }
 }
 
@@ -598,19 +668,19 @@ extension Status: JSONEncodable {
         try dictionary.encode(field: Field.text, value: text)
         try dictionary.encode(field: Field.source, value: source)
         try dictionary.encode(field: Field.truncated, value: truncated)
-        try dictionary.encode(field: Field.in_reply_to_status_id, value: in_reply_to_status_id)
-        try dictionary.encode(field: Field.in_reply_to_status_id_str, value: in_reply_to_status_id_str)
-        try dictionary.encode(field: Field.in_reply_to_user_id, value: in_reply_to_user_id)
-        try dictionary.encode(field: Field.in_reply_to_user_id_str, value: in_reply_to_user_id_str)
-        try dictionary.encode(field: Field.in_reply_to_screen_name, value: in_reply_to_screen_name)
+        if let in_reply_to_status_id { try dictionary.encode(field: Field.in_reply_to_status_id, value: in_reply_to_status_id) }
+        if let in_reply_to_status_id_str { try dictionary.encode(field: Field.in_reply_to_status_id_str, value: in_reply_to_status_id_str) }
+        if let in_reply_to_user_id { try dictionary.encode(field: Field.in_reply_to_user_id, value: in_reply_to_user_id) }
+        if let in_reply_to_user_id_str { try dictionary.encode(field: Field.in_reply_to_user_id_str, value: in_reply_to_user_id_str) }
+        if let in_reply_to_screen_name { try dictionary.encode(field: Field.in_reply_to_screen_name, value: in_reply_to_screen_name) }
         try dictionary.encode(field: Field.user, value: user)
-        try dictionary.encode(field: Field.retweeted_status, value: retweeted_status)
+        if let retweeted_status { try dictionary.encode(field: Field.retweeted_status, value: retweeted_status) }
         try dictionary.encode(field: Field.retweet_count, value: retweet_count)
         try dictionary.encode(field: Field.favorite_count, value: favorite_count)
         try dictionary.encode(field: Field.entities, value: entities)
         try dictionary.encode(field: Field.favorited, value: favorited)
         try dictionary.encode(field: Field.retweeted, value: retweeted)
-        try dictionary.encode(field: Field.possibly_sensitive, value: possibly_sensitive)
+        if let possibly_sensitive { try dictionary.encode(field: Field.possibly_sensitive, value: possibly_sensitive) }
         try dictionary.encode(field: Field.lang, value: lang)
     }
     
@@ -622,7 +692,7 @@ extension Status: JSONEncodable {
 }
 
 
-struct Metadata: Decodable, Encodable {
+struct Metadata: Decodable, Encodable, Equatable {
     let result_type: ResultType
     let iso_language_code: LanguageCode
 
@@ -691,7 +761,7 @@ extension Metadata: JSONEncodable {
 }
 
 
-struct User: Decodable, Encodable {
+struct User: Decodable, Encodable, Equatable {
     let id: ShortId
     let id_str: IntString<ShortId>
     let name: String
@@ -1207,7 +1277,7 @@ extension User: JSONEncodable {
             try dictEncoder.encode(field: Field.screen_name, value: screen_name)
             try dictEncoder.encode(field: Field.location, value: location)
             try dictEncoder.encode(field: Field.description, value: description)
-            try dictEncoder.encode(field: Field.url, value: url)
+            if let url { try dictEncoder.encode(field: Field.url, value: url) }
             try dictEncoder.encode(field: Field.entities, value: entities)
             try dictEncoder.encode(field: Field.protected, value: protected)
             try dictEncoder.encode(field: Field.followers_count, value: followers_count)
@@ -1215,8 +1285,8 @@ extension User: JSONEncodable {
             try dictEncoder.encode(field: Field.listed_count, value: listed_count)
             try dictEncoder.encode(field: Field.created_at, value: created_at)
             try dictEncoder.encode(field: Field.favourites_count, value: favourites_count)
-            try dictEncoder.encode(field: Field.utc_offset, value: utc_offset)
-            try dictEncoder.encode(field: Field.time_zone, value: time_zone)
+            if let utc_offset { try dictEncoder.encode(field: Field.utc_offset, value: utc_offset) }
+            if let time_zone { try dictEncoder.encode(field: Field.time_zone, value: time_zone) }
             try dictEncoder.encode(field: Field.geo_enabled, value: geo_enabled)
             try dictEncoder.encode(field: Field.verified, value: verified)
             try dictEncoder.encode(field: Field.statuses_count, value: statuses_count)
@@ -1230,7 +1300,7 @@ extension User: JSONEncodable {
             try dictEncoder.encode(field: Field.profile_background_tile, value: profile_background_tile)
             try dictEncoder.encode(field: Field.profile_image_url, value: profile_image_url)
             try dictEncoder.encode(field: Field.profile_image_url_https, value: profile_image_url_https)
-            try dictEncoder.encode(field: Field.profile_banner_url, value: profile_banner_url)
+            if let profile_banner_url { try dictEncoder.encode(field: Field.profile_banner_url, value: profile_banner_url) }
             try dictEncoder.encode(field: Field.profile_link_color, value: profile_link_color)
             try dictEncoder.encode(field: Field.profile_sidebar_border_color, value: profile_sidebar_border_color)
             try dictEncoder.encode(field: Field.profile_sidebar_fill_color, value: profile_sidebar_fill_color)
@@ -1246,7 +1316,7 @@ extension User: JSONEncodable {
 }
 
 
-struct UserEntities: Decodable, Encodable {
+struct UserEntities: Decodable, Encodable, Equatable {
     let url: UserUrl?
     let description: UserEntitiesDescription
 
@@ -1306,14 +1376,14 @@ extension UserEntities: JSONDecodable {
 extension UserEntities: JSONEncodable {
     func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         try encoder.encodeDictionary { dictEncoder throws(CodingError.Encoding) in
-            try dictEncoder.encode(field: Field.url, value: url)
+            if let url { try dictEncoder.encode(field: Field.url, value: url) }
             try dictEncoder.encode(field: Field.description, value: description)
         }
     }
 }
 
 
-struct UserUrl: Decodable, Encodable {
+struct UserUrl: Decodable, Encodable, Equatable {
     let urls: [Url]
 
     init(urls: [Url]) {
@@ -1374,7 +1444,7 @@ extension UserUrl: JSONEncodable {
     }
 }
 
-struct Url: Decodable, Encodable {
+struct Url: Decodable, Encodable, Equatable {
     let url: String
     let expanded_url: String
     let display_url: String
@@ -1459,7 +1529,7 @@ extension Url: JSONEncodable {
     }
 }
 
-struct UserEntitiesDescription: Decodable, Encodable {
+struct UserEntitiesDescription: Decodable, Encodable, Equatable {
     let urls: [Url]
 
     init(urls: [Url]) {
@@ -1520,7 +1590,7 @@ extension UserEntitiesDescription: JSONEncodable {
     }
 }
 
-struct StatusEntities: Decodable, Encodable {
+struct StatusEntities: Decodable, Encodable, Equatable {
     let hashtags: [Hashtag]
     let symbols: [String]
     let urls: [Url]
@@ -1679,13 +1749,13 @@ extension StatusEntities: JSONEncodable {
             try dictEncoder.encode(field: Field.symbols, value: symbols)
             try dictEncoder.encode(field: Field.urls, value: urls)
             try dictEncoder.encode(field: Field.user_mentions, value: user_mentions)
-            try dictEncoder.encode(field: Field.media, value: media)
+            if let media { try dictEncoder.encode(field: Field.media, value: media) }
         }
     }
 }
 
 
-struct Hashtag: Decodable, Encodable {
+struct Hashtag: Decodable, Encodable, Equatable {
     let text: String
     let indices: Indices
 
@@ -1753,7 +1823,7 @@ extension Hashtag: JSONEncodable {
     }
 }
 
-struct UserMention: Decodable, Encodable {
+struct UserMention: Decodable, Encodable, Equatable {
     let screen_name: String
     let name: String
     let id: ShortId
@@ -1845,7 +1915,7 @@ extension UserMention: JSONEncodable {
     }
 }
 
-struct Media: Decodable, Encodable {
+struct Media: Decodable, Encodable, Equatable {
     let id: LongId
     let id_str: IntString<LongId>
     let indices: Indices
@@ -2081,8 +2151,8 @@ extension Media: JSONEncodable {
             try dictEncoder.encode(field: Field.expanded_url) { ve throws(CodingError.Encoding) in try ve.encode(expanded_url) }
             try dictEncoder.encode(field: Field.type) { ve throws(CodingError.Encoding) in try ve.encode(type) }
             try dictEncoder.encode(field: Field.sizes) { ve throws(CodingError.Encoding) in try ve.encode(sizes) }
-            try dictEncoder.encode(field: Field.source_status_id) { ve throws(CodingError.Encoding) in try ve.encode(source_status_id) }
-            try dictEncoder.encode(field: Field.source_status_id_str) { ve throws(CodingError.Encoding) in try ve.encode(source_status_id_str) }
+            if let source_status_id { try dictEncoder.encode(field: Field.source_status_id) { ve throws(CodingError.Encoding) in try ve.encode(source_status_id) } }
+            if let source_status_id_str { try dictEncoder.encode(field: Field.source_status_id_str) { ve throws(CodingError.Encoding) in try ve.encode(source_status_id_str) } }
         }
     }
 }
@@ -2359,7 +2429,7 @@ extension Resize: JSONEncodable {
     }
 }
 
-struct SearchMetadata: Decodable, Encodable {
+struct SearchMetadata: Decodable, Encodable, Equatable {
     let completed_in: Float
     let max_id: LongId
     let max_id_str: IntString<LongId>

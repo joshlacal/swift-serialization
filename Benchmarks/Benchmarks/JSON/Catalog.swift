@@ -40,6 +40,17 @@ struct Catalog : Codable, Equatable {
     }
 
     struct Event : Codable, Equatable {
+        enum CodingKeys: String, CodingKey {
+            case description
+            case id
+            case logo
+            case name
+            case subTopicIds
+            case subjectCode
+            case subtitle
+            case topicIDs = "topicIds"
+        }
+
         let description : String?
         let id : UInt64
         let logo : String?
@@ -381,14 +392,14 @@ extension Catalog.Event: JSONDecodable {
 extension Catalog.Event: JSONEncodable {
     func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         try encoder.encodeDictionary { dictEncoder throws(CodingError.Encoding) in
-            try dictEncoder.encode(field: Field.description) { ve throws(CodingError.Encoding) in try ve.encode(description) }
+            if let description { try dictEncoder.encode(field: Field.description) { ve throws(CodingError.Encoding) in try ve.encode(description) } }
             try dictEncoder.encode(field: Field.id) { ve throws(CodingError.Encoding) in try ve.encode(id) }
-            try dictEncoder.encode(field: Field.logo) { ve throws(CodingError.Encoding) in try ve.encode(logo) }
-            try dictEncoder.encode(field: Field.name) { ve throws(CodingError.Encoding) in try ve.encode(name) }
+            if let logo { try dictEncoder.encode(field: Field.logo) { ve throws(CodingError.Encoding) in try ve.encode(logo) } }
+            if let name { try dictEncoder.encode(field: Field.name) { ve throws(CodingError.Encoding) in try ve.encode(name) } }
             try dictEncoder.encode(field: Field.subTopicIds) { ve throws(CodingError.Encoding) in try ve.encode(subTopicIds) }
-            try dictEncoder.encode(field: Field.subjectCode) { ve throws(CodingError.Encoding) in try ve.encode(subjectCode) }
-            try dictEncoder.encode(field: Field.subtitle) { ve throws(CodingError.Encoding) in try ve.encode(subtitle) }
-            try dictEncoder.encode(field: Field.topicIds) { ve throws(CodingError.Encoding) in try ve.encode(topicIDs) }
+            if let subjectCode { try dictEncoder.encode(field: Field.subjectCode) { ve throws(CodingError.Encoding) in try ve.encode(subjectCode) } }
+            if let subtitle { try dictEncoder.encode(field: Field.subtitle) { ve throws(CodingError.Encoding) in try ve.encode(subtitle) } }
+            if let topicIDs { try dictEncoder.encode(field: Field.topicIds) { ve throws(CodingError.Encoding) in try ve.encode(topicIDs) } }
         }
     }
 }
@@ -559,11 +570,11 @@ extension Catalog.Performance: JSONEncodable {
         try encoder.encodeDictionary { dictEncoder throws(CodingError.Encoding) in
             try dictEncoder.encode(field: Field.eventId) { ve throws(CodingError.Encoding) in try ve.encode(eventId) }
             try dictEncoder.encode(field: Field.id) { ve throws(CodingError.Encoding) in try ve.encode(id) }
-            try dictEncoder.encode(field: Field.logo) { ve throws(CodingError.Encoding) in try ve.encode(logo) }
-            try dictEncoder.encode(field: Field.name) { ve throws(CodingError.Encoding) in try ve.encode(name) }
+            if let logo { try dictEncoder.encode(field: Field.logo) { ve throws(CodingError.Encoding) in try ve.encode(logo) } }
+            if let name { try dictEncoder.encode(field: Field.name) { ve throws(CodingError.Encoding) in try ve.encode(name) } }
             try dictEncoder.encode(field: Field.prices) { ve throws(CodingError.Encoding) in try ve.encode(prices) }
             try dictEncoder.encode(field: Field.seatCategories) { ve throws(CodingError.Encoding) in try ve.encode(seatCategories) }
-            try dictEncoder.encode(field: Field.seatMapImage) { ve throws(CodingError.Encoding) in try ve.encode(seatMapImage) }
+            if let seatMapImage { try dictEncoder.encode(field: Field.seatMapImage) { ve throws(CodingError.Encoding) in try ve.encode(seatMapImage) } }
             try dictEncoder.encode(field: Field.start) { ve throws(CodingError.Encoding) in try ve.encode(start) }
             try dictEncoder.encode(field: Field.venueCode) { ve throws(CodingError.Encoding) in try ve.encode(venueCode) }
         }

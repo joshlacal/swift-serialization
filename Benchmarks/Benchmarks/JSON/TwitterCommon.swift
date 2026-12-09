@@ -11,20 +11,6 @@
 //===----------------------------------------------------------------------===//
 
 
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Bionic)
-import Bionic
-#elseif canImport(Glibc)
-@preconcurrency import Glibc
-#elseif canImport(Musl)
-@preconcurrency import Musl
-#elseif canImport(ucrt)
-import ucrt
-#elseif canImport(WASILibc)
-@preconcurrency import WASILibc
-#endif
-
 import NewCodable
 
 extension LanguageCode: CommonDecodable {
@@ -38,10 +24,7 @@ extension IntString: CommonDecodable {
         typealias DecodedValue = IntString
         
         func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> DecodedValue {
-            buffer.span.withUnsafeBytes {
-                var end: UnsafeMutablePointer<CChar>? = UnsafeMutablePointer(mutating: $0.baseAddress!.assumingMemoryBound(to: CChar.self) + $0.count)
-                return .init(integer: T(strtol($0.baseAddress!, &end, 10)))
-            }
+            try IntString.parseStrictUTF8(buffer)
         }
     }
     
@@ -182,7 +165,15 @@ extension Status.Field: EncodingField {
 
 extension Status: CommonEncodable {
     func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
-        try encoder.encodeStructFields(count: 21) { structEncoder throws(CodingError.Encoding) in
+        let count = 14
+            + (in_reply_to_status_id != nil ? 1 : 0)
+            + (in_reply_to_status_id_str != nil ? 1 : 0)
+            + (in_reply_to_user_id != nil ? 1 : 0)
+            + (in_reply_to_user_id_str != nil ? 1 : 0)
+            + (in_reply_to_screen_name != nil ? 1 : 0)
+            + (retweeted_status != nil ? 1 : 0)
+            + (possibly_sensitive != nil ? 1 : 0)
+        try encoder.encodeStructFields(count: count) { structEncoder throws(CodingError.Encoding) in
             try structEncoder.encode(field: Field.metadata, value: metadata)
             try structEncoder.encode(field: Field.created_at, value: created_at)
             try structEncoder.encode(field: Field.id, value: id)
@@ -190,19 +181,19 @@ extension Status: CommonEncodable {
             try structEncoder.encode(field: Field.text, value: text)
             try structEncoder.encode(field: Field.source, value: source)
             try structEncoder.encode(field: Field.truncated, value: truncated)
-            try structEncoder.encode(field: Field.in_reply_to_status_id, value: in_reply_to_status_id)
-            try structEncoder.encode(field: Field.in_reply_to_status_id_str, value: in_reply_to_status_id_str)
-            try structEncoder.encode(field: Field.in_reply_to_user_id, value: in_reply_to_user_id)
-            try structEncoder.encode(field: Field.in_reply_to_user_id_str, value: in_reply_to_user_id_str)
-            try structEncoder.encode(field: Field.in_reply_to_screen_name, value: in_reply_to_screen_name)
+            if let in_reply_to_status_id { try structEncoder.encode(field: Field.in_reply_to_status_id, value: in_reply_to_status_id) }
+            if let in_reply_to_status_id_str { try structEncoder.encode(field: Field.in_reply_to_status_id_str, value: in_reply_to_status_id_str) }
+            if let in_reply_to_user_id { try structEncoder.encode(field: Field.in_reply_to_user_id, value: in_reply_to_user_id) }
+            if let in_reply_to_user_id_str { try structEncoder.encode(field: Field.in_reply_to_user_id_str, value: in_reply_to_user_id_str) }
+            if let in_reply_to_screen_name { try structEncoder.encode(field: Field.in_reply_to_screen_name, value: in_reply_to_screen_name) }
             try structEncoder.encode(field: Field.user, value: user)
-            try structEncoder.encode(field: Field.retweeted_status, value: retweeted_status)
+            if let retweeted_status { try structEncoder.encode(field: Field.retweeted_status, value: retweeted_status) }
             try structEncoder.encode(field: Field.retweet_count, value: retweet_count)
             try structEncoder.encode(field: Field.favorite_count, value: favorite_count)
             try structEncoder.encode(field: Field.entities, value: entities)
             try structEncoder.encode(field: Field.favorited, value: favorited)
             try structEncoder.encode(field: Field.retweeted, value: retweeted)
-            try structEncoder.encode(field: Field.possibly_sensitive, value: possibly_sensitive)
+            if let possibly_sensitive { try structEncoder.encode(field: Field.possibly_sensitive, value: possibly_sensitive) }
             try structEncoder.encode(field: Field.lang, value: lang)
         }
     }
@@ -353,14 +344,19 @@ extension User.Field: EncodingField {
 
 extension User: CommonEncodable {
     func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
-        try encoder.encodeStructFields(count: 40) { structEncoder throws(CodingError.Encoding) in
+        let count = 36
+            + (url != nil ? 1 : 0)
+            + (utc_offset != nil ? 1 : 0)
+            + (time_zone != nil ? 1 : 0)
+            + (profile_banner_url != nil ? 1 : 0)
+        try encoder.encodeStructFields(count: count) { structEncoder throws(CodingError.Encoding) in
             try structEncoder.encode(field: Field.id, value: id)
             try structEncoder.encode(field: Field.id_str, value: id_str)
             try structEncoder.encode(field: Field.name, value: name)
             try structEncoder.encode(field: Field.screen_name, value: screen_name)
             try structEncoder.encode(field: Field.location, value: location)
             try structEncoder.encode(field: Field.description, value: description)
-            try structEncoder.encode(field: Field.url, value: url)
+            if let url { try structEncoder.encode(field: Field.url, value: url) }
             try structEncoder.encode(field: Field.entities, value: entities)
             try structEncoder.encode(field: Field.protected, value: protected)
             try structEncoder.encode(field: Field.followers_count, value: followers_count)
@@ -368,8 +364,8 @@ extension User: CommonEncodable {
             try structEncoder.encode(field: Field.listed_count, value: listed_count)
             try structEncoder.encode(field: Field.created_at, value: created_at)
             try structEncoder.encode(field: Field.favourites_count, value: favourites_count)
-            try structEncoder.encode(field: Field.utc_offset, value: utc_offset)
-            try structEncoder.encode(field: Field.time_zone, value: time_zone)
+            if let utc_offset { try structEncoder.encode(field: Field.utc_offset, value: utc_offset) }
+            if let time_zone { try structEncoder.encode(field: Field.time_zone, value: time_zone) }
             try structEncoder.encode(field: Field.geo_enabled, value: geo_enabled)
             try structEncoder.encode(field: Field.verified, value: verified)
             try structEncoder.encode(field: Field.statuses_count, value: statuses_count)
@@ -383,7 +379,7 @@ extension User: CommonEncodable {
             try structEncoder.encode(field: Field.profile_background_tile, value: profile_background_tile)
             try structEncoder.encode(field: Field.profile_image_url, value: profile_image_url)
             try structEncoder.encode(field: Field.profile_image_url_https, value: profile_image_url_https)
-            try structEncoder.encode(field: Field.profile_banner_url, value: profile_banner_url)
+            if let profile_banner_url { try structEncoder.encode(field: Field.profile_banner_url, value: profile_banner_url) }
             try structEncoder.encode(field: Field.profile_link_color, value: profile_link_color)
             try structEncoder.encode(field: Field.profile_sidebar_border_color, value: profile_sidebar_border_color)
             try structEncoder.encode(field: Field.profile_sidebar_fill_color, value: profile_sidebar_fill_color)
@@ -427,8 +423,9 @@ extension UserEntities.Field: EncodingField {
 
 extension UserEntities: CommonEncodable {
     func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
-        try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-            try structEncoder.encode(field: Field.url, value: url)
+        let count = 1 + (url != nil ? 1 : 0)
+        try encoder.encodeStructFields(count: count) { structEncoder throws(CodingError.Encoding) in
+            if let url { try structEncoder.encode(field: Field.url, value: url) }
             try structEncoder.encode(field: Field.description, value: description)
         }
     }
@@ -581,12 +578,13 @@ extension StatusEntities.Field: EncodingField {
 
 extension StatusEntities: CommonEncodable {
     func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
-        try encoder.encodeStructFields(count: 5) { structEncoder throws(CodingError.Encoding) in
+        let count = 4 + (media != nil ? 1 : 0)
+        try encoder.encodeStructFields(count: count) { structEncoder throws(CodingError.Encoding) in
             try structEncoder.encode(field: Field.hashtags, value: hashtags)
             try structEncoder.encode(field: Field.symbols, value: symbols)
             try structEncoder.encode(field: Field.urls, value: urls)
             try structEncoder.encode(field: Field.user_mentions, value: user_mentions)
-            try structEncoder.encode(field: Field.media, value: media)
+            if let media { try structEncoder.encode(field: Field.media, value: media) }
         }
     }
 }
@@ -721,7 +719,10 @@ extension Media.Field: EncodingField {
 
 extension Media: CommonEncodable {
     func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
-        try encoder.encodeStructFields(count: 11) { structEncoder throws(CodingError.Encoding) in
+        let count = 10
+            + (source_status_id != nil ? 1 : 0)
+            + (source_status_id_str != nil ? 1 : 0)
+        try encoder.encodeStructFields(count: count) { structEncoder throws(CodingError.Encoding) in
             try structEncoder.encode(field: Field.id, value: id)
             try structEncoder.encode(field: Field.id_str, value: id_str)
             try structEncoder.encode(field: Field.indices, value: indices)
@@ -731,9 +732,9 @@ extension Media: CommonEncodable {
             try structEncoder.encode(field: Field.display_url, value: display_url)
             try structEncoder.encode(field: Field.expanded_url, value: expanded_url)
             try structEncoder.encode(field: Field.type, value: type)
-//            try structEncoder.encode(field: Field.sizes, value: sizes)
-            try structEncoder.encode(field: Field.source_status_id, value: source_status_id)
-            try structEncoder.encode(field: Field.source_status_id_str, value: source_status_id_str)
+            try structEncoder.encode(field: Field.sizes, value: sizes)
+            if let source_status_id { try structEncoder.encode(field: Field.source_status_id, value: source_status_id) }
+            if let source_status_id_str { try structEncoder.encode(field: Field.source_status_id_str, value: source_status_id_str) }
         }
     }
 }
@@ -829,6 +830,9 @@ extension Indices: CommonEncodable {
 extension Indices: CommonDecodable {
     public static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Self {
         let arr = try decoder.decode([UInt8].self)
+        guard arr.count == 2 else {
+            throw CodingError.dataCorrupted(debugDescription: "Wrong number of elements")
+        }
         return .init(_0: arr[0], _1: arr[1])
     }
 }

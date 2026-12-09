@@ -23,7 +23,7 @@ let package = Package(
     name: "benchmarks",
     platforms: [.macOS("27"), .iOS("27"), .tvOS("27"), .watchOS("27"), .visionOS("27")],  // Should match the parent package
     dependencies: [
-        .package(path: ".."),
+        .package(name: "swift-serialization-simd", path: ".."),
         .package(url: "https://github.com/apple/swift-collections", .upToNextMinor(from: "1.7.0")),
         .package(url: "https://github.com/ordo-one/benchmark", from: "1.11.1"),
     ],

@@ -121,15 +121,22 @@ extension Catalog.Event: CommonDecodable {
 
 extension Catalog.Event: CommonEncodable {
     func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
-        try encoder.encodeStructFields(count: 8) { structEncoder throws(CodingError.Encoding) in
-            try structEncoder.encode(field: Field.description, value: description)
+        let count = 2
+            + (description != nil ? 1 : 0)
+            + (logo != nil ? 1 : 0)
+            + (name != nil ? 1 : 0)
+            + (subjectCode != nil ? 1 : 0)
+            + (subtitle != nil ? 1 : 0)
+            + (topicIDs != nil ? 1 : 0)
+        try encoder.encodeStructFields(count: count) { structEncoder throws(CodingError.Encoding) in
+            if let description { try structEncoder.encode(field: Field.description, value: description) }
             try structEncoder.encode(field: Field.id, value: id)
-            try structEncoder.encode(field: Field.logo, value: logo)
-            try structEncoder.encode(field: Field.name, value: name)
+            if let logo { try structEncoder.encode(field: Field.logo, value: logo) }
+            if let name { try structEncoder.encode(field: Field.name, value: name) }
             try structEncoder.encode(field: Field.subTopicIds, value: subTopicIds)
-            try structEncoder.encode(field: Field.subjectCode, value: subjectCode)
-            try structEncoder.encode(field: Field.subtitle, value: subtitle)
-            try structEncoder.encode(field: Field.topicIds, value: topicIDs)
+            if let subjectCode { try structEncoder.encode(field: Field.subjectCode, value: subjectCode) }
+            if let subtitle { try structEncoder.encode(field: Field.subtitle, value: subtitle) }
+            if let topicIDs { try structEncoder.encode(field: Field.topicIds, value: topicIDs) }
         }
     }
 }
@@ -180,14 +187,18 @@ extension Catalog.Performance: CommonDecodable {
 
 extension Catalog.Performance: CommonEncodable {
     func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
-        try encoder.encodeStructFields(count: 9) { structEncoder throws(CodingError.Encoding) in
+        let count = 6
+            + (logo != nil ? 1 : 0)
+            + (name != nil ? 1 : 0)
+            + (seatMapImage != nil ? 1 : 0)
+        try encoder.encodeStructFields(count: count) { structEncoder throws(CodingError.Encoding) in
             try structEncoder.encode(field: Field.eventId, value: eventId)
             try structEncoder.encode(field: Field.id, value: id)
-            try structEncoder.encode(field: Field.logo, value: logo)
-            try structEncoder.encode(field: Field.name, value: name)
+            if let logo { try structEncoder.encode(field: Field.logo, value: logo) }
+            if let name { try structEncoder.encode(field: Field.name, value: name) }
             try structEncoder.encode(field: Field.prices, value: prices)
             try structEncoder.encode(field: Field.seatCategories, value: seatCategories)
-            try structEncoder.encode(field: Field.seatMapImage, value: seatMapImage)
+            if let seatMapImage { try structEncoder.encode(field: Field.seatMapImage, value: seatMapImage) }
             try structEncoder.encode(field: Field.start, value: start)
             try structEncoder.encode(field: Field.venueCode, value: venueCode)
         }

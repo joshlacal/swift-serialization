@@ -100,7 +100,7 @@ extension CoordinateFormat.CoordinateGeometry: CommonDecodable {
                 }
             }
             guard let coordinates else {
-                fatalError("Missing required fields")
+                throw CodingError.dataCorrupted(debugDescription: "Missing required fields")
             }
             return .init(coordinates: coordinates)
         }

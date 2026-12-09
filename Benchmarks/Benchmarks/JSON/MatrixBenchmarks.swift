@@ -106,6 +106,25 @@ private struct SequenceEachInlineArray: JSONDecodable & ~Copyable {
 }
 
 func registerMatrixBenchmarks() {
+    // Pre-timing equivalence check (outside timed loops): all 6 matrix decoders must produce identical elements.
+    let oldMatrix = try! JSONDecoder().decode([UInt8].self, from: matrixData)
+    let newDecoder = NewJSONDecoder()
+    let newArray = try! newDecoder.decode([UInt8].self, from: matrixData)
+    let seqEach = try! newDecoder.decode(SequenceEachArray.self, from: matrixData).array
+    let seqUnique = try! newDecoder.decode(SequenceEachUniqueArray.self, from: matrixData)
+    let seqInline = try! newDecoder.decode(SequenceInlineArray.self, from: matrixData)
+    let seqEachInline = try! newDecoder.decode(SequenceEachInlineArray.self, from: matrixData)
+
+    precondition(oldMatrix.count == 1024, "matrix fixture count mismatch: \(oldMatrix.count)")
+    precondition(oldMatrix == newArray, "matrix-decode parity failure: Foundation != [UInt8]")
+    precondition(oldMatrix == seqEach, "matrix-decode parity failure: Foundation != SequenceEachArray")
+    precondition(seqUnique.array.count == oldMatrix.count, "matrix-decode parity failure: SequenceEachUniqueArray count")
+    for i in 0..<oldMatrix.count {
+        precondition(seqUnique.array[i] == oldMatrix[i], "matrix-decode parity failure: SequenceEachUniqueArray[\(i)]")
+        precondition(seqInline.array[i] == oldMatrix[i], "matrix-decode parity failure: SequenceInlineArray[\(i)]")
+        precondition(seqEachInline.array[i] == oldMatrix[i], "matrix-decode parity failure: SequenceEachInlineArray[\(i)]")
+    }
+
     Benchmark("matrix-decode-old", configuration: .standard) { benchmark in
         let decoder = JSONDecoder()
         for _ in benchmark.scaledIterations {
