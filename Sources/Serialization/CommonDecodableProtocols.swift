@@ -21,6 +21,29 @@ public protocol CommonDecodable: ~Copyable {
     ///
     /// - Parameter decoder: The decoder to read data from.
     static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> Self
+
+    /// Concrete `JSONParserDecoder` entry point synthesized via the default extension so
+    /// cross-module and existential `CommonTopLevelDecoder` callers specialize once in the
+    /// conforming type's defining module without protocol witness dispatch.
+    static func _decodeCommon(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Self
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+extension CommonDecodable where Self: ~Copyable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    public static func _decodeCommon(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Self {
+        try _decodeCommonFromGenericDecoder(from: &decoder)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @usableFromInline
+    internal static func _decodeCommonFromGenericDecoder<D: CommonDecoder & ~Escapable>(
+        from decoder: inout D
+    ) throws(CodingError.Decoding) -> Self {
+        try Self.decode(from: &decoder)
+    }
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)

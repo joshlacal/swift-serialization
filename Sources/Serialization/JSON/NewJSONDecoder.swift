@@ -131,7 +131,7 @@ public struct NewJSONDecoder {
     @inlinable
     public func decode<T: CommonDecodable>(_ type: T.Type, from bytes: RawSpan) throws(CodingError.Decoding) -> T {
         try _decode(type, from: bytes) { parserDecoder throws(CodingError.Decoding) in
-            try parserDecoder.decode(type)
+            try T._decodeCommon(from: &parserDecoder)
         }
     }
     
@@ -172,7 +172,7 @@ public struct NewJSONDecoder {
     @inlinable
     public func decode<T: CommonDecodable>(_ type: T.Type, from utf8: UTF8Span) throws(CodingError.Decoding) -> T {
         try _decode(type, from: utf8) { parserDecoder throws(CodingError.Decoding) in
-            try parserDecoder.decode(type)
+            try T._decodeCommon(from: &parserDecoder)
         }
     }
 }

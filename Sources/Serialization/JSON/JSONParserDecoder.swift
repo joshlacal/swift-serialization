@@ -758,9 +758,24 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 }
                 
                 self.innerParser.state.depth += 1
-                try innerParser.parseArrayBeginningDecoding()
+                let pos = self.innerParser.state.reader.readOffset
+                let end = self.innerParser.state.reader.endOffset
+                if _fastPath(pos &+ 1 < end && self.innerParser.state.reader.bytes._loadByteUnchecked(pos) == ._openbracket) {
+                    let next = self.innerParser.state.reader.bytes._loadByteUnchecked(pos &+ 1)
+                    if _fastPath(next > ._space && next != ._closebracket) {
+                        self.innerParser.state.reader.readOffset = pos &+ 1
+                        self.hasNext = true
+                    } else {
+                        self.innerParser.state.reader.readOffset = pos &+ 1
+                        self.hasNext = try innerParser._prepareForArrayFirstElementSlowDecoding()
+                    }
+                } else {
+                    try innerParser.parseArrayBeginningDecoding()
+                    self.hasNext = try innerParser._prepareForArrayFirstElementSlowDecoding()
+                }
+            } else {
+                self.hasNext = try innerParser._prepareForArrayFirstElementSlowDecoding()
             }
-            hasNext = try innerParser.prepareForArrayElementDecoding(first: true, consumingCloseBracket: false)
         }
         
         @inlinable
@@ -796,7 +811,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                     return result
                 }
             }
-            hasNext = try innerParser.prepareForArrayElementDecoding(first: false, consumingCloseBracket: false)
+            hasNext = try innerParser._prepareForArrayNextElementSlowDecoding()
             return result
         }
         
@@ -826,7 +841,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                         break
                     }
                 }
-                if !(try self.innerParser.prepareForArrayElementDecoding(first: false, consumingCloseBracket: false)) {
+                if !(try self.innerParser._prepareForArrayNextElementSlowDecoding()) {
                     break
                 }
             }
@@ -862,31 +877,24 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @_lifetime(self: copy self)
     public mutating func decodeStruct<T: ~Copyable>(_ closure: (inout StructDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         let savedParent = state.currentTopCodingPathNode
-        var dictionaryNode: InlineArray = [
-            CodingPathNode.newDictionaryNode(withParent: savedParent)
-        ]
-        var nodeSpan = dictionaryNode.mutableSpan
-        state.currentTopCodingPathNode = nodeSpan.withUnsafeMutableBufferPointer {
-            $0.baseAddress!
-        }
-        defer {
-            withExtendedLifetime(nodeSpan) {
-                state.currentTopCodingPathNode = savedParent
+        var dictionaryNode = CodingPathNode.newDictionaryNode(withParent: savedParent)
+        return try withUnsafeMutablePointer(to: &dictionaryNode) { nodePtr throws(CodingError.Decoding) -> T in
+            state.currentTopCodingPathNode = nodePtr
+            defer { state.currentTopCodingPathNode = savedParent }
+            
+            var decoder = try StructDecoder(
+                parserState: self.state,
+                midContainer: self.midContainer,
+                peekedMatchOffset: self.peekedMatchOffset,
+                peekedJumpOffset: self.peekedJumpOffset
+            )
+            let result = try closure(&decoder)
+            if !midContainer {
+                try decoder._finish()
             }
+            self.state.copyRelevantState(from: decoder.innerParser.state)
+            return result
         }
-        
-        var decoder = try StructDecoder(
-            parserState: self.state,
-            midContainer: self.midContainer,
-            peekedMatchOffset: self.peekedMatchOffset,
-            peekedJumpOffset: self.peekedJumpOffset
-        )
-        let result = try closure(&decoder)
-        if !midContainer {
-            try decoder._finish()
-        }
-        self.state.copyRelevantState(from: decoder.innerParser.state)
-        return result
     }
     
     @inlinable
@@ -900,26 +908,19 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @_lifetime(self: copy self)
     public mutating func decodeArray<T: ~Copyable>(_ closure: (inout ArrayDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
         let savedParent = state.currentTopCodingPathNode
-        var arrayNode: InlineArray = [
-            CodingPathNode.newArrayNode(withParent: savedParent)
-        ]
-        var nodeSpan = arrayNode.mutableSpan
-        state.currentTopCodingPathNode = nodeSpan.withUnsafeMutableBufferPointer {
-            $0.baseAddress!
+        var arrayNode = CodingPathNode.newArrayNode(withParent: savedParent)
+        return try withUnsafeMutablePointer(to: &arrayNode) { nodePtr throws(CodingError.Decoding) -> T in
+            state.currentTopCodingPathNode = nodePtr
+            defer { state.currentTopCodingPathNode = savedParent }
+            
+            var decoder = try ArrayDecoder(parserState: self.state, midContainer: self.midContainer)
+            let result = try closure(&decoder)
+            // Elements the closure did not consume are drained and validated by `_finish()`
+            // (covered by DecoderHardeningTests.unconsumedArrayElements).
+            try decoder._finish()
+            self.state.copyRelevantState(from: decoder.innerParser.state)
+            return result
         }
-        defer {
-            withExtendedLifetime(nodeSpan) {
-                state.currentTopCodingPathNode = savedParent
-            }
-        }
-        
-        var decoder = try ArrayDecoder(parserState: self.state, midContainer: self.midContainer)
-        let result = try closure(&decoder)
-        // Elements the closure did not consume are drained and validated by `_finish()`
-        // (covered by DecoderHardeningTests.unconsumedArrayElements).
-        try decoder._finish()
-        self.state.copyRelevantState(from: decoder.innerParser.state)
-        return result
     }
     
     // MARK: - Enum Decoding
@@ -1190,7 +1191,24 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
     }
     
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _prepareForArrayFirstElementSlowDecoding() throws(CodingError.Decoding) -> Bool {
+        try prepareForArrayElementDecoding(first: true, consumingCloseBracket: false)
+    }
+
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _prepareForArrayNextElementSlowDecoding() throws(CodingError.Decoding) -> Bool {
+        try prepareForArrayElementDecoding(first: false, consumingCloseBracket: false)
+    }
+
     @inlinable
+    @inline(__always)
     @_lifetime(self: copy self)
     internal mutating func finishArray() {
         assert(state.reader.peek() == ._closebracket)
@@ -1225,21 +1243,55 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
 
-        try parseArrayBeginningDecoding()
-        
-        guard try prepareForArrayElementDecoding(first: true) else {
-            return []
+        let end = state.reader.endOffset
+        let openPos = state.reader.readOffset
+        if _fastPath(openPos &+ 1 < end && state.reader.bytes._loadByteUnchecked(openPos) == ._openbracket) {
+            let next = state.reader.bytes._loadByteUnchecked(openPos &+ 1)
+            if _fastPath(next > ._space && next != ._closebracket) {
+                state.reader.readOffset = openPos &+ 1
+            } else {
+                state.reader.readOffset = openPos &+ 1
+                guard try prepareForArrayElementDecoding(first: true) else {
+                    return []
+                }
+            }
+        } else {
+            try parseArrayBeginningDecoding()
+            guard try prepareForArrayElementDecoding(first: true) else {
+                return []
+            }
         }
         
         var result = [Element]()
         result.reserveCapacity(sizeHint > 0 ? sizeHint : (MemoryLayout<Element>.stride <= 32 ? 8 : 4))
         
         do throws(CodingError.Decoding) {
-            repeat {
+            while true {
                 state.currentTopCodingPathNode.pointee.incrementArrayIndex()
                 let value = try decodeElement(&self)
                 result.append(value)
-            } while try prepareForArrayElementDecoding(first: false)
+
+                let cur = state.reader.readOffset
+                if _fastPath(cur < end) {
+                    let sep = state.reader.bytes._loadByteUnchecked(cur)
+                    if _fastPath(sep == ._comma) {
+                        let nextPos = cur &+ 1
+                        if _fastPath(nextPos < end) {
+                            let next = state.reader.bytes._loadByteUnchecked(nextPos)
+                            if _fastPath(next > ._space && next != ._closebracket) {
+                                state.reader.readOffset = nextPos
+                                continue
+                            }
+                        }
+                    } else if sep == ._closebracket {
+                        state.reader.readOffset = cur &+ 1
+                        break
+                    }
+                }
+                if try state._advanceArrayAfterElementDecoding() == nil {
+                    break
+                }
+            }
         } catch {
             try state._rethrowWithCodingPath(error)
         }
@@ -2565,14 +2617,14 @@ extension JSONParserDecoder: CommonDecoder {
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
     public mutating func decode<T: CommonDecodable>(_ t: T.Type) throws(CodingError.Decoding) -> T where T: Copyable {
-        try T.decode(from: &self)
+        try T._decodeCommon(from: &self)
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode<Key: CodingStringKeyRepresentable, Value: CommonDecodable>(_: [Key:Value].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Key:Value] {
         try _decodeDictionary(sizeHint: sizeHint) { decoder throws(CodingError.Decoding) in
-            try decoder.decode(Value.self)
+            try Value._decodeCommon(from: &decoder)
         }
     }
     
@@ -2606,7 +2658,7 @@ extension JSONParserDecoder: CommonDecoder {
         }
         #endif
         return try _decodeArray(sizeHint: sizeHint) { decoder throws(CodingError.Decoding) in
-            try decoder.decode(Element.self)
+            try Element._decodeCommon(from: &decoder)
         }
     }
 
@@ -2614,7 +2666,7 @@ extension JSONParserDecoder: CommonDecoder {
     @_lifetime(self: copy self)
     public mutating func decodeInlineArray<let count: Int, Element: CommonDecodable & ~Copyable>(_: InlineArray<count, Element>.Type) throws(CodingError.Decoding) -> InlineArray<count, Element> {
         try _decodeInlineArrayDirect(InlineArray<count, Element>.self) { decoder throws(CodingError.Decoding) in
-            try decoder.decode(Element.self)
+            try Element._decodeCommon(from: &decoder)
         }
     }
 
