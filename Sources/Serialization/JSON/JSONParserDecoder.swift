@@ -190,6 +190,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             if _fastPath(bytes._loadByteUnchecked(offset &+ len) == ._quote) {
                 if len == 0 { return true }
                 if len >= 16 {
+                    #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                     if _fastPath(len <= 32) {
                         let l0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
                         let r0 = UnsafeRawPointer(ptr).loadUnaligned(as: SIMD16<UInt8>.self)
@@ -198,6 +199,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                         let diff = unsafeBitCast((l0 ^ r0) | (l1 ^ r1), to: SIMD2<UInt64>.self)
                         return (diff[0] | diff[1]) == 0
                     }
+                    #endif
                     return _rawSpanMatchesKeyLong(bytes, at: offset, keyStart: ptr, count: len)
                 }
                 if len >= 8 {

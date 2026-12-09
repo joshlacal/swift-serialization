@@ -672,6 +672,7 @@ extension JSONParserDecoder {
         @_lifetime(copy self)
         mutating func parsedStringContentAndTrailingQuoteDecoding() throws(CodingError.Decoding) -> DocumentReader.ParsedString {
             let startIndex = reader.readOffset
+            #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
             let end = reader.endOffset
             if _fastPath((end &- startIndex) >= 16) {
                 let vFirst = reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: startIndex, as: SIMD16<Int8>.self)
@@ -693,6 +694,7 @@ extension JSONParserDecoder {
                 }
                 return try _parsedStringContentContinueDecoding(startIndex: startIndex)
             }
+            #endif
             return try _parsedStringContentTailDecoding(startIndex: startIndex)
         }
 
@@ -763,6 +765,7 @@ extension JSONParserDecoder {
         @_lifetime(self: copy self)
         mutating func decodeStringValueDecoding() throws(CodingError.Decoding) -> String {
             let startIndex = reader.readOffset
+            #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
             let end = reader.endOffset
             if _fastPath((end &- startIndex) >= 16) {
                 let vFirst = reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: startIndex, as: SIMD16<Int8>.self)
@@ -784,6 +787,7 @@ extension JSONParserDecoder {
                 }
                 return try _decodeStringValueContinueDecoding(startIndex: startIndex)
             }
+            #endif
             return try _decodeStringValueTailDecoding(startIndex: startIndex)
         }
 
@@ -1814,6 +1818,7 @@ extension JSONParserDecoder {
                 }
                 #endif
 
+                #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                 // SIMD16 bulk skip for mixed whitespace runs (`\t`, `\r`, `\n`).
                 let vSpace = SIMD16<UInt8>(repeating: ._space)
                 let vNewline = SIMD16<UInt8>(repeating: ._newline)
@@ -1835,6 +1840,7 @@ extension JSONParserDecoder {
                     readOffset = offset
                     return bytes._loadByteUnchecked(offset)
                 }
+                #endif
 
                 // Scalar tail (< 16 bytes remaining).
                 while offset < end {
@@ -2254,9 +2260,11 @@ extension JSONParserDecoder {
                         output.append(copying: srcBase + startIndex, count: firstLen)
                     }
 
+                    #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                     let vSpaces = SIMD16<Int8>(repeating: 0x20)
                     let vQuotes = SIMD16<Int8>(repeating: 0x22)
                     let vBackslashes = SIMD16<Int8>(repeating: 0x5C)
+                    #endif
 
                     var pos = firstEnd
                     while true {
@@ -2330,6 +2338,7 @@ extension JSONParserDecoder {
                         // Scan literal run until next `"`, `\`, control `< 0x20`, or non-ASCII `>= 0x80`.
                         scanLoop: while true {
                             let stop: UInt8
+                            #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                             // Fast path: stack-resident speculative SIMD16 copy-while-scanning.
                             // `stackCount <= 496` guarantees the 16B speculative store stays within `capacity == 512`.
                             if _fastPath(!output.usingHeap && output.stackCount <= 496 && (end &- pos) >= 16) {
@@ -2377,6 +2386,25 @@ extension JSONParserDecoder {
                                 }
                                 stop = srcBase[pos]
                             }
+                            #else
+                            let chunkStart = pos
+                            while pos < end {
+                                let b = srcBase[pos]
+                                if _fastPath(b >= 0x20 && b < 0x80 && b != ._quote && b != ._backslash) {
+                                    pos &+= 1
+                                    continue
+                                }
+                                break
+                            }
+                            if pos > chunkStart {
+                                output.append(copying: srcBase + chunkStart, count: pos &- chunkStart)
+                            }
+                            guard _fastPath(pos < end) else {
+                                self.readOffset = pos
+                                throw JSONError.unexpectedEndOfFile
+                            }
+                            stop = srcBase[pos]
+                            #endif
 
                             if _fastPath(stop == ._backslash) {
                                 break scanLoop
@@ -3535,6 +3563,7 @@ extension JSONParserDecoder {
                     throw .unexpectedEndOfFile
                 }
 
+                #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                 if _fastPath((end &- offset) >= 16) {
                     let vFirst = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<Int8>.self)
                     let mFirst = (vFirst .< SIMD16<Int8>(repeating: 0x20))
@@ -3553,6 +3582,7 @@ extension JSONParserDecoder {
                     }
                     return try _skipUTF8StringTrackingASCIIContinue(startAfterFirst16: offset &+ 16)
                 }
+                #endif
 
                 return try _skipUTF8StringTrackingASCIITail(from: offset)
             }
@@ -3564,6 +3594,7 @@ extension JSONParserDecoder {
             ) throws(JSONError) -> (byte: UInt8, isASCII: Bool) {
                 let end = endOffset
                 var offset = startAfterFirst16
+                #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                 let spaces = SIMD16<Int8>(repeating: 0x20)
                 let quotes = SIMD16<Int8>(repeating: 0x22)
                 let backslashes = SIMD16<Int8>(repeating: 0x5C)
@@ -3610,6 +3641,7 @@ extension JSONParserDecoder {
                     }
                     offset &+= 16
                 }
+                #endif
 
                 while offset < end {
                     let b = bytes._loadByteUnchecked(offset)
@@ -3664,6 +3696,7 @@ extension JSONParserDecoder {
 
                 let end = endOffset
                 var offset = nonASCIIOffset
+                #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                 let cjkLo = SIMD16<UInt8>(
                     0xE1, 0x80, 0x80, 0xE1, 0x80, 0x80, 0xE1, 0x80,
                     0x80, 0xE1, 0x80, 0x80, 0x00, 0x00, 0x00, 0x00
@@ -3675,6 +3708,7 @@ extension JSONParserDecoder {
                 let spaces = SIMD16<Int8>(repeating: 0x20)
                 let quotes = SIMD16<Int8>(repeating: 0x22)
                 let backslashes = SIMD16<Int8>(repeating: 0x5C)
+                #endif
 
                 while offset < end {
                     let b0 = bytes._loadByteUnchecked(offset)
@@ -3695,6 +3729,7 @@ extension JSONParserDecoder {
                             }
                             offset &+= 1
                         }
+                        #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                         while (end &- offset) >= 16 {
                             let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<Int8>.self)
                             let m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
@@ -3711,11 +3746,13 @@ extension JSONParserDecoder {
                             }
                             break
                         }
+                        #endif
                         continue
                     }
 
                     // Fast 3-byte BMP/CJK burst (0xE1...0xEC — no overlong/surrogate edge cases).
                     if _fastPath((b0 &- 0xE1) < 12) {
+                        #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                         while (end &- offset) >= 28 {
                             let v0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
                             let v1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 12, as: SIMD16<UInt8>.self)
@@ -3739,6 +3776,7 @@ extension JSONParserDecoder {
                                 offset &+= 12
                             }
                         }
+                        #endif
                         while offset < end {
                             let c0 = bytes._loadByteUnchecked(offset)
                             if _fastPath((c0 &- 0xE1) < 12) {
@@ -3809,6 +3847,7 @@ extension JSONParserDecoder {
             internal mutating func _skipUTF8StringNonASCIIContinue(from start: Int) throws(JSONError) -> (byte: UInt8, isASCII: Bool) {
                 let end = endOffset
                 var offset = start
+                #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                 let spaces = SIMD16<UInt8>(repeating: ._space)
                 let quotes = SIMD16<UInt8>(repeating: ._quote)
                 let backslashes = SIMD16<UInt8>(repeating: ._backslash)
@@ -3845,6 +3884,7 @@ extension JSONParserDecoder {
                     }
                     offset &+= 16
                 }
+                #endif
 
                 while offset < end {
                     let b = bytes._loadByteUnchecked(offset)
@@ -3883,6 +3923,7 @@ extension JSONParserDecoder {
                 var inIdx = 0
                 var outIdx = 0
 
+                #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                 let c65 = SIMD16<UInt8>(repeating: 65)
                 let c97 = SIMD16<UInt8>(repeating: 97)
                 let c48 = SIMD16<UInt8>(repeating: 48)
@@ -3939,6 +3980,7 @@ extension JSONParserDecoder {
                     inIdx &+= 16
                     outIdx &+= 12
                 }
+                #endif
 
                 @inline(__always)
                 func decodeChar(_ ch: UInt8) -> UInt8 {
@@ -4026,6 +4068,7 @@ extension JSONParserDecoder {
                     throw JSONError.unexpectedEndOfFile
                 }
 
+                #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                 if _fastPath((end &- offset) >= 16) {
                     let vFirst = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
                     let mFirst = (vFirst .== SIMD16<UInt8>(repeating: ._quote))
@@ -4038,6 +4081,7 @@ extension JSONParserDecoder {
                     }
                     return try _skipUTF8StringTillQuoteOrBackslashContinue(from: offset &+ 16)
                 }
+                #endif
 
                 return try _skipUTF8StringTillQuoteOrBackslashTail(from: offset)
             }
@@ -4045,6 +4089,7 @@ extension JSONParserDecoder {
             @usableFromInline
             @_lifetime(self: copy self)
             internal mutating func _skipUTF8StringTillQuoteOrBackslashContinue(from start: Int) throws(JSONError) -> UInt8 {
+                #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                 let end = endOffset
                 var offset = start
                 let quotes = SIMD16<UInt8>(repeating: ._quote)
@@ -4085,6 +4130,9 @@ extension JSONParserDecoder {
                 }
 
                 return try _skipUTF8StringTillQuoteOrBackslashTail(from: offset)
+                #else
+                return try _skipUTF8StringTillQuoteOrBackslashTail(from: start)
+                #endif
             }
 
             @usableFromInline
@@ -4320,6 +4368,7 @@ extension JSONParserDecoder {
                 let limit = min(maxDepth, 512)
                 // 512-bit stack bitset: bit = 1 for '{', bit = 0 for '['.
                 var kindBits = InlineArray<8, UInt64>(repeating: 0)
+                #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
                 var depth = 1
                 if openByte == ._openbrace {
                     kindBits[0] = 1
@@ -4573,6 +4622,25 @@ extension JSONParserDecoder {
                         return
                     }
                 }
+                #else
+                if openByte == ._openbrace {
+                    kindBits[0] = 1
+                }
+                if offset < end {
+                    let res = try _fastSkipContainerScalarRange(
+                        startOffset: offset,
+                        scanEnd: end,
+                        initialDepth: 1,
+                        limit: limit,
+                        kindBits: &kindBits,
+                        initialPrevInString: 0,
+                        initialPrevEscaped: 0
+                    )
+                    if res.finished {
+                        return
+                    }
+                }
+                #endif
 
                 readOffset = end
                 throw JSONError.unexpectedEndOfFile

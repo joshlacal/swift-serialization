@@ -370,6 +370,7 @@ public struct DecodingFieldUTF8SpanRawByteEquivalanceComparator: DecodingFieldUT
         count len: Int
     ) -> Bool {
         if len >= 16 {
+            #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
             if len <= 32 {
                 let l0 = UnsafeRawPointer(lhs).loadUnaligned(as: SIMD16<UInt8>.self)
                 let r0 = UnsafeRawPointer(rhs).loadUnaligned(as: SIMD16<UInt8>.self)
@@ -378,6 +379,7 @@ public struct DecodingFieldUTF8SpanRawByteEquivalanceComparator: DecodingFieldUT
                 let diff = unsafeBitCast((l0 ^ r0) | (l1 ^ r1), to: SIMD2<UInt64>.self)
                 return (diff[0] | diff[1]) == 0
             }
+            #endif
             return memcmp(lhs, rhs, len) == 0
         }
         if len >= 8 {
