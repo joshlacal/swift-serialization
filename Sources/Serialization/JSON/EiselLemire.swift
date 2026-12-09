@@ -1348,7 +1348,7 @@ internal enum _FastFloatParser {
         0x570F09EAA7EA7648, // 5^308
     ]
 
-    /// Fast exact-mantissa (Clinger) + Eisel-Lemire binary64 conversion.
+    /// Fast exact-mantissa (Clinger) + single-mask inline Eisel-Lemire binary64 conversion.
     /// Returns `nil` when rounding is ambiguous, subnormal, or overflows (caller falls back to `strtod`).
     @inlinable
     @inline(__always)
@@ -1367,7 +1367,7 @@ internal enum _FastFloatParser {
 
         // Tier 1: Clinger's fast path — exact IEEE-754 rounding in 1 op.
         // 2^53 = 9_007_199_254_740_992 and 10^0...10^22 are all exact in Double.
-        if _fastPath(mantissa <= 9_007_199_254_740_992 && exponent >= -22 && exponent <= 22) {
+        if mantissa <= 9_007_199_254_740_992 && exponent >= -22 && exponent <= 22 {
             var value = Double(mantissa)
             if exponent > 0 {
                 value *= exactDoublePowersOfTen[exponent]
@@ -1377,50 +1377,76 @@ internal enum _FastFloatParser {
             return isNegative ? -value : value
         }
 
-        return _computeDoubleEiselLemire(mantissa: mantissa, exponent: exponent, isNegative: isNegative)
-    }
-
-    /// Tier 2: Eisel-Lemire binary64 conversion with lazy lower-word refinement.
-    @usableFromInline
-    @inline(never)
-    internal static func _computeDoubleEiselLemire(
-        mantissa: UInt64,
-        exponent: Int,
-        isNegative: Bool
-    ) -> Double? {
+        // Tier 2: Inline Eisel-Lemire hi-only fast path (~99.5% of non-Clinger floats).
         guard _fastPath(exponent >= minExponent && exponent <= maxExponent) else {
             return nil
         }
-
         let lz = mantissa.leadingZeroBitCount
         let wNorm = mantissa &<< lz
         let idx = exponent &- minExponent
         let hi = powerOfFive128Hi[idx]
-
         let p1 = wNorm.multipliedFullWidth(by: hi)
-        var hiProd = p1.high
-        var upperBit = Int(hiProd &>> 63)
-        var shift = upperBit &+ 9
-        var mask: UInt64 = (1 &<< shift) &- 1
-        var lowBits = hiProd & mask
+        let hiProd = p1.high
 
-        // Lazy-lo refinement: p2 can add at most +1 to p1.high.
-        // Whenever lowBits is in [2, mask - 3], adding 0 or 1 cannot carry into bit `shift`
-        // (nor change `upperBit`) and stays strictly within [2, mask - 2] (unambiguous).
-        if _slowPath(lowBits < 2 || lowBits > (mask &- 3)) {
-            let lo = powerOfFive128Lo[idx]
-            let p2 = wNorm.multipliedFullWidth(by: lo)
-            let (_, carry) = p1.low.addingReportingOverflow(p2.high)
-            if carry {
-                hiProd &+= 1
-                upperBit = Int(hiProd &>> 63)
-                shift = upperBit &+ 9
-                mask = (1 &<< shift) &- 1
-                lowBits = hiProd & mask
-            }
-            if lowBits < 2 || lowBits > (mask &- 2) {
-                return nil
-            }
+        // Single constant-mask ambiguity guard sound for both upperBit == 0 (shift=9) and 1 (shift=10):
+        // whenever ((hiProd + 3) & 0x1FF) >= 5, adding 0 or 1 from the lo-table cannot carry into
+        // bit `shift` or land within 1 ULP of a halfway tie.
+        if _slowPath(((hiProd &+ 3) & 0x1FF) < 5) {
+            return _computeDoubleEiselLemireSlowLo(
+                wNorm: wNorm,
+                lz: lz,
+                idx: idx,
+                exponent: exponent,
+                isNegative: isNegative,
+                p1High: hiProd,
+                p1Low: p1.low
+            )
+        }
+
+        let upperBit = Int(hiProd &>> 63)
+        let m = hiProd &>> (upperBit &+ 9)
+        var sig = (m &>> 1) &+ (m & 1)
+        var ieeeExp = ((217_706 &* exponent) &>> 16) &- lz &+ upperBit &+ 1086
+        if sig == (1 &<< 53) {
+            sig &>>= 1
+            ieeeExp &+= 1
+        }
+
+        guard _fastPath(ieeeExp >= 1 && ieeeExp <= 2046) else {
+            return nil
+        }
+
+        let signBit: UInt64 = isNegative ? (1 &<< 63) : 0
+        let bits = signBit | (UInt64(bitPattern: Int64(ieeeExp)) &<< 52) | (sig & 0x000F_FFFF_FFFF_FFFF)
+        return Double(bitPattern: bits)
+    }
+
+    /// Outlined 0.5% lower-word Eisel-Lemire refinement when `hiProd` is near a halfway/carry boundary.
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    internal static func _computeDoubleEiselLemireSlowLo(
+        wNorm: UInt64,
+        lz: Int,
+        idx: Int,
+        exponent: Int,
+        isNegative: Bool,
+        p1High: UInt64,
+        p1Low: UInt64
+    ) -> Double? {
+        let lo = powerOfFive128Lo[idx]
+        let p2 = wNorm.multipliedFullWidth(by: lo)
+        var hiProd = p1High
+        let (_, carry) = p1Low.addingReportingOverflow(p2.high)
+        if carry {
+            hiProd &+= 1
+        }
+        let upperBit = Int(hiProd &>> 63)
+        let shift = upperBit &+ 9
+        let mask: UInt64 = (1 &<< shift) &- 1
+        let lowBits = hiProd & mask
+        if lowBits < 2 || lowBits > (mask &- 2) {
+            return nil
         }
 
         let m = hiProd &>> shift
@@ -1431,7 +1457,6 @@ internal enum _FastFloatParser {
             ieeeExp &+= 1
         }
 
-        // Subnormals and infinities fall back to strtod + finite/trueZero check.
         guard _fastPath(ieeeExp >= 1 && ieeeExp <= 2046) else {
             return nil
         }

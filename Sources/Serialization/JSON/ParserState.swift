@@ -628,11 +628,8 @@ extension JSONParserDecoder {
                     if reader.utf8Validated {
                         return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
                     }
-                    do {
-                        return .span(try UTF8Span(validating: .init(_bytes: subspan)))
-                    } catch {
-                        throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes)))
-                    }
+                    try reader.validateUTF8(from: startIndex, to: contentEnd) ^^ .jsonError
+                    return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
                 }
                 return try reader._slowpath_parsedStringAfterFirstStop(startIndex: startIndex, stopByte: byte, firstChunkIsASCII: isASCII)
             } catch {
@@ -658,11 +655,8 @@ extension JSONParserDecoder {
                         if reader.utf8Validated {
                             return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
                         }
-                        do {
-                            return .span(try UTF8Span(validating: .init(_bytes: subspan)))
-                        } catch {
-                            throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes)))
-                        }
+                        try reader.validateUTF8(from: startIndex, to: contentEnd) ^^ .jsonError
+                        return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
                     }
                     return try reader._slowpath_parsedStringAfterFirstStop(startIndex: startIndex, stopByte: finalStop, firstChunkIsASCII: false)
                 }
@@ -733,13 +727,10 @@ extension JSONParserDecoder {
                     if _fastPath(isASCII) {
                         return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
                     }
-                    if reader.utf8Validated {
-                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    if !reader.utf8Validated {
+                        try reader.validateUTF8(from: startIndex, to: contentEnd)
                     }
-                    guard let str = String._tryFromUTF8(subspan) else {
-                        throw .cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes))
-                    }
-                    return str
+                    return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
                 }
                 return try reader._decodeEscapedString(
                     startIndex: startIndex,
@@ -763,13 +754,10 @@ extension JSONParserDecoder {
                         let contentEnd = reader.readOffset
                         reader.moveReaderIndex(forwardBy: 1)
                         let subspan = reader.bytes.extracting(unchecked: startIndex..<contentEnd)
-                        if reader.utf8Validated {
-                            return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                        if !reader.utf8Validated {
+                            try reader.validateUTF8(from: startIndex, to: contentEnd)
                         }
-                        guard let str = String._tryFromUTF8(subspan) else {
-                            throw .cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes))
-                        }
-                        return str
+                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
                     }
                     return try reader._decodeEscapedString(
                         startIndex: startIndex,
@@ -802,13 +790,10 @@ extension JSONParserDecoder {
                     if _fastPath(isASCII) {
                         return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
                     }
-                    if reader.utf8Validated {
-                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    if !reader.utf8Validated {
+                        try reader.validateUTF8(from: startIndex, to: contentEnd)
                     }
-                    guard let str = String._tryFromUTF8(subspan) else {
-                        throw .cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes))
-                    }
-                    return str
+                    return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
                 }
                 return try reader._decodeEscapedString(
                     startIndex: startIndex,
@@ -2303,14 +2288,10 @@ extension JSONParserDecoder {
                     if _fastPath(isASCII) {
                         return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
                     }
-                    if utf8Validated {
-                        return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    if !utf8Validated {
+                        try validateUTF8(from: startIndex, to: contentEnd) ^^ .jsonError
                     }
-                    do {
-                        return .span(try UTF8Span(validating: .init(_bytes: subspan)))
-                    } catch {
-                        throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: bytes)))
-                    }
+                    return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
                 }
 
                 return try _slowpath_parsedStringAfterFirstStop(startIndex: startIndex, stopByte: byte, firstChunkIsASCII: isASCII)
@@ -2376,14 +2357,33 @@ extension JSONParserDecoder {
                 return ((a | b) & 0x8080_8080_8080_8080) == 0
             }
 
+            /// Converts 8 verified little-endian zero-based digit bytes (`0...9` each) into `0...99_999_999`.
+            @inlinable
+            @inline(__always)
+            internal static func parseEightDigitsFromZeroed(_ zeroed: UInt64) -> UInt64 {
+                var v = ((zeroed & 0x0F00_0F00_0F00_0F00) &>> 8) &+ ((zeroed & 0x000F_000F_000F_000F) &* 10)
+                v = ((v & 0x00FF_0000_00FF_0000) &>> 16) &+ ((v & 0x0000_00FF_0000_00FF) &* 100)
+                return ((v & 0x0000_FFFF_0000_0000) &>> 32) &+ ((v & 0x0000_0000_0000_FFFF) &* 10_000)
+            }
+
+            /// Carry-free exact non-digit mask for 8 zero-based bytes (`c ^ 0x3030...`):
+            /// bit 7 of byte `i` is `1` iff byte `i` was NOT `'0'...'9'`.
+            @inlinable
+            @inline(__always)
+            internal static func nonDigitMask(_ zeroed: UInt64) -> UInt64 {
+                (((zeroed & 0x7F7F_7F7F_7F7F_7F7F) &+ 0x7676_7676_7676_7676) | zeroed) & 0x8080_8080_8080_8080
+            }
+
+            /// Powers of 10 (`10^0...10^7`) in read-only `__TEXT,__const` for branchless SWAR tail shifts.
+            internal static let pow10U64: InlineArray<8, UInt64> = [
+                1, 10, 100, 1_000, 10_000, 100_000, 1_000_000, 10_000_000,
+            ]
+
             /// Converts 8 verified little-endian ASCII digit bytes into their `0...99_999_999` value.
             @inlinable
             @inline(__always)
             internal static func parseEightDigits(_ val: UInt64) -> UInt64 {
-                var v = val &- 0x3030_3030_3030_3030
-                v = ((v & 0x0F00_0F00_0F00_0F00) &>> 8) &+ ((v & 0x000F_000F_000F_000F) &* 10)
-                v = ((v & 0x00FF_0000_00FF_0000) &>> 16) &+ ((v & 0x0000_00FF_0000_00FF) &* 100)
-                return ((v & 0x0000_FFFF_0000_0000) &>> 32) &+ ((v & 0x0000_0000_0000_FFFF) &* 10_000)
+                parseEightDigitsFromZeroed(val &- 0x3030_3030_3030_3030)
             }
 
             @inlinable
@@ -2686,10 +2686,127 @@ extension JSONParserDecoder {
                 .numberIsNotRepresentableInSwift(parsed: String._tryFromUTF8(bytes.extracting(unchecked: start..<end)) ?? "bad string")
             }
 
+            /// Outlined 4+-digit integer part scanner for `_parseFloatParts` (cold on 1–3 digit coordinates).
+            @inline(never)
+            @_optimize(size)
+            private func _parseFloatLongInt(
+                intStart: Int,
+                offset: inout Int,
+                mantissa: inout UInt64,
+                sigDigits: inout Int,
+                decimalExponent: inout Int,
+                isTruncated: inout Bool
+            ) {
+                let end = endOffset
+                #if _endian(little)
+                let avail = end &- intStart
+                if avail >= 8 {
+                    let c1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: intStart, as: UInt64.self)
+                    if Self.isEightDigits(c1) {
+                        mantissa = Self.parseEightDigits(c1)
+                        offset = intStart &+ 8
+                        let rem = end &- offset
+                        if rem >= 8 {
+                            let c2 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
+                            if Self.isEightDigits(c2) {
+                                mantissa = mantissa &* 100_000_000 &+ Self.parseEightDigits(c2)
+                                offset &+= 8
+                            } else if Self.isFourDigits(UInt32(truncatingIfNeeded: c2)) {
+                                mantissa = mantissa &* 10_000 &+ Self.parseFourDigits(UInt32(truncatingIfNeeded: c2))
+                                offset &+= 4
+                            }
+                        } else if rem >= 4 {
+                            let c4 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt32.self)
+                            if Self.isFourDigits(c4) {
+                                mantissa = mantissa &* 10_000 &+ Self.parseFourDigits(c4)
+                                offset &+= 4
+                            }
+                        }
+                    } else if Self.isFourDigits(UInt32(truncatingIfNeeded: c1)) {
+                        mantissa = Self.parseFourDigits(UInt32(truncatingIfNeeded: c1))
+                        offset = intStart &+ 4
+                    }
+                } else if avail >= 4 {
+                    let c4 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: intStart, as: UInt32.self)
+                    if Self.isFourDigits(c4) {
+                        mantissa = Self.parseFourDigits(c4)
+                        offset = intStart &+ 4
+                    }
+                }
+                #endif
+                let intLimit = min(end, intStart &+ 19)
+                while offset < intLimit {
+                    let d = bytes._loadByteUnchecked(offset) &- _0
+                    if d < 10 {
+                        mantissa = mantissa &* 10 &+ UInt64(d)
+                        offset &+= 1
+                    } else {
+                        break
+                    }
+                }
+                sigDigits = offset &- intStart
+                if _slowPath(offset < end && (bytes._loadByteUnchecked(offset) &- _0) < 10) {
+                    let extraStart = offset
+                    while offset < end {
+                        let d = bytes._loadByteUnchecked(offset) &- _0
+                        if d < 10 {
+                            if d != 0 { isTruncated = true }
+                            offset &+= 1
+                        } else {
+                            break
+                        }
+                    }
+                    let extra = offset &- extraStart
+                    if extra > 1_000_000 { isTruncated = true }
+                    else { decimalExponent &+= extra }
+                }
+            }
+
+            /// Outlined `[eE][+-]?[0-9]+` exponent parser for `_parseFloatParts`.
+            @inline(never)
+            @_optimize(size)
+            private func _parseFloatExponent(
+                eChar: UInt8,
+                offset: inout Int,
+                decimalExponent: inout Int,
+                isTruncated: inout Bool
+            ) throws(JSONError) {
+                let end = endOffset
+                offset &+= 1
+                var expNeg = false
+                if offset < end {
+                    let signChar = bytes._loadByteUnchecked(offset)
+                    if signChar == ._minus {
+                        expNeg = true
+                        offset &+= 1
+                    } else if signChar == ._plus {
+                        offset &+= 1
+                    }
+                }
+                guard _fastPath(offset < end && (bytes._loadByteUnchecked(offset) &- _0) < 10) else {
+                    let bad = offset < end ? bytes._loadByteUnchecked(offset) : eChar
+                    throw _errorUnexpectedNumberChar(bad, context: "in number", at: min(offset, end - 1))
+                }
+                var expVal = 0
+                while offset < end {
+                    let d = bytes._loadByteUnchecked(offset) &- _0
+                    if d < 10 {
+                        if expVal < 10_000 {
+                            expVal = expVal &* 10 &+ Int(d)
+                        } else {
+                            isTruncated = true
+                        }
+                        offset &+= 1
+                    } else {
+                        break
+                    }
+                }
+                decimalExponent &+= (expNeg ? -expVal : expVal)
+            }
+
             /// Shared concrete RFC 8259 decimal significand + exponent parser for `parseDouble` and `parseFloat`.
-            /// Avoids 8-byte SWAR probes on 1–2 digit integer parts (e.g. coordinates), skips leading fractional
-            /// zeros cleanly before bounding `fastEnd = min(end, offset + (19 - sigDigits))`, uses 8B+4B SWAR on
-            /// fractional runs, and computes `decimalExponent` once after the tight scalar loop.
+            /// Consumes 1–3 integer digits inline (keeping the delimiter byte in a register), uses parallel
+            /// GPR 2×8-byte SWAR with branchless tail shifts for fractions, and outlines 4+-digit ints & exponents.
             @inline(__always)
             @_lifetime(self: copy self)
             private mutating func _parseFloatParts(firstByte: UInt8) throws(JSONError) -> (
@@ -2720,120 +2837,88 @@ extension JSONParserDecoder {
                 var sigDigits = 0
                 var decimalExponent = 0
                 var isTruncated = false
+                var nextByte: UInt8 = 0
+                var hasNext = false
 
-                // 1. Integer part (RFC 8259: '0' | [1-9][0-9]*)
+                // 1. Integer part (RFC 8259: '0' | [1-9][0-9]*); 1–3 digits stay register-only.
                 if b == _0 {
                     offset &+= 1
                     if offset < end {
-                        let next = bytes._loadByteUnchecked(offset)
-                        if _slowPath((next &- _0) < 10) {
+                        let nb = bytes._loadByteUnchecked(offset)
+                        if _slowPath((nb &- _0) < 10) {
                             throw _errorLeadingZero(at: startIndex)
                         }
+                        nextByte = nb
+                        hasNext = true
                     }
                 } else if _fastPath(b > _0 && b < numericalUpperBound) {
                     let intStart = offset
                     mantissa = UInt64(b &- _0)
+                    sigDigits = 1
                     offset &+= 1
                     if _fastPath(offset < end) {
-                        let d1 = bytes._loadByteUnchecked(offset) &- _0
+                        let b1 = bytes._loadByteUnchecked(offset)
+                        let d1 = b1 &- _0
                         if d1 < 10 {
                             mantissa = mantissa &* 10 &+ UInt64(d1)
+                            sigDigits = 2
                             offset &+= 1
                             if _fastPath(offset < end) {
-                                let d2 = bytes._loadByteUnchecked(offset) &- _0
+                                let b2 = bytes._loadByteUnchecked(offset)
+                                let d2 = b2 &- _0
                                 if d2 < 10 {
-                                    #if _endian(little)
-                                    let avail = end &- intStart
-                                    if avail >= 8 {
-                                        let c1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: intStart, as: UInt64.self)
-                                        if Self.isEightDigits(c1) {
-                                            mantissa = Self.parseEightDigits(c1)
-                                            offset = intStart &+ 8
-                                            let rem = end &- offset
-                                            if rem >= 8 {
-                                                let c2 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
-                                                if Self.isEightDigits(c2) {
-                                                    mantissa = mantissa &* 100_000_000 &+ Self.parseEightDigits(c2)
-                                                    offset &+= 8
-                                                } else if Self.isFourDigits(UInt32(truncatingIfNeeded: c2)) {
-                                                    mantissa = mantissa &* 10_000 &+ Self.parseFourDigits(UInt32(truncatingIfNeeded: c2))
-                                                    offset &+= 4
-                                                }
-                                            } else if rem >= 4 {
-                                                let c4 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt32.self)
-                                                if Self.isFourDigits(c4) {
-                                                    mantissa = mantissa &* 10_000 &+ Self.parseFourDigits(c4)
-                                                    offset &+= 4
-                                                }
-                                            }
-                                        } else if Self.isFourDigits(UInt32(truncatingIfNeeded: c1)) {
-                                            mantissa = Self.parseFourDigits(UInt32(truncatingIfNeeded: c1))
-                                            offset = intStart &+ 4
-                                        } else {
-                                            mantissa = mantissa &* 10 &+ UInt64(d2)
-                                            offset &+= 1
-                                        }
-                                    } else if avail >= 4 {
-                                        let c4 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: intStart, as: UInt32.self)
-                                        if Self.isFourDigits(c4) {
-                                            mantissa = Self.parseFourDigits(c4)
-                                            offset = intStart &+ 4
-                                        } else {
-                                            mantissa = mantissa &* 10 &+ UInt64(d2)
-                                            offset &+= 1
-                                        }
-                                    } else {
-                                        mantissa = mantissa &* 10 &+ UInt64(d2)
-                                        offset &+= 1
-                                    }
-                                    #else
                                     mantissa = mantissa &* 10 &+ UInt64(d2)
+                                    sigDigits = 3
                                     offset &+= 1
-                                    #endif
-                                    let intLimit = min(end, intStart &+ 19)
-                                    while offset < intLimit {
-                                        let d = bytes._loadByteUnchecked(offset) &- _0
-                                        if d < 10 {
-                                            mantissa = mantissa &* 10 &+ UInt64(d)
+                                    if _fastPath(offset < end) {
+                                        let b3 = bytes._loadByteUnchecked(offset)
+                                        let d3 = b3 &- _0
+                                        if d3 < 10 {
+                                            mantissa = mantissa &* 10 &+ UInt64(d3)
+                                            sigDigits = 4
                                             offset &+= 1
-                                        } else {
-                                            break
-                                        }
-                                    }
-                                    sigDigits = offset &- intStart
-                                    if _slowPath(offset < end && (bytes._loadByteUnchecked(offset) &- _0) < 10) {
-                                        let extraStart = offset
-                                        while offset < end {
-                                            let d = bytes._loadByteUnchecked(offset) &- _0
-                                            if d < 10 {
-                                                if d != 0 { isTruncated = true }
-                                                offset &+= 1
-                                            } else {
-                                                break
+                                            if _fastPath(offset < end) {
+                                                let b4 = bytes._loadByteUnchecked(offset)
+                                                if _slowPath((b4 &- _0) < 10) {
+                                                    _parseFloatLongInt(
+                                                        intStart: intStart,
+                                                        offset: &offset,
+                                                        mantissa: &mantissa,
+                                                        sigDigits: &sigDigits,
+                                                        decimalExponent: &decimalExponent,
+                                                        isTruncated: &isTruncated
+                                                    )
+                                                    if offset < end {
+                                                        nextByte = bytes._loadByteUnchecked(offset)
+                                                        hasNext = true
+                                                    }
+                                                } else {
+                                                    nextByte = b4
+                                                    hasNext = true
+                                                }
                                             }
+                                        } else {
+                                            nextByte = b3
+                                            hasNext = true
                                         }
-                                        let extra = offset &- extraStart
-                                        if extra > 1_000_000 { isTruncated = true }
-                                        else { decimalExponent &+= extra }
                                     }
                                 } else {
-                                    sigDigits = 2
+                                    nextByte = b2
+                                    hasNext = true
                                 }
-                            } else {
-                                sigDigits = 2
                             }
                         } else {
-                            sigDigits = 1
+                            nextByte = b1
+                            hasNext = true
                         }
-                    } else {
-                        sigDigits = 1
                     }
                 } else {
                     throw _errorUnexpectedNumberChar(b, context: isNegative ? "after '-' in number" : "at beginning of number", at: offset)
                 }
 
                 // 2. Optional fractional part ('.' [0-9]+)
-                if offset < end && bytes._loadByteUnchecked(offset) == ._dot {
+                if _fastPath(hasNext && nextByte == ._dot) {
+                    hasNext = false
                     offset &+= 1
                     guard _fastPath(offset < end && (bytes._loadByteUnchecked(offset) &- _0) < 10) else {
                         let bad = offset < end ? bytes._loadByteUnchecked(offset) : ._dot
@@ -2852,39 +2937,87 @@ extension JSONParserDecoder {
                         }
                     }
 
-                    let fastEnd = min(end, offset &+ (19 &- sigDigits))
+                    let budget = 19 &- sigDigits
+                    let fastEnd = min(end, offset &+ budget)
+                    var fracDone = false
+
                     #if _endian(little)
-                    var mayHaveFour = true
-                    while (fastEnd &- offset) >= 8 {
-                        let chunk = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
-                        if Self.isEightDigits(chunk) {
-                            mantissa = mantissa &* 100_000_000 &+ Self.parseEightDigits(chunk)
+                    let avail = end &- offset
+                    if _fastPath(budget >= 15 && avail >= 16) {
+                        let c0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
+                        let c1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 8, as: UInt64.self)
+                        let x0 = c0 ^ 0x3030_3030_3030_3030
+                        let x1 = c1 ^ 0x3030_3030_3030_3030
+                        let nd0 = Self.nonDigitMask(x0)
+                        let nd1 = Self.nonDigitMask(x1)
+                        if _fastPath(nd0 == 0) {
+                            let v0 = Self.parseEightDigitsFromZeroed(x0)
+                            mantissa = mantissa &* 100_000_000 &+ v0
+                            if _fastPath(nd1 != 0) {
+                                let k1 = nd1.trailingZeroBitCount &>> 3
+                                if _fastPath(k1 > 0) {
+                                    let v1 = Self.parseEightDigitsFromZeroed(x1 &<< ((8 &- k1) &<< 3))
+                                    mantissa = mantissa &* Self.pow10U64[k1] &+ v1
+                                }
+                                offset &+= 8 &+ k1
+                                nextByte = UInt8(truncatingIfNeeded: c1 &>> (k1 &<< 3))
+                                hasNext = true
+                                fracDone = true
+                            } else if budget >= 16 {
+                                let v1 = Self.parseEightDigitsFromZeroed(x1)
+                                mantissa = mantissa &* 100_000_000 &+ v1
+                                offset &+= 16
+                            } else {
+                                // budget == 15: consume 7 digits from c1 (total 15) and leave remaining for truncation scan
+                                let v1 = Self.parseEightDigitsFromZeroed(x1 &<< 8)
+                                mantissa = mantissa &* 10_000_000 &+ v1
+                                offset &+= 15
+                            }
+                        } else {
+                            let k0 = nd0.trailingZeroBitCount &>> 3
+                            if k0 > 0 {
+                                let v0 = Self.parseEightDigitsFromZeroed(x0 &<< ((8 &- k0) &<< 3))
+                                mantissa = mantissa &* Self.pow10U64[k0] &+ v0
+                                offset &+= k0
+                            }
+                            nextByte = UInt8(truncatingIfNeeded: c0 &>> (k0 &<< 3))
+                            hasNext = true
+                            fracDone = true
+                        }
+                    } else if budget >= 8 && avail >= 8 {
+                        let c0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
+                        let x0 = c0 ^ 0x3030_3030_3030_3030
+                        let nd0 = Self.nonDigitMask(x0)
+                        if nd0 == 0 {
+                            mantissa = mantissa &* 100_000_000 &+ Self.parseEightDigitsFromZeroed(x0)
                             offset &+= 8
                         } else {
-                            let c4 = UInt32(truncatingIfNeeded: chunk)
-                            if Self.isFourDigits(c4) {
-                                mantissa = mantissa &* 10_000 &+ Self.parseFourDigits(c4)
-                                offset &+= 4
+                            let k0 = nd0.trailingZeroBitCount &>> 3
+                            if k0 > 0 {
+                                let v0 = Self.parseEightDigitsFromZeroed(x0 &<< ((8 &- k0) &<< 3))
+                                mantissa = mantissa &* Self.pow10U64[k0] &+ v0
+                                offset &+= k0
                             }
-                            mayHaveFour = false
-                            break
-                        }
-                    }
-                    if mayHaveFour && (fastEnd &- offset) >= 4 {
-                        let c4 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt32.self)
-                        if Self.isFourDigits(c4) {
-                            mantissa = mantissa &* 10_000 &+ Self.parseFourDigits(c4)
-                            offset &+= 4
+                            nextByte = UInt8(truncatingIfNeeded: c0 &>> (k0 &<< 3))
+                            hasNext = true
+                            fracDone = true
                         }
                     }
                     #endif
-                    while offset < fastEnd {
-                        let d = bytes._loadByteUnchecked(offset) &- _0
-                        if d < 10 {
-                            mantissa = mantissa &* 10 &+ UInt64(d)
-                            offset &+= 1
-                        } else {
-                            break
+
+                    if !fracDone {
+                        while offset < fastEnd {
+                            let nb = bytes._loadByteUnchecked(offset)
+                            let d = nb &- _0
+                            if d < 10 {
+                                mantissa = mantissa &* 10 &+ UInt64(d)
+                                offset &+= 1
+                            } else {
+                                nextByte = nb
+                                hasNext = true
+                                fracDone = true
+                                break
+                            }
                         }
                     }
 
@@ -2897,56 +3030,38 @@ extension JSONParserDecoder {
                         }
                     }
 
-                    if _slowPath(offset < end && (bytes._loadByteUnchecked(offset) &- _0) < 10) {
-                        while offset < end {
-                            let d = bytes._loadByteUnchecked(offset) &- _0
-                            if d < 10 {
-                                if d != 0 { isTruncated = true }
-                                offset &+= 1
-                            } else {
-                                break
+                    if _slowPath(!fracDone && offset < end) {
+                        let nb = bytes._loadByteUnchecked(offset)
+                        if (nb &- _0) < 10 {
+                            while offset < end {
+                                let tb = bytes._loadByteUnchecked(offset)
+                                let d = tb &- _0
+                                if d < 10 {
+                                    if d != 0 { isTruncated = true }
+                                    offset &+= 1
+                                } else {
+                                    nextByte = tb
+                                    hasNext = true
+                                    break
+                                }
                             }
+                        } else {
+                            nextByte = nb
+                            hasNext = true
                         }
                     }
                 }
 
                 // 3. Optional exponent part ([eE] [+-]? [0-9]+)
                 var hasExponent = false
-                if offset < end {
-                    let eChar = bytes._loadByteUnchecked(offset)
-                    if _slowPath(eChar == ._e || eChar == ._E) {
-                        hasExponent = true
-                        offset &+= 1
-                        var expNeg = false
-                        if offset < end {
-                            let signChar = bytes._loadByteUnchecked(offset)
-                            if signChar == ._minus {
-                                expNeg = true
-                                offset &+= 1
-                            } else if signChar == ._plus {
-                                offset &+= 1
-                            }
-                        }
-                        guard _fastPath(offset < end && (bytes._loadByteUnchecked(offset) &- _0) < 10) else {
-                            let bad = offset < end ? bytes._loadByteUnchecked(offset) : eChar
-                            throw _errorUnexpectedNumberChar(bad, context: "in number", at: min(offset, end - 1))
-                        }
-                        var expVal = 0
-                        while offset < end {
-                            let d = bytes._loadByteUnchecked(offset) &- _0
-                            if d < 10 {
-                                if expVal < 10_000 {
-                                    expVal = expVal &* 10 &+ Int(d)
-                                } else {
-                                    isTruncated = true
-                                }
-                                offset &+= 1
-                            } else {
-                                break
-                            }
-                        }
-                        decimalExponent &+= (expNeg ? -expVal : expVal)
-                    }
+                if _slowPath(hasNext && (nextByte == ._e || nextByte == ._E)) {
+                    hasExponent = true
+                    try _parseFloatExponent(
+                        eChar: nextByte,
+                        offset: &offset,
+                        decimalExponent: &decimalExponent,
+                        isTruncated: &isTruncated
+                    )
                 }
 
                 readOffset = offset
@@ -4353,18 +4468,106 @@ extension JSONParserDecoder {
                 )
             }
 
-            /// Outlined slow path: validates that `bytes[start..<end]` is well-formed UTF-8.
-            /// Only called when a strict skip saw non-ASCII bytes and the input was not
-            /// already UTF-8-validated, so the all-ASCII fast path never pays for it.
+            /// Pure-Swift RFC 3629 UTF-8 validator: SIMD16 ASCII-skip + 6-byte SWAR CJK (`E1..EC`)
+            /// burst + strict RFC 3629 scalar transitions. Zero external calls, zero allocations,
+            /// Embedded Swift native. Returns `-1` if valid, or the exact byte offset of the first
+            /// invalid byte.
+            @usableFromInline
+            internal static func _validateUTF8FastOffset(_ base: UnsafePointer<UInt8>, count: Int) -> Int {
+                var i = 0
+                while i < count {
+                    if i &+ 16 <= count {
+                        let v = UnsafeRawPointer(base.advanced(by: i)).loadUnaligned(as: SIMD16<UInt8>.self)
+                        let p = unsafeBitCast(v, to: SIMD2<UInt64>.self)
+                        if ((p[0] | p[1]) & 0x8080_8080_8080_8080) == 0 {
+                            i &+= 16
+                            continue
+                        }
+                    }
+                    let b0 = base[i]
+                    if b0 < 0x80 {
+                        i &+= 1
+                        continue
+                    }
+                    // Fast 3-byte BMP/CJK burst (0xE1...0xEC — no overlong/surrogate edge cases).
+                    if _fastPath((b0 &- 0xE1) < 12) {
+                        #if _endian(little)
+                        while i &+ 8 <= count {
+                            let w = UnsafeRawPointer(base.advanced(by: i)).loadUnaligned(as: UInt64.self)
+                            if (w & 0x0000_C0C0_F0C0_C0F0) == 0x0000_8080_E080_80E0 {
+                                let l0 = UInt8(truncatingIfNeeded: w)
+                                let l1 = UInt8(truncatingIfNeeded: w &>> 24)
+                                if (l0 &- 0xE1) < 12 && (l1 &- 0xE1) < 12 {
+                                    i &+= 6
+                                    continue
+                                }
+                            }
+                            break
+                        }
+                        #endif
+                        if i &+ 3 <= count {
+                            let c0 = base[i]
+                            if (c0 &- 0xE1) < 12 {
+                                if ((base[i &+ 1] & 0xC0) == 0x80) && ((base[i &+ 2] & 0xC0) == 0x80) {
+                                    i &+= 3
+                                    continue
+                                }
+                                return i
+                            }
+                            continue
+                        }
+                        if i < count && (base[i] &- 0xE1) < 12 { return i }
+                        continue
+                    }
+                    if b0 >= 0xC2 && b0 <= 0xDF {
+                        guard i &+ 2 <= count && (base[i &+ 1] & 0xC0) == 0x80 else { return i }
+                        i &+= 2
+                    } else if b0 == 0xE0 {
+                        guard i &+ 3 <= count else { return i }
+                        let b1 = base[i &+ 1]
+                        guard b1 >= 0xA0 && b1 <= 0xBF && (base[i &+ 2] & 0xC0) == 0x80 else { return i }
+                        i &+= 3
+                    } else if b0 == 0xED {
+                        guard i &+ 3 <= count else { return i }
+                        let b1 = base[i &+ 1]
+                        guard b1 >= 0x80 && b1 <= 0x9F && (base[i &+ 2] & 0xC0) == 0x80 else { return i }
+                        i &+= 3
+                    } else if b0 == 0xEE || b0 == 0xEF {
+                        guard i &+ 3 <= count && (base[i &+ 1] & 0xC0) == 0x80 && (base[i &+ 2] & 0xC0) == 0x80 else { return i }
+                        i &+= 3
+                    } else if b0 == 0xF0 {
+                        guard i &+ 4 <= count else { return i }
+                        let b1 = base[i &+ 1]
+                        guard b1 >= 0x90 && b1 <= 0xBF && (base[i &+ 2] & 0xC0) == 0x80 && (base[i &+ 3] & 0xC0) == 0x80 else { return i }
+                        i &+= 4
+                    } else if b0 >= 0xF1 && b0 <= 0xF3 {
+                        guard i &+ 4 <= count && (base[i &+ 1] & 0xC0) == 0x80 && (base[i &+ 2] & 0xC0) == 0x80 && (base[i &+ 3] & 0xC0) == 0x80 else { return i }
+                        i &+= 4
+                    } else if b0 == 0xF4 {
+                        guard i &+ 4 <= count else { return i }
+                        let b1 = base[i &+ 1]
+                        guard b1 >= 0x80 && b1 <= 0x8F && (base[i &+ 2] & 0xC0) == 0x80 && (base[i &+ 3] & 0xC0) == 0x80 else { return i }
+                        i &+= 4
+                    } else {
+                        return i
+                    }
+                }
+                return -1
+            }
+
+            /// Outlined fast path: validates that `bytes[start..<end]` is well-formed UTF-8 using
+            /// SIMD16 ASCII-skip + 6-byte SWAR CJK burst (avoiding resilient `libswiftCore` calls).
             @usableFromInline
             @inline(never)
-            @_optimize(size)
             func validateUTF8(from start: Int, to end: Int) throws(JSONError) {
-                let slice = Span<UInt8>(_bytes: bytes.extracting(unchecked: start..<end))
-                do {
-                    _ = try UTF8Span(validating: slice)
-                } catch {
-                    throw JSONError.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: start &+ error.byteOffsets.lowerBound, in: bytes))
+                let count = end &- start
+                guard count > 0 else { return }
+                let badOffset = bytes.withUnsafeBytes { raw -> Int in
+                    let ptr = raw.baseAddress!.assumingMemoryBound(to: UInt8.self).advanced(by: start)
+                    return Self._validateUTF8FastOffset(ptr, count: count)
+                }
+                if _slowPath(badOffset >= 0) {
+                    throw JSONError.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: start &+ badOffset, in: bytes))
                 }
             }
 
