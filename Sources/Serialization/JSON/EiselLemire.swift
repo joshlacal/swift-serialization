@@ -1377,7 +1377,7 @@ internal enum _FastFloatParser {
             return isNegative ? -value : value
         }
 
-        // Tier 2: Inline Eisel-Lemire hi-only fast path (~99.5% of non-Clinger floats).
+        // Tier 2: Inline Eisel-Lemire hi-only fast path (>99.8% of random floats, 100% of printed Doubles).
         guard _fastPath(exponent >= minExponent && exponent <= maxExponent) else {
             return nil
         }
@@ -1388,10 +1388,15 @@ internal enum _FastFloatParser {
         let p1 = wNorm.multipliedFullWidth(by: hi)
         let hiProd = p1.high
 
-        // Single constant-mask ambiguity guard sound for both upperBit == 0 (shift=9) and 1 (shift=10):
-        // whenever ((hiProd + 3) & 0x1FF) >= 5, adding 0 or 1 from the lo-table cannot carry into
-        // bit `shift` or land within 1 ULP of a halfway tie.
-        if _slowPath(((hiProd &+ 3) & 0x1FF) < 5) {
+        // Halfway-only constant-mask ambiguity guard sound for both upperBit == 0 (shift=9) and 1 (shift=10):
+        // Because min(powerOfFive128Lo[q < 0]) > 2^51, X >= p1 unconditionally for all q in -342...308,
+        // and carry from p1.low + p2.high adds at most +1 to hiProd. Therefore rounding to 53 bits can only
+        // depend on lo (or hit an exact halfway tie) when bit `shift` is 0 with lowBits == mask (just below
+        // k + 0.5) or bit `shift` is 1 with lowBits == 0 (at k + 0.5). Exact integer ULPs (k + 0.0 / k + 1.0)
+        // never trigger slow-lo or strtod fallback.
+        let upperBit = Int(hiProd &>> 63)
+        let shifted = hiProd &>> upperBit
+        if _slowPath(((shifted &- 0x1FF) & 0x3FF) <= 1) {
             return _computeDoubleEiselLemireSlowLo(
                 wNorm: wNorm,
                 lz: lz,
@@ -1403,8 +1408,7 @@ internal enum _FastFloatParser {
             )
         }
 
-        let upperBit = Int(hiProd &>> 63)
-        let m = hiProd &>> (upperBit &+ 9)
+        let m = shifted &>> 9
         var sig = (m &>> 1) &+ (m & 1)
         var ieeeExp = ((217_706 &* exponent) &>> 16) &- lz &+ upperBit &+ 1086
         if sig == (1 &<< 53) {
@@ -1421,7 +1425,7 @@ internal enum _FastFloatParser {
         return Double(bitPattern: bits)
     }
 
-    /// Outlined 0.5% lower-word Eisel-Lemire refinement when `hiProd` is near a halfway/carry boundary.
+    /// Outlined lower-word Eisel-Lemire refinement when `hiProd` is near a halfway tie or carry boundary.
     @usableFromInline
     @inline(never)
     @_optimize(size)
@@ -1437,19 +1441,22 @@ internal enum _FastFloatParser {
         let lo = powerOfFive128Lo[idx]
         let p2 = wNorm.multipliedFullWidth(by: lo)
         var hiProd = p1High
-        let (_, carry) = p1Low.addingReportingOverflow(p2.high)
+        let (sLo, carry) = p1Low.addingReportingOverflow(p2.high)
         if carry {
             hiProd &+= 1
         }
         let upperBit = Int(hiProd &>> 63)
         let shift = upperBit &+ 9
         let mask: UInt64 = (1 &<< shift) &- 1
-        let lowBits = hiProd & mask
-        if lowBits < 2 || lowBits > (mask &- 2) {
+        let m = hiProd &>> shift
+        // Exact bounds Z - 1 < X < Z + 2 (in units of sLo):
+        // - Just below halfway (m & 1 == 0, lowBits == mask): uncertain only if sLo + 2 can overflow.
+        // - At halfway (m & 1 == 1, lowBits == 0): uncertain only if sLo <= 1 (tie or q < 0 overshoot).
+        if ((hiProd & ((mask &<< 1) | 1)) == mask && sLo >= (UInt64.max &- 1))
+            || ((hiProd & mask) == 0 && (m & 1) == 1 && sLo <= 1) {
             return nil
         }
 
-        let m = hiProd &>> shift
         var sig = (m &>> 1) &+ (m & 1)
         var ieeeExp = ((217_706 &* exponent) &>> 16) &- lz &+ upperBit &+ 1086
         if sig == (1 &<< 53) {
@@ -1517,27 +1524,28 @@ internal enum _FastFloatParser {
         let p1 = wNorm.multipliedFullWidth(by: hi)
         var hiProd = p1.high
         var upperBit = Int(hiProd &>> 63)
-        var shift = upperBit &+ 38
-        var mask: UInt64 = (1 &<< shift) &- 1
-        var lowBits = hiProd & mask
-
-        if _slowPath(lowBits < 2 || lowBits > (mask &- 3)) {
+        let shifted = hiProd &>> upperBit
+        let mask38: UInt64 = (1 &<< 38) &- 1
+        let m: UInt64
+        if _slowPath(((shifted &- mask38) & ((mask38 &<< 1) | 1)) <= 1) {
             let lo = powerOfFive128Lo[idx]
             let p2 = wNorm.multipliedFullWidth(by: lo)
-            let (_, carry) = p1.low.addingReportingOverflow(p2.high)
+            let (sLo, carry) = p1.low.addingReportingOverflow(p2.high)
             if carry {
                 hiProd &+= 1
                 upperBit = Int(hiProd &>> 63)
-                shift = upperBit &+ 38
-                mask = (1 &<< shift) &- 1
-                lowBits = hiProd & mask
             }
-            if lowBits < 2 || lowBits > (mask &- 2) {
+            let shift = upperBit &+ 38
+            let mask: UInt64 = (1 &<< shift) &- 1
+            m = hiProd &>> shift
+            if ((hiProd & ((mask &<< 1) | 1)) == mask && sLo >= (UInt64.max &- 1))
+                || ((hiProd & mask) == 0 && (m & 1) == 1 && sLo <= 1) {
                 return nil
             }
+        } else {
+            m = shifted &>> 38
         }
 
-        let m = hiProd &>> shift
         var sig = (m &>> 1) &+ (m & 1)
         var ieeeExp = ((217_706 &* exponent) &>> 16) &- lz &+ upperBit &+ 190
         if sig == (1 &<< 24) {
