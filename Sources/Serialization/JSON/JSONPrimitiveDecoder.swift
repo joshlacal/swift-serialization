@@ -91,6 +91,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         public let sizeHint: Int?
         public let codingPath: CodingPath
         
+        @_optimize(size)
         init(elements: some Sequence<(key: String, value: JSONPrimitive)>, options: Options, codingPath: CodingPath, depth: Int = 0) throws(CodingError.Decoding) {
             // Check depth limit before creating container
             guard depth < JSONPrimitiveDecoder.maximumRecursionDepth else {
@@ -122,6 +123,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             self.depth = depth + 1
         }
                 
+        @_optimize(size)
         public mutating func decodeEachField(_ fieldDecoderClosure: (inout FieldDecoder) throws(CodingError.Decoding) -> Void, andValue valueDecoderClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
             var fieldDecoder = FieldDecoder(string: "")
             var valueDecoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(""), depth: self.depth)
@@ -135,6 +137,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             }
         }
         
+        @_optimize(size)
         public mutating func decodeExpectedOrderField(required: Bool, matchingClosure: (UTF8Span) -> Bool, optimizedSafeStringKey: JSONSafeStringKey?, andValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
             guard let (key, value) = dictionary.elements.first else {
                 return !required
@@ -162,6 +165,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             return try decodeExpectedOrderField(required: required, matchingClosure: matchingClosure, optimizedSafeStringKey: nil, andValue: valueDecoderClosure)
         }
 
+        @_optimize(size)
         public mutating func decodeEachKeyAndValue(_ closure: (String, inout ValueDecoder) throws(CodingError.Decoding) -> Bool) throws(CodingError.Decoding) {
             var valueDecoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(""), depth: self.depth)
             var stop = false
@@ -183,6 +187,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             return true
         }
         
+        @_optimize(size)
         public mutating func decodeEachKey(_ keyDecodingClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void, andValue valueDecoderClosure: (inout JSONPrimitiveDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
             var decoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(""), depth: self.depth)
             while let (key, value) = dictionary.elements.first {
@@ -233,6 +238,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             return result
         }
 
+        @_optimize(size)
         public mutating func peekField<T: ~Copyable>(
             key: StaticString,
             decodeValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> T
@@ -345,6 +351,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
     // MARK: - Enum Decoding
 
     /// Decodes an enum case from `{"caseName":{...}}` format using a two-phase callback pattern.
+    @_optimize(size)
     public mutating func decodeEnumCase<T: ~Copyable>(
         _ caseDecoder: (inout FieldDecoder) throws(CodingError.Decoding) -> Void,
         associatedValues valueDecoder: (inout StructDecoder) throws(CodingError.Decoding) -> T
@@ -377,6 +384,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         return try valueDecoder(&structDecoder)
     }
         
+    @_optimize(size)
     public mutating func decode<Key: CodingStringKeyRepresentable, Value: JSONDecodable>(_: [Key:Value].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Key:Value] {
         guard case let .dictionary(elements) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
@@ -395,6 +403,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         return Dictionary(mapped, uniquingKeysWith: { (existing, new) in existing })
     }
         
+    @_optimize(size)
     public mutating func decode<Element: JSONDecodable>(_: [Element].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Element] {
         guard case let .array(array) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "array", at: self.codingPath)
@@ -412,6 +421,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         }
     }
     
+    @_optimize(size)
     public mutating func decode<Element: JSONDecodableWithContext>(_: [Element].Type, context: inout Element.JSONDecodingContext, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Element] {
         guard case let .array(array) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "array", at: self.codingPath)
@@ -439,7 +449,8 @@ extension JSONPrimitiveDecoder {
         return bool
     }
     
-    public func decode(_ hint: Int.Type) throws(CodingError.Decoding) -> Int {
+    @_optimize(size)
+    private func _decodeInteger<T: FixedWidthInteger>(_ hint: T.Type) throws(CodingError.Decoding) -> T {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
@@ -449,123 +460,37 @@ extension JSONPrimitiveDecoder {
             throw error.at(self.codingPath)
         }
     }
-    
-    public func decode(_ hint: Int8.Type) throws(CodingError.Decoding) -> Int8 {
-        guard case let .number(number) = value else {
-            throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
-        }
-        do throws(JSONError) {
-            return try number[hint]
-        } catch {
-            throw error.at(self.codingPath)
-        }
-    }
-    
-    public func decode(_ hint: Int16.Type) throws(CodingError.Decoding) -> Int16 {
-        guard case let .number(number) = value else {
-            throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
-        }
-        do throws(JSONError) {
-            return try number[hint]
-        } catch {
-            throw error.at(self.codingPath)
-        }
-    }
-    
-    public func decode(_ hint: Int32.Type) throws(CodingError.Decoding) -> Int32 {
-        guard case let .number(number) = value else {
-            throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
-        }
-        do throws(JSONError) {
-            return try number[hint]
-        } catch {
-            throw error.at(self.codingPath)
-        }
-    }
-    
-    public func decode(_ hint: Int64.Type) throws(CodingError.Decoding) -> Int64 {
-        guard case let .number(number) = value else {
-            throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
-        }
-        do throws(JSONError) {
-            return try number[hint]
-        } catch {
-            throw error.at(self.codingPath)
-        }
-    }
-    
-    public func decode(_ hint: UInt.Type) throws(CodingError.Decoding) -> UInt {
-        guard case let .number(number) = value else {
-            throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
-        }
-        do throws(JSONError) {
-            return try number[hint]
-        } catch {
-            throw error.at(self.codingPath)
-        }
-    }
-    
-    public func decode(_ hint: UInt8.Type) throws(CodingError.Decoding) -> UInt8 {
-        guard case let .number(number) = value else {
-            throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
-        }
-        do throws(JSONError) {
-            return try number[hint]
-        } catch {
-            throw error.at(self.codingPath)
-        }
-    }
-    
-    public func decode(_ hint: UInt16.Type) throws(CodingError.Decoding) -> UInt16 {
-        guard case let .number(number) = value else {
-            throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
-        }
-        do throws(JSONError) {
-            return try number[hint]
-        } catch {
-            throw error.at(self.codingPath)
-        }
-    }
-    
-    public func decode(_ hint: UInt32.Type) throws(CodingError.Decoding) -> UInt32 {
-        guard case let .number(number) = value else {
-            throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
-        }
-        do throws(JSONError) {
-            return try number[hint]
-        } catch {
-            throw error.at(self.codingPath)
-        }
-    }
-    
-    public func decode(_ hint: UInt64.Type) throws(CodingError.Decoding) -> UInt64 {
-        guard case let .number(number) = value else {
-            throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
-        }
-        do throws(JSONError) {
-            return try number[hint]
-        } catch {
-            throw error.at(self.codingPath)
-        }
-    }
-    
+
+    @_optimize(size) public func decode(_ hint: Int.Type) throws(CodingError.Decoding) -> Int { try _decodeInteger(hint) }
+    @_optimize(size) public func decode(_ hint: Int8.Type) throws(CodingError.Decoding) -> Int8 { try _decodeInteger(hint) }
+    @_optimize(size) public func decode(_ hint: Int16.Type) throws(CodingError.Decoding) -> Int16 { try _decodeInteger(hint) }
+    @_optimize(size) public func decode(_ hint: Int32.Type) throws(CodingError.Decoding) -> Int32 { try _decodeInteger(hint) }
+    @_optimize(size) public func decode(_ hint: Int64.Type) throws(CodingError.Decoding) -> Int64 { try _decodeInteger(hint) }
+    @_optimize(size) public func decode(_ hint: UInt.Type) throws(CodingError.Decoding) -> UInt { try _decodeInteger(hint) }
+    @_optimize(size) public func decode(_ hint: UInt8.Type) throws(CodingError.Decoding) -> UInt8 { try _decodeInteger(hint) }
+    @_optimize(size) public func decode(_ hint: UInt16.Type) throws(CodingError.Decoding) -> UInt16 { try _decodeInteger(hint) }
+    @_optimize(size) public func decode(_ hint: UInt32.Type) throws(CodingError.Decoding) -> UInt32 { try _decodeInteger(hint) }
+    @_optimize(size) public func decode(_ hint: UInt64.Type) throws(CodingError.Decoding) -> UInt64 { try _decodeInteger(hint) }
+
+    @_optimize(size)
     public func decode(_ hint: Float.Type) throws(CodingError.Decoding) -> Float {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
         do throws(JSONError) {
-            return try number[hint]
+            return try number._parseFloat()
         } catch {
             throw error.at(self.codingPath)
         }
     }
-    
+
+    @_optimize(size)
     public func decode(_ hint: Double.Type) throws(CodingError.Decoding) -> Double {
         guard case let .number(number) = value else {
             throw value.typeMismatchError(expectedType: hint, at: self.codingPath)
         }
         do throws(JSONError) {
-            return try number[hint]
+            return try number._parseDouble()
         } catch {
             throw error.at(self.codingPath)
         }
@@ -871,6 +796,8 @@ public struct JSONIntermediateKeyValueStorage {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive {
     @usableFromInline
+    @inline(never)
+    @_optimize(size)
     func typeMismatchError<T>(expectedType: T.Type, at path: CodingPath) -> CodingError.Decoding {
         switch self {
         case .array(let array): CodingError.typeMismatch(expectedType: expectedType, actualValue: array, at: path)
@@ -883,6 +810,8 @@ extension JSONPrimitive {
     }
     
     @usableFromInline
+    @inline(never)
+    @_optimize(size)
     func typeMismatchError(expectedTypeDescription: String, at path: CodingPath) -> CodingError.Decoding {
         switch self {
         case .array(let array): CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: "\(array)", at: path)

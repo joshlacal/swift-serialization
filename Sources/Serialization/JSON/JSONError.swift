@@ -38,6 +38,7 @@ enum JSONError: Swift.Error, Equatable {
     case unterminatedBlockComment
 
     @usableFromInline
+    @_optimize(size)
     var debugDescription : String {
         switch self {
         case .cannotConvertEntireInputDataToUTF8:
@@ -87,6 +88,7 @@ enum JSONError: Swift.Error, Equatable {
     }
 
     @usableFromInline
+    @_optimize(size)
     var sourceLocation: SourceLocation? {
         switch self {
         case let .cannotConvertInputStringDataToUTF8(location), let .unexpectedCharacter(_, _, location):
@@ -108,6 +110,8 @@ enum JSONError: Swift.Error, Equatable {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONError {
     @usableFromInline
+    @inline(never)
+    @_optimize(size)
     func at(_ path: CodingPath) -> CodingError.Decoding {
         let (description, location) = Self.extractJSONErrorInfo(from: self)
         
@@ -117,6 +121,8 @@ extension JSONError {
     }
     
     @usableFromInline
+    @inline(never)
+    @_optimize(size)
     func at(_ path: CodingPath, encodingValueDescription: String) -> CodingError.Encoding {
         let (description, _) = Self.extractJSONErrorInfo(from: self)
         
@@ -124,6 +130,8 @@ extension JSONError {
         return CodingError._Encoding.init(kind: .invalidValue(valueDescription: encodingValueDescription), codingPath: path, debugDescription: description)
     }
     
+    @inline(never)
+    @_optimize(size)
     private static func extractJSONErrorInfo(from jsonError: JSONError) -> (String, CodingError._Decoding.SourceLocation?) {
         switch jsonError {
         case .cannotConvertEntireInputDataToUTF8:

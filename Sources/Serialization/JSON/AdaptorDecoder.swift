@@ -24,6 +24,7 @@ public struct AdaptorDecodableValueContext<Value: AdaptableDecodableValue> {
     internal let currentCodingKey: (any CodingKey)?
     
     /// The coding path identifying a specific value being decoded.
+    @_optimize(size)
     public var codingPath: [any CodingKey] {
         _decoder.codingPath + partialCodingPath + (currentCodingKey.map{[$0]} ?? [])
     }
@@ -162,6 +163,7 @@ public class AdaptorDecoder<Value: AdaptableDecodableValue>: Decoder {
         self.codingKey = codingKey
     }
     
+    @_optimize(size)
     public var codingPath: [any CodingKey] {
         var result = [any CodingKey]()
         var decoder = self
@@ -214,13 +216,15 @@ extension AdaptorDecoder {
         let partialCodingPath: [any CodingKey]
         var decoderContext: Value.DecoderContext { decoder.decoderContext }
         
+        @_optimize(size)
         init(value: Value, decoder: AdaptorDecoder<Value>, partialCodingPath: [any CodingKey]) throws {
             self.dict = try value.makeDictionary(context: .init(_decoder: decoder, partialCodingPath: partialCodingPath, currentCodingKey: nil))
             self.decoder = decoder
             self.partialCodingPath = partialCodingPath
         }
         
-        public var codingPath: [any CodingKey] {
+        @_optimize(size)
+    public var codingPath: [any CodingKey] {
             decoder.codingPath + partialCodingPath
         }
         
@@ -232,6 +236,8 @@ extension AdaptorDecoder {
             dict.keys.contains(key.stringValue)
         }
         
+        @inline(never)
+        @_optimize(size)
         internal func getValue(forKey key: Key) throws -> Value {
             guard let value = dict[key.stringValue] else {
                 throw DecodingError.keyNotFound(key, .init(codingPath: self.codingPath, debugDescription: "No value associated with key \(key) (\"\(key.stringValue)\")"))
@@ -243,66 +249,86 @@ extension AdaptorDecoder {
             .init(_decoder: self.decoder, partialCodingPath: self.partialCodingPath, currentCodingKey: key)
         }
         
+        @_optimize(size)
         func decodeNil(forKey key: Key) throws -> Bool {
             try getValue(forKey: key).decodeNil(context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: Bool.Type, forKey key: Key) throws -> Bool {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: String.Type, forKey key: Key) throws -> String {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: Double.Type, forKey key: Key) throws -> Double {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: Float.Type, forKey key: Key) throws -> Float {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: Int.Type, forKey key: Key) throws -> Int {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: Int8.Type, forKey key: Key) throws -> Int8 {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: Int16.Type, forKey key: Key) throws -> Int16 {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: Int32.Type, forKey key: Key) throws -> Int32 {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: Int64.Type, forKey key: Key) throws -> Int64 {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: UInt.Type, forKey key: Key) throws -> UInt {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: UInt8.Type, forKey key: Key) throws -> UInt8 {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: UInt16.Type, forKey key: Key) throws -> UInt16 {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: UInt32.Type, forKey key: Key) throws -> UInt32 {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: UInt64.Type, forKey key: Key) throws -> UInt64 {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: Int128.Type, forKey key: Key) throws -> Int128 {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode(_ type: UInt128.Type, forKey key: Key) throws -> UInt128 {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func decode<T>(_ type: T.Type, forKey key: Key) throws -> T where T : Decodable {
             try getValue(forKey: key).decode(type, context: context(for: key))
         }
+        @_optimize(size)
         func nestedContainer<NestedKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws -> KeyedDecodingContainer<NestedKey> where NestedKey : CodingKey {
             let value = try getValue(forKey: key)
             let container = try KeyedContainer<NestedKey>(value: value, decoder: decoder, partialCodingPath: self.partialCodingPath + [key])
             return KeyedDecodingContainer(container)
         }
         
+        @_optimize(size)
         func nestedUnkeyedContainer(forKey key: Key) throws -> any UnkeyedDecodingContainer {
             let value = try getValue(forKey: key)
             return try UnkeyedContainer(value: value, decoder: decoder, partialCodingPath: self.partialCodingPath + [key])
@@ -321,6 +347,8 @@ extension AdaptorDecoder {
             try _superDecoder(forKey: key)
         }
 
+        @inline(never)
+        @_optimize(size)
         private func _superDecoder(forKey key: some CodingKey) throws -> any Decoder {
             guard let value = dict[key.stringValue] else {
                 throw DecodingError.keyNotFound(key, .init(codingPath: self.codingPath, debugDescription: "Cannot get superDecoder() -- no value associated with key \(key) (\"\(key.stringValue)\")"))
@@ -345,6 +373,7 @@ extension AdaptorDecoder {
         
         var decoderContext: Value.DecoderContext { decoder.decoderContext }
 
+        @_optimize(size)
         init(value: Value, decoder: AdaptorDecoder<Value>, partialCodingPath: [any CodingKey]) throws {
             (self.valueIterator, self.count) = try value.makeArrayIterator(context: .init(_decoder: decoder, partialCodingPath: partialCodingPath, currentCodingKey: nil))
             self.decoder = decoder
@@ -374,6 +403,7 @@ extension AdaptorDecoder {
             .init(_decoder: decoder, partialCodingPath: partialCodingPath, currentCodingKey: currentIndexKey)
         }
 
+        @_optimize(size)
         mutating func decodeNil() throws -> Bool {
             let value = try self.peekNextValue(ofType: Never.self)
             if value.decodeNil(context: context) {
@@ -386,108 +416,126 @@ extension AdaptorDecoder {
             }
         }
 
+        @_optimize(size)
         mutating func decode(_ type: Bool.Type) throws -> Bool {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: String.Type) throws -> String {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: Double.Type) throws -> Double {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: Float.Type) throws -> Float {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: Int.Type) throws -> Int {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: Int8.Type) throws -> Int8 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: Int16.Type) throws -> Int16 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: Int32.Type) throws -> Int32 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: Int64.Type) throws -> Int64 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
       
+        @_optimize(size)
         mutating func decode(_ type: Int128.Type) throws -> Int128 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: UInt.Type) throws -> UInt {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: UInt8.Type) throws -> UInt8 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: UInt16.Type) throws -> UInt16 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: UInt32.Type) throws -> UInt32 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode(_ type: UInt64.Type) throws -> UInt64 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
       
+        @_optimize(size)
         mutating func decode(_ type: UInt128.Type) throws -> UInt128 {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func decode<T: Decodable>(_ type: T.Type) throws -> T {
             let value = try self.peekNextValue(ofType: type).decode(type, context: context)
             advanceToNextValue()
             return value
         }
 
+        @_optimize(size)
         mutating func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type) throws -> KeyedDecodingContainer<NestedKey> {
             let value = try self.peekNextValue(ofType: KeyedDecodingContainer<NestedKey>.self)
             let container = try KeyedContainer<NestedKey>(value: value, decoder: decoder, partialCodingPath: self.partialCodingPath + [currentIndexKey])
@@ -496,6 +544,7 @@ extension AdaptorDecoder {
             return KeyedDecodingContainer(container)
         }
 
+        @_optimize(size)
         mutating func nestedUnkeyedContainer() throws -> UnkeyedDecodingContainer {
             let value = try self.peekNextValue(ofType: UnkeyedDecodingContainer.self)
             let container = try UnkeyedContainer(value: value, decoder: decoder, partialCodingPath: self.partialCodingPath + [currentIndexKey])
@@ -503,40 +552,50 @@ extension AdaptorDecoder {
             return container
         }
 
+        @_optimize(size)
         mutating func superDecoder() throws -> Decoder {
             let decoder = try decoderForNextElement(ofType: Decoder.self)
             advanceToNextValue()
             return decoder
         }
 
+        @inline(never)
+        @_optimize(size)
         private mutating func decoderForNextElement<T>(ofType type: T.Type) throws -> AdaptorDecoder<Value> {
             let value = try self.peekNextValue(ofType: type)
             let decoder = AdaptorDecoder(value: value, decoderContext: decoder.decoderContext, ownerDecoder: decoder, codingKey: currentIndexKey)
             return decoder
         }
 
-        @inline(__always)
+        @inline(never)
+        @_optimize(size)
+        private func _throwAtEnd<T>(ofType type: T.Type) throws -> Never {
+            var message = "Unkeyed container is at end."
+            if T.self == UnkeyedContainer.self {
+                message = "Cannot get nested unkeyed container -- unkeyed container is at end."
+            }
+            if T.self == Decoder.self {
+                message = "Cannot get superDecoder() -- unkeyed container is at end."
+            }
+
+            var path = self.codingPath
+            path.append(_CodingKey(index: self.currentIndex))
+
+            throw DecodingError.valueNotFound(
+                type,
+                .init(codingPath: path,
+                      debugDescription: message,
+                      underlyingError: nil))
+        }
+
+        @inline(never)
+        @_optimize(size)
         private mutating func peekNextValue<T>(ofType type: T.Type) throws -> Value {
             if let value = peekedValue {
                 return value
             }
             guard let nextValue = valueIterator.next() else {
-                var message = "Unkeyed container is at end."
-                if T.self == UnkeyedContainer.self {
-                    message = "Cannot get nested unkeyed container -- unkeyed container is at end."
-                }
-                if T.self == Decoder.self {
-                    message = "Cannot get superDecoder() -- unkeyed container is at end."
-                }
-
-                var path = self.codingPath
-                path.append(_CodingKey(index: self.currentIndex))
-
-                throw DecodingError.valueNotFound(
-                    type,
-                    .init(codingPath: path,
-                          debugDescription: message,
-                          underlyingError: nil))
+                try _throwAtEnd(ofType: type)
             }
             peekedValue = nextValue
             return nextValue

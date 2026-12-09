@@ -68,6 +68,536 @@ extension JSONParserDecoder {
             self.currentTopCodingPathNode.pointee.path
         }
 
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _throwEOF() throws(CodingError.Decoding) -> Never {
+            throw JSONError.unexpectedEndOfFile.at(self.codingPath)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _throwTooManyNestedContainers() throws(CodingError.Decoding) -> Never {
+            throw JSONError.tooManyNestedArraysOrDictionaries().at(self.codingPath)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _throwTooManyNestedContainersAtLocation() throws(CodingError.Decoding) -> Never {
+            throw JSONError.tooManyNestedArraysOrDictionaries(location: reader.sourceLocation).at(self.codingPath)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _throwUnexpectedCharacter(context: StaticString, ascii: UInt8) throws(CodingError.Decoding) -> Never {
+            throw JSONError.unexpectedCharacter(context: context.description, ascii: ascii, location: reader.sourceLocation).at(self.codingPath)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _throwUnexpectedCharacterNoContext(ascii: UInt8) throws(CodingError.Decoding) -> Never {
+            throw JSONError.unexpectedCharacter(ascii: ascii, location: reader.sourceLocation).at(self.codingPath)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _throwUnexpectedObjectKeyAtCurrent() throws(CodingError.Decoding) -> Never {
+            guard let byte = reader.peek() else {
+                throw JSONError.unexpectedEndOfFile.at(self.codingPath)
+            }
+            throw JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: byte, location: reader.sourceLocation).at(self.codingPath)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _throwUnexpectedAfterTopLevel(ascii: UInt8) throws(CodingError.Decoding) -> Never {
+            throw JSONError.unexpectedCharacter(context: "after top-level values", ascii: ascii, location: reader.sourceLocation).at(.init([]))
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _throwDecodingError(expectedTypeDescription: StaticString) throws(CodingError.Decoding) -> Never {
+            throw decodingError(expectedTypeDescription: expectedTypeDescription.description)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _rethrowWithCodingPath(_ error: CodingError.Decoding) throws(CodingError.Decoding) -> Never {
+            if error.codingPath != nil {
+                throw error
+            }
+            throw error.addingIfNecessary(codingPath: self.codingPath)
+        }
+
+        @inlinable
+        @inline(__always)
+        @discardableResult
+        @_lifetime(self: copy self)
+        mutating func consumeWhitespaceAndPeekDecoding() throws(CodingError.Decoding) -> UInt8 {
+            let end = reader.endOffset
+            let cur = reader.readOffset
+            if _fastPath(cur < end) {
+                let first = reader.bytes._loadByteUnchecked(cur)
+                if _fastPath(first > ._space) {
+                    return first
+                }
+                if first == ._space {
+                    let nextIdx = cur &+ 1
+                    if _fastPath(nextIdx < end) {
+                        let second = reader.bytes._loadByteUnchecked(nextIdx)
+                        if _fastPath(second > ._space) {
+                            reader.readOffset = nextIdx
+                            return second
+                        }
+                    }
+                }
+                return try _consumeWhitespaceSlowDecoding(first: first)
+            }
+            try _throwEOF()
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_lifetime(self: copy self)
+        mutating func _consumeWhitespaceSlowDecoding(first: UInt8) throws(CodingError.Decoding) -> UInt8 {
+            do throws(JSONError) {
+                return try reader._consumeWhitespaceSlow(first: first, allowingEOF: false)!
+            } catch {
+                throw error.at(self.codingPath)
+            }
+        }
+
+        @inlinable
+        @inline(__always)
+        @_lifetime(self: copy self)
+        mutating func consumeWhitespaceAndPeekAllowingEOFDecoding() throws(CodingError.Decoding) -> UInt8? {
+            let end = reader.endOffset
+            let cur = reader.readOffset
+            if _fastPath(cur < end) {
+                let first = reader.bytes._loadByteUnchecked(cur)
+                if _fastPath(first > ._space) {
+                    return first
+                }
+                return try _consumeWhitespaceSlowAllowingEOFDecoding(first: first)
+            }
+            return nil
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_lifetime(self: copy self)
+        mutating func _consumeWhitespaceSlowAllowingEOFDecoding(first: UInt8) throws(CodingError.Decoding) -> UInt8? {
+            do throws(JSONError) {
+                return try reader._consumeWhitespaceSlow(first: first, allowingEOF: true)
+            } catch {
+                throw error.at(.init([]))
+            }
+        }
+
+        @inlinable
+        @inline(__always)
+        @_lifetime(self: copy self)
+        mutating func readBoolDecoding(firstByte: UInt8) throws(CodingError.Decoding) -> Bool {
+            #if _endian(little)
+            let cur = reader.readOffset
+            let end = reader.endOffset
+            if firstByte == UInt8(ascii: "t") {
+                if _fastPath((end &- cur) >= 4),
+                   reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: cur, as: UInt32.self) == 0x6575_7274 {
+                    reader.readOffset = cur &+ 4
+                    return true
+                }
+            } else {
+                if _fastPath((end &- cur) >= 5),
+                   reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: cur &+ 1, as: UInt32.self) == 0x6573_6C61 {
+                    reader.readOffset = cur &+ 5
+                    return false
+                }
+            }
+            #endif
+            return try _readBoolDecodingSlow()
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _readBoolDecodingSlow() throws(CodingError.Decoding) -> Bool {
+            do throws(JSONError) {
+                return try reader.readBool()
+            } catch {
+                throw error.at(self.codingPath)
+            }
+        }
+
+        @inlinable
+        @inline(__always)
+        @_lifetime(self: copy self)
+        mutating func readNullDecoding() throws(CodingError.Decoding) {
+            #if _endian(little)
+            let cur = reader.readOffset
+            if _fastPath((reader.endOffset &- cur) >= 4),
+               reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: cur, as: UInt32.self) == 0x6C6C_756E {
+                reader.readOffset = cur &+ 4
+                return
+            }
+            #endif
+            try _readNullDecodingSlow()
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _readNullDecodingSlow() throws(CodingError.Decoding) {
+            do throws(JSONError) {
+                try reader.readNull()
+            } catch {
+                throw error.at(self.codingPath)
+            }
+        }
+
+        @inlinable
+        @inline(__always)
+        @_lifetime(self: copy self)
+        mutating func matchNullDecoding() throws(CodingError.Decoding) -> Bool {
+            #if _endian(little)
+            let cur = reader.readOffset
+            guard _fastPath((reader.endOffset &- cur) >= 4) else {
+                try _throwEOF()
+            }
+            if _fastPath(reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: cur, as: UInt32.self) == 0x6C6C_756E) {
+                reader.readOffset = cur &+ 4
+                return true
+            }
+            return false
+            #else
+            return try matchExpectedStringDecoding("null")
+            #endif
+        }
+
+        @inlinable
+        @inline(__always)
+        @_lifetime(self: copy self)
+        mutating func matchExpectedStringDecoding(_ str: StaticString) throws(CodingError.Decoding) -> Bool {
+            let len = str.utf8CodeUnitCount
+            guard _fastPath(reader.checkRemainingBytes(len)) else {
+                try _throwEOF()
+            }
+            guard len > 0 else {
+                return true
+            }
+            let matched = reader.bytes.extracting(unchecked: reader.readOffset..<(reader.readOffset &+ len)).withUnsafeBytes { buff in
+                guard let base = buff.baseAddress else { return false }
+                return DecodingFieldUTF8SpanRawByteEquivalanceComparator._rawBytesEqual(
+                    str.utf8Start,
+                    base.assumingMemoryBound(to: UInt8.self),
+                    count: len
+                )
+            }
+            guard matched else {
+                return false
+            }
+            reader.moveReaderIndex(forwardBy: len)
+            return true
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_lifetime(self: copy self)
+        mutating func _fastSkipValueDecoding(maxDepth: Int) throws(CodingError.Decoding) {
+            do throws(JSONError) {
+                try reader.fastSkipValue(maxDepth: maxDepth)
+            } catch {
+                throw error.at(self.codingPath)
+            }
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_lifetime(self: copy self)
+        mutating func _skipUTF8StringTillQuoteOrBackslashDecoding() throws(CodingError.Decoding) -> UInt8 {
+            do throws(JSONError) {
+                return try reader.skipUTF8StringTillQuoteOrBackslash()
+            } catch {
+                throw error.at(self.codingPath)
+            }
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_lifetime(self: copy self)
+        mutating func _validateAndSkipValueDecoding(maxDepth: Int, allowTrailingCommas: Bool) throws(CodingError.Decoding) {
+            do throws(JSONError) {
+                _ = try reader._validateAndSkip(midObject: false, maxDepth: maxDepth, allowTrailingCommas: allowTrailingCommas)
+            } catch {
+                throw error.at(self.codingPath)
+            }
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_lifetime(self: copy self)
+        mutating func _validateAndSkipRestOfObjectLeavingCloseBraceDecoding(maxDepth: Int, allowTrailingCommas: Bool) throws(CodingError.Decoding) {
+            do throws(JSONError) {
+                _ = try reader._validateAndSkip(midObject: true, maxDepth: maxDepth, allowTrailingCommas: allowTrailingCommas)
+            } catch {
+                throw error.at(self.codingPath)
+            }
+        }
+
+        @inlinable
+        @inline(__always)
+        @_lifetime(copy self)
+        mutating func parsedStringContentAndTrailingQuoteDecoding() throws(CodingError.Decoding) -> DocumentReader.ParsedString {
+            let startIndex = reader.readOffset
+            let end = reader.endOffset
+            if _fastPath((end &- startIndex) >= 16) {
+                let vFirst = reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: startIndex, as: SIMD16<UInt8>.self)
+                let mFirst = (vFirst .< SIMD16<UInt8>(repeating: ._space))
+                    .| (vFirst .== SIMD16<UInt8>(repeating: ._quote))
+                    .| (vFirst .== SIMD16<UInt8>(repeating: ._backslash))
+                let maskFirst = DocumentReader.simd16MaskToNibbleBitmask(mFirst)
+                if _fastPath(maskFirst != 0) {
+                    let lane = maskFirst.trailingZeroBitCount &>> 2
+                    let stopOffset = startIndex &+ lane
+                    let stopByte = reader.bytes._loadByteUnchecked(stopOffset)
+                    if _fastPath(stopByte == ._quote) {
+                        let highMask = DocumentReader.simd16MaskToNibbleBitmask(vFirst .>= SIMD16<UInt8>(repeating: 0x80))
+                        let beforeMask = (UInt64(1) &<< (lane &<< 2)) &- 1
+                        if _fastPath((highMask & beforeMask) == 0) {
+                            reader.readOffset = stopOffset &+ 1
+                            let subspan = reader.bytes.extracting(unchecked: startIndex..<stopOffset)
+                            return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
+                        }
+                    }
+                    return try _parsedStringContentAfterFirst16StopDecoding(startIndex: startIndex, stopOffset: stopOffset, stopByte: stopByte, first16: vFirst, lane: lane)
+                }
+                return try _parsedStringContentContinueDecoding(startIndex: startIndex, first16: vFirst)
+            }
+            return try _parsedStringContentTailDecoding(startIndex: startIndex)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_lifetime(copy self)
+        mutating func _parsedStringContentContinueDecoding(startIndex: Int, first16: SIMD16<UInt8>) throws(CodingError.Decoding) -> DocumentReader.ParsedString {
+            do throws(_JSONDecodingError) {
+                let (byte, isASCII) = try reader._skipUTF8StringTrackingASCIIContinue(startAfterFirst16: startIndex &+ 16, first16: first16) ^^ .jsonError
+                if _fastPath(byte == ._quote) {
+                    let contentEnd = reader.readOffset
+                    reader.moveReaderIndex(forwardBy: 1)
+                    let subspan = reader.bytes.extracting(unchecked: startIndex..<contentEnd)
+                    if _fastPath(isASCII) {
+                        return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
+                    }
+                    if reader.utf8Validated {
+                        return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    }
+                    do {
+                        return .span(try UTF8Span(validating: .init(_bytes: subspan)))
+                    } catch {
+                        throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes)))
+                    }
+                }
+                return try reader._slowpath_parsedStringAfterFirstStop(startIndex: startIndex, stopByte: byte, firstChunkIsASCII: isASCII)
+            } catch {
+                switch error {
+                case .json(let err): throw err.at(self.codingPath)
+                case .decoding(let err): throw err
+                }
+            }
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(copy self)
+        mutating func _parsedStringContentAfterFirst16StopDecoding(startIndex: Int, stopOffset: Int, stopByte: UInt8, first16: SIMD16<UInt8>, lane: Int) throws(CodingError.Decoding) -> DocumentReader.ParsedString {
+            do throws(_JSONDecodingError) {
+                reader.readOffset = stopOffset
+                let highMask = DocumentReader.simd16MaskToNibbleBitmask(first16 .>= SIMD16<UInt8>(repeating: 0x80))
+                let beforeMask = (UInt64(1) &<< (lane &<< 2)) &- 1
+                let isASCII = (highMask & beforeMask) == 0
+                if stopByte == ._quote {
+                    reader.moveReaderIndex(forwardBy: 1)
+                    let subspan = reader.bytes.extracting(unchecked: startIndex..<stopOffset)
+                    if reader.utf8Validated {
+                        return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    }
+                    do {
+                        return .span(try UTF8Span(validating: .init(_bytes: subspan)))
+                    } catch {
+                        throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes)))
+                    }
+                }
+                return try reader._slowpath_parsedStringAfterFirstStop(startIndex: startIndex, stopByte: stopByte, firstChunkIsASCII: isASCII)
+            } catch {
+                switch error {
+                case .json(let err): throw err.at(self.codingPath)
+                case .decoding(let err): throw err
+                }
+            }
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(copy self)
+        mutating func _parsedStringContentTailDecoding(startIndex: Int) throws(CodingError.Decoding) -> DocumentReader.ParsedString {
+            do throws(_JSONDecodingError) {
+                return try reader.parsedStringContentAndTrailingQuote()
+            } catch {
+                switch error {
+                case .json(let err): throw err.at(self.codingPath)
+                case .decoding(let err): throw err
+                }
+            }
+        }
+
+        @inlinable
+        @inline(__always)
+        @_lifetime(self: copy self)
+        mutating func decodeStringValueDecoding() throws(CodingError.Decoding) -> String {
+            let startIndex = reader.readOffset
+            let end = reader.endOffset
+            if _fastPath((end &- startIndex) >= 16) {
+                let vFirst = reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: startIndex, as: SIMD16<UInt8>.self)
+                let mFirst = (vFirst .< SIMD16<UInt8>(repeating: ._space))
+                    .| (vFirst .== SIMD16<UInt8>(repeating: ._quote))
+                    .| (vFirst .== SIMD16<UInt8>(repeating: ._backslash))
+                let maskFirst = DocumentReader.simd16MaskToNibbleBitmask(mFirst)
+                if _fastPath(maskFirst != 0) {
+                    let lane = maskFirst.trailingZeroBitCount &>> 2
+                    let stopOffset = startIndex &+ lane
+                    let stopByte = reader.bytes._loadByteUnchecked(stopOffset)
+                    if _fastPath(stopByte == ._quote) {
+                        let highMask = DocumentReader.simd16MaskToNibbleBitmask(vFirst .>= SIMD16<UInt8>(repeating: 0x80))
+                        let beforeMask = (UInt64(1) &<< (lane &<< 2)) &- 1
+                        if _fastPath((highMask & beforeMask) == 0) {
+                            reader.readOffset = stopOffset &+ 1
+                            let subspan = reader.bytes.extracting(unchecked: startIndex..<stopOffset)
+                            return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
+                        }
+                    }
+                    return try _decodeStringValueAfterFirst16StopDecoding(startIndex: startIndex, stopOffset: stopOffset, stopByte: stopByte, first16: vFirst, lane: lane)
+                }
+                return try _decodeStringValueContinueDecoding(startIndex: startIndex, first16: vFirst)
+            }
+            return try _decodeStringValueTailDecoding(startIndex: startIndex)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_lifetime(self: copy self)
+        mutating func _decodeStringValueContinueDecoding(startIndex: Int, first16: SIMD16<UInt8>) throws(CodingError.Decoding) -> String {
+            do throws(JSONError) {
+                let (stopByte, isASCII) = try reader._skipUTF8StringTrackingASCIIContinue(startAfterFirst16: startIndex &+ 16, first16: first16)
+                if _fastPath(stopByte == ._quote) {
+                    let contentEnd = reader.readOffset
+                    reader.moveReaderIndex(forwardBy: 1)
+                    let subspan = reader.bytes.extracting(unchecked: startIndex..<contentEnd)
+                    if _fastPath(isASCII) {
+                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
+                    }
+                    if reader.utf8Validated {
+                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    }
+                    guard let str = String._tryFromUTF8(subspan) else {
+                        throw .cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes))
+                    }
+                    return str
+                }
+                return try reader._decodeEscapedString(
+                    startIndex: startIndex,
+                    stopByte: stopByte,
+                    firstChunkIsASCII: isASCII
+                )
+            } catch {
+                throw error.at(self.codingPath)
+            }
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeStringValueAfterFirst16StopDecoding(startIndex: Int, stopOffset: Int, stopByte: UInt8, first16: SIMD16<UInt8>, lane: Int) throws(CodingError.Decoding) -> String {
+            do throws(JSONError) {
+                reader.readOffset = stopOffset
+                let highMask = DocumentReader.simd16MaskToNibbleBitmask(first16 .>= SIMD16<UInt8>(repeating: 0x80))
+                let beforeMask = (UInt64(1) &<< (lane &<< 2)) &- 1
+                let isASCII = (highMask & beforeMask) == 0
+                if stopByte == ._quote {
+                    reader.moveReaderIndex(forwardBy: 1)
+                    let subspan = reader.bytes.extracting(unchecked: startIndex..<stopOffset)
+                    if reader.utf8Validated {
+                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    }
+                    guard let str = String._tryFromUTF8(subspan) else {
+                        throw .cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes))
+                    }
+                    return str
+                }
+                return try reader._decodeEscapedString(
+                    startIndex: startIndex,
+                    stopByte: stopByte,
+                    firstChunkIsASCII: isASCII
+                )
+            } catch {
+                throw error.at(self.codingPath)
+            }
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _decodeStringValueTailDecoding(startIndex: Int) throws(CodingError.Decoding) -> String {
+            do throws(JSONError) {
+                let (stopByte, isASCII) = try reader._skipUTF8StringTrackingASCIITail(from: startIndex)
+                if _fastPath(stopByte == ._quote) {
+                    let contentEnd = reader.readOffset
+                    reader.moveReaderIndex(forwardBy: 1)
+                    let subspan = reader.bytes.extracting(unchecked: startIndex..<contentEnd)
+                    if _fastPath(isASCII) {
+                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
+                    }
+                    if reader.utf8Validated {
+                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    }
+                    guard let str = String._tryFromUTF8(subspan) else {
+                        throw .cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes))
+                    }
+                    return str
+                }
+                return try reader._decodeEscapedString(
+                    startIndex: startIndex,
+                    stopByte: stopByte,
+                    firstChunkIsASCII: isASCII
+                )
+            } catch {
+                throw error.at(self.codingPath)
+            }
+        }
+
         @inlinable
         @inline(__always)
         @_lifetime(self: copy self)
@@ -182,6 +712,7 @@ extension JSONParserDecoder {
 
         @usableFromInline
         @inline(never)
+        @_optimize(size)
         @_lifetime(self: copy self)
         mutating func _slowpath_decodeIntegerFromFloat<T: FixedWidthInteger>() throws(_JSONDecodingError) -> T {
             let double = try reader.parseFloatingPoint(as: Double.self) ^^ .jsonError
@@ -287,11 +818,25 @@ extension JSONParserDecoder {
                 (endOffset &- readOffset) >= count
             }
 
+            @usableFromInline
+            @inline(never)
+            @_optimize(size)
+            internal static func _throwEOF() throws(JSONError) -> Never {
+                throw JSONError.unexpectedEndOfFile
+            }
+
+            @usableFromInline
+            @inline(never)
+            @_optimize(size)
+            internal func _throwUnexpectedCharacter(context: StaticString, ascii: UInt8) throws(JSONError) -> Never {
+                throw JSONError.unexpectedCharacter(context: context.description, ascii: ascii, location: self.sourceLocation)
+            }
+
             @inlinable
             @inline(__always)
             func requireRemainingBytes(_ count: Int) throws(JSONError) {
-                guard checkRemainingBytes(count) else {
-                    throw JSONError.unexpectedEndOfFile
+                guard _fastPath(checkRemainingBytes(count)) else {
+                    try Self._throwEOF()
                 }
             }
 
@@ -435,7 +980,7 @@ extension JSONParserDecoder {
                 let end = endOffset
                 let cur = readOffset
                 guard _fastPath(cur < end) else {
-                    throw JSONError.unexpectedEndOfFile
+                    try Self._throwEOF()
                 }
                 // Fast path 1 (minified JSON): all RFC 8259 whitespace bytes are <= 0x20.
                 let first = bytes._loadByteUnchecked(cur)
@@ -453,12 +998,33 @@ extension JSONParserDecoder {
                         }
                     }
                 }
-                return try _consumeWhitespaceSlow(first: first)
+                return try _consumeWhitespaceSlow(first: first, allowingEOF: false)!
+            }
+
+            @inlinable
+            @inline(__always)
+            @discardableResult
+            @_lifetime(self: copy self)
+            mutating func consumeWhitespaceAndPeek(allowingEOF: Bool) throws(JSONError) -> UInt8? {
+                let end = endOffset
+                let cur = readOffset
+                guard _fastPath(cur < end) else {
+                    guard allowingEOF else {
+                        try Self._throwEOF()
+                    }
+                    return nil
+                }
+                let first = bytes._loadByteUnchecked(cur)
+                if _fastPath(first > ._space) {
+                    return first
+                }
+                return try _consumeWhitespaceSlow(first: first, allowingEOF: allowingEOF)
             }
 
             @usableFromInline
+            @inline(never)
             @_lifetime(self: copy self)
-            mutating func _consumeWhitespaceSlow(first: UInt8) throws(JSONError) -> UInt8 {
+            mutating func _consumeWhitespaceSlow(first: UInt8, allowingEOF: Bool) throws(JSONError) -> UInt8? {
                 guard (Self.whitespaceBitmap & (1 &<< UInt64(first))) != 0 else {
                     return first
                 }
@@ -482,6 +1048,10 @@ extension JSONParserDecoder {
                 let vTab = SIMD16<UInt8>(repeating: ._tab)
                 while (end &- offset) >= 16 {
                     let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
+                    if v == vSpace {
+                        offset &+= 16
+                        continue
+                    }
                     let isWS = (v .== vSpace) .| (v .== vNewline) .| (v .== vReturn) .| (v .== vTab)
                     let nonWSMask = Self.simd16MaskToNibbleBitmask(.!isWS)
                     if nonWSMask == 0 {
@@ -504,73 +1074,6 @@ extension JSONParserDecoder {
                 }
 
                 readOffset = offset
-                throw JSONError.unexpectedEndOfFile
-            }
-
-            @inlinable
-            @inline(__always)
-            @discardableResult
-            @_lifetime(self: copy self)
-            mutating func consumeWhitespaceAndPeek(allowingEOF: Bool) throws(JSONError) -> UInt8? {
-                let end = endOffset
-                let cur = readOffset
-                guard cur < end else {
-                    guard allowingEOF else {
-                        throw JSONError.unexpectedEndOfFile
-                    }
-                    return nil
-                }
-                let first = bytes._loadByteUnchecked(cur)
-                if _fastPath(first > ._space) {
-                    return first
-                }
-                return try _consumeWhitespaceSlowAllowingEOF(first: first, allowingEOF: allowingEOF)
-            }
-
-            @usableFromInline
-            @_lifetime(self: copy self)
-            mutating func _consumeWhitespaceSlowAllowingEOF(first: UInt8, allowingEOF: Bool) throws(JSONError) -> UInt8? {
-                guard (Self.whitespaceBitmap & (1 &<< UInt64(first))) != 0 else {
-                    return first
-                }
-                let end = endOffset
-                var offset = readOffset &+ 1
-
-                if offset < end {
-                    let second = bytes._loadByteUnchecked(offset)
-                    if second > ._space {
-                        readOffset = offset
-                        return second
-                    }
-                }
-
-                let vSpace = SIMD16<UInt8>(repeating: ._space)
-                let vNewline = SIMD16<UInt8>(repeating: ._newline)
-                let vReturn = SIMD16<UInt8>(repeating: ._return)
-                let vTab = SIMD16<UInt8>(repeating: ._tab)
-                while (end &- offset) >= 16 {
-                    let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
-                    let isWS = (v .== vSpace) .| (v .== vNewline) .| (v .== vReturn) .| (v .== vTab)
-                    let nonWSMask = Self.simd16MaskToNibbleBitmask(.!isWS)
-                    if nonWSMask == 0 {
-                        offset &+= 16
-                        continue
-                    }
-                    offset &+= nonWSMask.trailingZeroBitCount &>> 2
-                    readOffset = offset
-                    return bytes._loadByteUnchecked(offset)
-                }
-
-                while offset < end {
-                    let b = bytes._loadByteUnchecked(offset)
-                    if !Self.isWhitespace(b) {
-                        readOffset = offset
-                        return b
-                    }
-                    offset &+= 1
-                }
-
-                readOffset = offset
                 guard allowingEOF else {
                     throw JSONError.unexpectedEndOfFile
                 }
@@ -579,6 +1082,7 @@ extension JSONParserDecoder {
 
             @usableFromInline
             @inline(never)
+            @_optimize(size)
             @_lifetime(self: copy self)
             mutating func errorForUnmatchedCharacter(in str: StaticString, typeDescriptor: String) -> JSONError {
                 let badOffset = str.withUTF8Buffer { strBuffer in
@@ -604,8 +1108,8 @@ extension JSONParserDecoder {
             @_lifetime(self: copy self)
             mutating func matchExpectedString(_ str: StaticString) throws(JSONError) -> Bool {
                 let len = str.utf8CodeUnitCount
-                guard checkRemainingBytes(len) else {
-                    throw JSONError.unexpectedEndOfFile
+                guard _fastPath(checkRemainingBytes(len)) else {
+                    try Self._throwEOF()
                 }
                 guard len > 0 else {
                     return true
@@ -625,19 +1129,27 @@ extension JSONParserDecoder {
                 return true
             }
 
+            @usableFromInline
+            @inline(never)
+            @_optimize(size)
+            @_lifetime(self: copy self)
+            mutating func _throwUnmatchedString(_ str: StaticString, typeDescriptor: String) throws(JSONError) -> Never {
+                throw errorForUnmatchedCharacter(in: str, typeDescriptor: typeDescriptor)
+            }
+
             @inlinable
             @inline(__always)
             @_lifetime(self: copy self)
             mutating func readExpectedString(_ str: StaticString, typeDescriptor: String) throws(JSONError) {
                 let len = str.utf8CodeUnitCount
-                guard checkRemainingBytes(len) else {
-                    throw JSONError.unexpectedEndOfFile
+                guard _fastPath(checkRemainingBytes(len)) else {
+                    try Self._throwEOF()
                 }
                 let cmp = bytes.extracting(unchecked: readOffset..<(readOffset &+ len)).withUnsafeBytes { buff in
                     memcmp(buff.baseAddress!, str.utf8Start, len)
                 }
-                guard cmp == 0 else {
-                    throw errorForUnmatchedCharacter(in: str, typeDescriptor: typeDescriptor)
+                guard _fastPath(cmp == 0) else {
+                    try _throwUnmatchedString(str, typeDescriptor: typeDescriptor)
                 }
                 self.moveReaderIndex(forwardBy: len)
             }
@@ -1027,6 +1539,7 @@ extension JSONParserDecoder {
 
             @usableFromInline
             @inline(never)
+            @_optimize(size)
             @_lifetime(copy self)
             mutating func _slowpath_parsedStringAfterFirstStop(
                 startIndex: Int,
@@ -1041,51 +1554,6 @@ extension JSONParserDecoder {
                 let subspan = bytes.extracting(unchecked: Range(uncheckedBounds: (startIndex, readOffset - 1)))
                 let fullContentsSpan = UTF8Span(unchecked: .init(_bytes: subspan))
                 return .string(output, fullContentsSpan)
-            }
-
-            @inlinable
-            @_lifetime(copy self)
-            mutating func parseStringContentAndTrailingQuote(_ output: inout String) throws(JSONError) -> RawSpan {
-                let startIndex = self.readOffset
-                let (byte, isASCII) = try skipUTF8StringTillQuoteOrBackslashOrInvalidCharacterTrackingASCII()
-
-                if _fastPath(byte == ._quote) {
-                    let contentEnd = self.readOffset
-                    moveReaderIndex(forwardBy: 1)
-                    let subspan = bytes.extracting(unchecked: startIndex..<contentEnd)
-                    if _fastPath(isASCII) {
-                        output = String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
-                        return subspan
-                    }
-                    if utf8Validated {
-                        output = String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
-                        return subspan
-                    }
-                    guard let str = String._tryFromUTF8(subspan) else {
-                        throw JSONError.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: bytes))
-                    }
-                    output = str
-                    return subspan
-                }
-
-                return try _slowpath_parseStringAfterFirstStop(startIndex: startIndex, stopByte: byte, firstChunkIsASCII: isASCII, output: &output)
-            }
-
-            @usableFromInline
-            @inline(never)
-            @_lifetime(copy self)
-            mutating func _slowpath_parseStringAfterFirstStop(
-                startIndex: Int,
-                stopByte: UInt8,
-                firstChunkIsASCII: Bool,
-                output: inout String
-            ) throws(JSONError) -> RawSpan {
-                output = try _decodeEscapedString(
-                    startIndex: startIndex,
-                    stopByte: stopByte,
-                    firstChunkIsASCII: firstChunkIsASCII
-                )
-                return bytes.extracting(unchecked: startIndex..<(readOffset - 1))
             }
 
             // MARK: - Numbers (SWAR 8-Digit Integer + Clinger/Eisel-Lemire Float64)
@@ -1361,6 +1829,7 @@ extension JSONParserDecoder {
             }
 
             @usableFromInline
+            @_optimize(size)
             static func isTrueZero(_ buffer: borrowing RawSpan) -> Bool {
                 var remainingBuffer = copy buffer
                 let nonZeroRange = UInt8(ascii: "1") ... UInt8(ascii: "9")
@@ -1401,18 +1870,21 @@ extension JSONParserDecoder {
 
             @usableFromInline
             @inline(never)
+            @_optimize(size)
             internal func _errorLeadingZero(at offset: Int) -> JSONError {
                 .numberWithLeadingZero(location: .countingLinesAndColumns(upTo: offset, in: bytes))
             }
 
             @usableFromInline
             @inline(never)
+            @_optimize(size)
             internal func _errorUnexpectedNumberChar(_ ascii: UInt8, context: String, at offset: Int) -> JSONError {
                 .unexpectedCharacter(context: context, ascii: ascii, location: .countingLinesAndColumns(upTo: offset, in: bytes))
             }
 
             @usableFromInline
             @inline(never)
+            @_optimize(size)
             internal func _errorNumberNotRepresentable(from start: Int, to end: Int) -> JSONError {
                 .numberIsNotRepresentableInSwift(parsed: String._tryFromUTF8(bytes.extracting(unchecked: start..<end)) ?? "bad string")
             }
@@ -1609,6 +2081,7 @@ extension JSONParserDecoder {
 
             @usableFromInline
             @inline(never)
+            @_optimize(size)
             internal func _slowpath_parseFloatingPointFallback<Result: BinaryFloatingPoint & PrevalidatedJSONNumberBufferConvertible>(
                 startIndex: Int,
                 endIndex: Int,
@@ -1679,6 +2152,7 @@ extension JSONParserDecoder {
             }
 
             @usableFromInline
+            @_optimize(size)
             static func prevalidateJSONNumber(
                 from jsonBytes: borrowing RawSpan, hasExponent: Bool, fullSource: borrowing RawSpan
             ) throws(JSONError) -> Int {
@@ -1741,6 +2215,7 @@ extension JSONParserDecoder {
             }
 
             @usableFromInline
+            @_optimize(size)
             static func validateNumber(from jsonBytes: borrowing RawSpan, fullSource: borrowing RawSpan, expectingFailure: Bool) -> JSONError? {
                 enum ControlCharacter {
                     case operand
@@ -1812,6 +2287,7 @@ extension JSONParserDecoder {
             /// caller must validate them first.
             @usableFromInline
             @inline(never)
+            @_optimize(size)
             func validateSkippedNumber(from start: Int, to end: Int, containsExponent: Bool) throws(JSONError) {
                 let numberBytes = bytes.extracting(unchecked: start..<end)
                 let source = bytes.extracting(unchecked: start..<endOffset)
@@ -1862,7 +2338,7 @@ extension JSONParserDecoder {
             }
 
             /// Strictly validates and skips a JSON number in a single pass (RFC 8259).
-            @inlinable
+            @usableFromInline
             @_lifetime(self: copy self)
             mutating func validateAndSkipNumber() throws(JSONError) {
                 let startIndex = readOffset
@@ -1889,6 +2365,11 @@ extension JSONParserDecoder {
                     }
                 } else if b > _0 && b < numericalUpperBound {
                     offset &+= 1
+                    #if _endian(little)
+                    while (end &- offset) >= 8, Self.isEightDigits(bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)) {
+                        offset &+= 8
+                    }
+                    #endif
                     while offset < end && (bytes._loadByteUnchecked(offset) &- _0) < 10 {
                         offset &+= 1
                     }
@@ -1903,6 +2384,11 @@ extension JSONParserDecoder {
                         throw JSONError.unexpectedCharacter(context: "in number", ascii: bad, location: .countingLinesAndColumns(upTo: min(offset, end - 1), in: bytes))
                     }
                     offset &+= 1
+                    #if _endian(little)
+                    while (end &- offset) >= 8, Self.isEightDigits(bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)) {
+                        offset &+= 8
+                    }
+                    #endif
                     while offset < end && (bytes._loadByteUnchecked(offset) &- _0) < 10 {
                         offset &+= 1
                     }
@@ -2664,6 +3150,7 @@ extension JSONParserDecoder {
             /// `fastSkipContainer`'s hot 64-byte and 16-byte SIMD loops.
             @usableFromInline
             @inline(never)
+            @_optimize(size)
             @_lifetime(self: copy self)
             internal mutating func _fastSkipContainerScalarRange(
                 startOffset: Int,
@@ -2751,6 +3238,7 @@ extension JSONParserDecoder {
             /// already UTF-8-validated, so the all-ASCII fast path never pays for it.
             @usableFromInline
             @inline(never)
+            @_optimize(size)
             func validateUTF8(from start: Int, to end: Int) throws(JSONError) {
                 let slice = Span<UInt8>(_bytes: bytes.extracting(unchecked: start..<end))
                 do {
@@ -2762,162 +3250,57 @@ extension JSONParserDecoder {
 
             /// Strictly validates and skips a single JSON value with zero heap allocations and no recursion,
             /// using a 512-bit stack bitset and SIMD16 string/whitespace scanning.
-            /// Non-ASCII string chunks are UTF-8-validated in place when `utf8Validated == false`; all
-            /// non-string JSON tokens are strictly 7-bit ASCII, so the entire skipped value is guaranteed
-            /// valid UTF-8 on return.
             @discardableResult
             @inlinable
+            @inline(__always)
             @_lifetime(self: copy self)
             mutating func validateAndSkipValue(maxDepth: Int, allowTrailingCommas: Bool) throws(JSONError) -> Bool {
-                let limit = min(max(maxDepth, 0), 512)
-                var kindBits = InlineArray<8, UInt64>(repeating: 0)
-                var depth = 0
-
-                mainLoop: while true {
-                    // Expect a JSON value.
-                    let byte = try consumeWhitespaceAndPeek()
-                    switch byte {
-                    case ._quote:
-                        moveReaderIndex(forwardBy: 1)
-                        try skipStringStrict()
-                    case ._openbrace:
-                        guard depth < limit else {
-                            throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
-                        }
-                        let word = depth &>> 6
-                        let mask: UInt64 = 1 &<< (depth & 63)
-                        kindBits[word] |= mask
-                        depth &+= 1
-                        moveReaderIndex(forwardBy: 1)
-
-                        let next = try consumeWhitespaceAndPeek()
-                        if next == ._closebrace {
-                            moveReaderIndex(forwardBy: 1)
-                            depth &-= 1
-                        } else {
-                            guard next == ._quote else {
-                                throw JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: next, location: sourceLocation)
-                            }
-                            moveReaderIndex(forwardBy: 1)
-                            try skipStringStrict()
-                            let colon = try consumeWhitespaceAndPeek()
-                            try expectObjectKeyValueColon(colon)
-                            moveReaderIndex(forwardBy: 1)
-                            continue mainLoop
-                        }
-                    case ._openbracket:
-                        guard depth < limit else {
-                            throw JSONError.tooManyNestedArraysOrDictionaries(location: sourceLocation)
-                        }
-                        let word = depth &>> 6
-                        let mask: UInt64 = 1 &<< (depth & 63)
-                        kindBits[word] &= ~mask
-                        depth &+= 1
-                        moveReaderIndex(forwardBy: 1)
-
-                        let next = try consumeWhitespaceAndPeek()
-                        if next == ._closebracket {
-                            moveReaderIndex(forwardBy: 1)
-                            depth &-= 1
-                        } else {
-                            continue mainLoop
-                        }
-                    case UInt8(ascii: "t"), UInt8(ascii: "f"):
-                        _ = try readBool()
-                    case UInt8(ascii: "n"):
-                        try readNull()
-                    case ._minus, _asciiNumbers:
-                        try validateAndSkipNumber()
-                    default:
-                        throw JSONError.unexpectedCharacter(context: "while scanning JSON value", ascii: byte, location: sourceLocation)
-                    }
-
-                    // Finished a value: advance enclosing containers until we need another value or exit.
-                    while depth > 0 {
-                        let sep = try consumeWhitespaceAndPeek()
-                        let parentIdx = depth &- 1
-                        let isObject = (kindBits[parentIdx &>> 6] & (1 &<< (parentIdx & 63))) != 0
-                        if isObject {
-                            if sep == ._comma {
-                                moveReaderIndex(forwardBy: 1)
-                                let keyStart = try consumeWhitespaceAndPeek()
-                                if keyStart == ._closebrace {
-                                    guard allowTrailingCommas else {
-                                        throw JSONError.unexpectedCharacter(context: "trailing comma in object", ascii: keyStart, location: sourceLocation)
-                                    }
-                                    moveReaderIndex(forwardBy: 1)
-                                    depth &-= 1
-                                    continue
-                                }
-                                guard keyStart == ._quote else {
-                                    throw JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: keyStart, location: sourceLocation)
-                                }
-                                moveReaderIndex(forwardBy: 1)
-                                try skipStringStrict()
-                                let colon = try consumeWhitespaceAndPeek()
-                                try expectObjectKeyValueColon(colon)
-                                moveReaderIndex(forwardBy: 1)
-                                continue mainLoop
-                            } else if sep == ._closebrace {
-                                moveReaderIndex(forwardBy: 1)
-                                depth &-= 1
-                            } else {
-                                throw JSONError.unexpectedCharacter(context: "in object", ascii: sep, location: sourceLocation)
-                            }
-                        } else {
-                            if sep == ._comma {
-                                moveReaderIndex(forwardBy: 1)
-                                let elemStart = try consumeWhitespaceAndPeek()
-                                if elemStart == ._closebracket {
-                                    guard allowTrailingCommas else {
-                                        throw JSONError.unexpectedCharacter(context: "trailing comma in array", ascii: elemStart, location: sourceLocation)
-                                    }
-                                    moveReaderIndex(forwardBy: 1)
-                                    depth &-= 1
-                                    continue
-                                }
-                                continue mainLoop
-                            } else if sep == ._closebracket {
-                                moveReaderIndex(forwardBy: 1)
-                                depth &-= 1
-                            } else {
-                                throw JSONError.unexpectedCharacter(context: "in array", ascii: sep, location: sourceLocation)
-                            }
-                        }
-                    }
-
-                    return true
-                }
+                try _validateAndSkip(midObject: false, maxDepth: maxDepth, allowTrailingCommas: allowTrailingCommas)
             }
 
             /// Strictly validates and skips the remainder of an already-opened JSON object
             /// (`midContainer == true`), leaving `readOffset` positioned AT the closing `}`
             /// (NOT past it) so the enclosing `DictionaryDecoder._finish()` consumes `}` cleanly.
-            /// Non-ASCII string chunks are UTF-8-validated in place when `utf8Validated == false`.
             @discardableResult
             @inlinable
+            @inline(__always)
             @_lifetime(self: copy self)
             mutating func validateAndSkipRestOfObjectLeavingCloseBrace(maxDepth: Int, allowTrailingCommas: Bool) throws(JSONError) -> Bool {
-                let first = try consumeWhitespaceAndPeek()
-                if first == ._closebrace {
-                    // Empty object `{}` — leave readOffset AT `}`.
-                    return true
-                }
+                try _validateAndSkip(midObject: true, maxDepth: maxDepth, allowTrailingCommas: allowTrailingCommas)
+            }
 
-                let limit = min(max(maxDepth, 1), 512)
+            /// Unified iterative strict JSON value / mid-object validator and skipper.
+            /// Outlined so callers (`skipValue`, `withRawJSONBytes`, `encodeValidatedRawJSON`, `decodingError`)
+            /// share a single compiled state machine.
+            @discardableResult
+            @usableFromInline
+            @inline(never)
+            @_lifetime(self: copy self)
+            internal mutating func _validateAndSkip(midObject: Bool, maxDepth: Int, allowTrailingCommas: Bool) throws(JSONError) -> Bool {
                 var kindBits = InlineArray<8, UInt64>(repeating: 0)
-                kindBits[0] = 1 // outer container at depth 0 is an object
-                var depth = 1
+                let limit: Int
+                var depth: Int
 
-                // Parse first key and colon of the outer object.
-                guard first == ._quote else {
-                    throw JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: first, location: sourceLocation)
+                if midObject {
+                    let first = try consumeWhitespaceAndPeek()
+                    if first == ._closebrace {
+                        return true
+                    }
+                    limit = min(max(maxDepth, 1), 512)
+                    kindBits[0] = 1
+                    depth = 1
+                    guard first == ._quote else {
+                        throw JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: first, location: sourceLocation)
+                    }
+                    moveReaderIndex(forwardBy: 1)
+                    try skipStringStrict()
+                    let firstColon = try consumeWhitespaceAndPeek()
+                    try expectObjectKeyValueColon(firstColon)
+                    moveReaderIndex(forwardBy: 1)
+                } else {
+                    limit = min(max(maxDepth, 0), 512)
+                    depth = 0
                 }
-                moveReaderIndex(forwardBy: 1)
-                try skipStringStrict()
-                let firstColon = try consumeWhitespaceAndPeek()
-                try expectObjectKeyValueColon(firstColon)
-                moveReaderIndex(forwardBy: 1)
 
                 mainLoop: while true {
                     let byte = try consumeWhitespaceAndPeek()
@@ -2989,8 +3372,7 @@ extension JSONParserDecoder {
                                     guard allowTrailingCommas else {
                                         throw JSONError.unexpectedCharacter(context: "trailing comma in object", ascii: keyStart, location: sourceLocation)
                                     }
-                                    if depth == 1 {
-                                        // Leave readOffset AT the outer closing brace!
+                                    if midObject && depth == 1 {
                                         return true
                                     }
                                     moveReaderIndex(forwardBy: 1)
@@ -3007,8 +3389,7 @@ extension JSONParserDecoder {
                                 moveReaderIndex(forwardBy: 1)
                                 continue mainLoop
                             } else if sep == ._closebrace {
-                                if depth == 1 {
-                                    // Leave readOffset AT the outer closing brace!
+                                if midObject && depth == 1 {
                                     return true
                                 }
                                 moveReaderIndex(forwardBy: 1)
@@ -3051,8 +3432,8 @@ extension JSONParserDecoder.ParserState.DocumentReader {
     @inlinable
     @inline(__always)
     func expectBeginningOfObject(_ ascii: UInt8) throws(JSONError) {
-        guard ascii == ._openbrace else {
-            throw JSONError.unexpectedCharacter(context: "at beginning of object", ascii: ascii, location: self.sourceLocation)
+        guard _fastPath(ascii == ._openbrace) else {
+            try _throwUnexpectedCharacter(context: "at beginning of object", ascii: ascii)
         }
     }
     
@@ -3061,40 +3442,36 @@ extension JSONParserDecoder.ParserState.DocumentReader {
     @inlinable
     @inline(__always)
     func expectBeginningOfObjectKey(_ ascii: UInt8, orEndOfObjectAfterTrailingQuote allowEndOfObject: Bool = false) throws(JSONError) -> Bool {
-        switch ascii {
-        case ._quote:
+        if _fastPath(ascii == ._quote) {
             return true
-        case ._closebrace:
-            if allowEndOfObject {
-                return false
-            }
-            fallthrough
-        default:
-            throw JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: ascii, location: self.sourceLocation)
         }
+        if allowEndOfObject && ascii == ._closebrace {
+            return false
+        }
+        try _throwUnexpectedCharacter(context: "at beginning of object key", ascii: ascii)
     }
     
     @inlinable
     @inline(__always)
     func expectObjectKeyValueColon(_ ascii: UInt8) throws(JSONError) {
-        guard ascii == ._colon else {
-            throw JSONError.unexpectedCharacter(context: "in between object key and value", ascii: ascii, location: self.sourceLocation)
+        guard _fastPath(ascii == ._colon) else {
+            try _throwUnexpectedCharacter(context: "in between object key and value", ascii: ascii)
         }
     }
     
     @inlinable
     @inline(__always)
     func expectBeginningOfArray(_ ascii: UInt8) throws(JSONError) {
-        guard ascii == ._openbracket else {
-            throw JSONError.unexpectedCharacter(context: "at beginning of array", ascii: ascii, location: self.sourceLocation)
+        guard _fastPath(ascii == ._openbracket) else {
+            try _throwUnexpectedCharacter(context: "at beginning of array", ascii: ascii)
         }
     }
     
     @inlinable
     @inline(__always)
     func expectArrayComma(_ ascii: UInt8) throws(JSONError) {
-        guard ascii == ._comma else {
-            throw JSONError.unexpectedCharacter(context: "in between array values", ascii: ascii, location: self.sourceLocation)
+        guard _fastPath(ascii == ._comma) else {
+            try _throwUnexpectedCharacter(context: "in between array values", ascii: ascii)
         }
     }
 }
@@ -3103,6 +3480,7 @@ extension JSONParserDecoder.ParserState.DocumentReader {
 extension JSONParserDecoder.ParserState {
     @usableFromInline
     @inline(never)
+    @_optimize(size)
     func decodingError(expectedTypeDescription: String) -> CodingError.Decoding {
         var reader = self.reader
         do throws(JSONError) {

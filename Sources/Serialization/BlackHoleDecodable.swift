@@ -21,6 +21,7 @@ enum BlackHoleDecodable {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension BlackHoleDecodable: JSONDecodable {
     @usableFromInline
+    @_optimize(size)
     static func decode<D>(from decoder: inout D) throws(CodingError.Decoding) -> BlackHoleDecodable where D : JSONDecoderProtocol, D : ~Escapable {
         try decoder.decodeAny(BlackHoleVisitor())
     }
@@ -34,6 +35,7 @@ struct BlackHoleVisitor: JSONDecodingVisitor {
     typealias DecodedValue = BlackHoleDecodable
         
     @usableFromInline
+    @_optimize(size)
     func visit(decoder: inout some JSONDictionaryDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue {
         try decoder.decodeEachField { _ in
             // Do nothing.
@@ -45,6 +47,7 @@ struct BlackHoleVisitor: JSONDecodingVisitor {
     }
     
     @usableFromInline
+    @_optimize(size)
     func visit(decoder: inout some JSONArrayDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue {
         try decoder.decodeEachElement { valueDecoder throws(CodingError.Decoding) in
             _ = try valueDecoder.decode(BlackHoleDecodable.self)

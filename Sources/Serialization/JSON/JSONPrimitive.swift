@@ -45,25 +45,67 @@ public enum JSONPrimitive {
         /// `Double` and a `T`; magnitudes at or above 2^53 are rejected because the `Double`
         /// round-trip may already have rounded them. Throws `JSONError.numberIsNotRepresentableInSwift`
         /// for malformed text or values that do not fit.
+        @inline(never)
+        @_optimize(size)
+        internal func _parseFixedWidthInteger64<T: FixedWidthInteger>(_ type: T.Type) throws(JSONError) -> T {
+            try Self.validate(string)
+            let span = string.utf8Span.span.bytes
+            var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: span)
+            switch try reader.parseInteger(as: T.self) {
+            case .pureInteger(let integer):
+                return integer
+            case .retryAsFloatingPoint:
+                return try Self._slowpath_integerFromFloatingPoint(&reader, string: string)
+            case .notANumber:
+                throw .numberIsNotRepresentableInSwift(parsed: string)
+            }
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        internal func _parseDouble() throws(JSONError) -> Double {
+            try Self.validate(string)
+            let span = string.utf8Span.span.bytes
+            var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: span)
+            return try reader.parseFloatingPoint(as: Double.self)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        internal func _parseFloat() throws(JSONError) -> Float {
+            try Self.validate(string)
+            let span = string.utf8Span.span.bytes
+            var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: span)
+            return try reader.parseFloatingPoint(as: Float.self)
+        }
+
+        @_optimize(size)
         public subscript<T: FixedWidthInteger>(_ : T.Type) -> T {
             get throws(JSONError) {
-                try Self.validate(string)
-                let span = string.utf8Span.span.bytes
-                var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: span)
-                switch try reader.parseInteger(as: T.self) {
-                case .pureInteger(let integer):
-                    return integer
-                case .retryAsFloatingPoint:
-                    return try Self._slowpath_integerFromFloatingPoint(&reader, string: string)
-                case .notANumber:
-                    // Not reachable for text that passed `validate`, but never trap on it.
-                    throw .numberIsNotRepresentableInSwift(parsed: string)
+                if T.bitWidth <= 64 {
+                    if T.isSigned {
+                        let v = try _parseFixedWidthInteger64(Int64.self)
+                        guard let exact = T(exactly: v) else {
+                            throw .numberIsNotRepresentableInSwift(parsed: string)
+                        }
+                        return exact
+                    } else {
+                        let v = try _parseFixedWidthInteger64(UInt64.self)
+                        guard let exact = T(exactly: v) else {
+                            throw .numberIsNotRepresentableInSwift(parsed: string)
+                        }
+                        return exact
+                    }
                 }
+                return try _parseFixedWidthInteger64(T.self)
             }
         }
 
         /// Reads the number as a floating point value of type `T`. Throws for malformed text and for
         /// values that overflow `T` to infinity.
+        @_optimize(size)
         public subscript<T: BinaryFloatingPoint & LosslessStringConvertible>(_ : T.Type) -> T {
             get throws(JSONError) {
                 try Self.validate(string)
@@ -77,6 +119,7 @@ public enum JSONPrimitive {
         }
 
         @inline(never)
+        @_optimize(size)
         static func _slowpath_integerFromFloatingPoint<T: FixedWidthInteger>(
             _ reader: inout JSONParserDecoder.ParserState.DocumentReader,
             string: String
@@ -97,6 +140,7 @@ public enum JSONPrimitive {
         /// Outlined so the read paths stay small; the parser-produced text always passes.
         @usableFromInline
         @inline(never)
+        @_optimize(size)
         static func validate(_ string: String) throws(JSONError) {
             let span = string.utf8Span.span.bytes
             var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: span)
@@ -118,6 +162,7 @@ public enum JSONPrimitive {
         /// NOTE: Integers outside the 64-bit ranges throw (as they do on the parser path) instead of
         /// degrading to `Double`. Open API question: should unhinted visits fall back to `Double`, or
         /// visit the smallest integer type that fits (default visitor implementations would promote)?
+        @_optimize(size)
         internal func visit<Visitor: DecodingNumberVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing Visitor) throws(_JSONDecodingError) -> Visitor.DecodedValue {
             try Self.validate(string) ^^ .jsonError
             let span = string.utf8Span.span.bytes
@@ -219,6 +264,7 @@ extension JSONPrimitive: Equatable {
     ///
     /// NOTE: Open API question: should dictionary equality ignore member order (JSON objects are
     /// unordered per RFC 8259)? That is ambiguous with duplicate keys, so ordered equality is used.
+    @_optimize(size)
     public static func == (lhs: JSONPrimitive, rhs: JSONPrimitive) -> Bool {
         switch (lhs, rhs) {
         case (.null, .null): true
@@ -261,6 +307,8 @@ extension JSONPrimitive: AdaptableDecodableValue {
 
     public typealias ArrayIterator = [JSONPrimitive].Iterator
 
+    @inline(never)
+    @_optimize(size)
     private func typeMismatch<T>(_ type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) -> DecodingError {
         DecodingError.typeMismatch(type, .init(
             codingPath: context.codingPath,
@@ -268,6 +316,8 @@ extension JSONPrimitive: AdaptableDecodableValue {
         ))
     }
 
+    @inline(never)
+    @_optimize(size)
     private func numberNotRepresentable<T>(_ number: Number, as type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) -> DecodingError {
         DecodingError.dataCorrupted(.init(
             codingPath: context.codingPath,
@@ -275,7 +325,7 @@ extension JSONPrimitive: AdaptableDecodableValue {
         ))
     }
 
-    @inline(__always)
+    @_optimize(size)
     private func decodeInteger<T: FixedWidthInteger>(_ type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> T {
         guard case let .number(value) = self else {
             throw typeMismatch(type, context: context)
@@ -287,7 +337,7 @@ extension JSONPrimitive: AdaptableDecodableValue {
         }
     }
 
-    @inline(__always)
+    @_optimize(size)
     private func decodeFloatingPoint<T: BinaryFloatingPoint & LosslessStringConvertible>(_ type: T.Type, context: AdaptorDecodableValueContext<JSONPrimitive>) throws -> T {
         switch self {
         case .number(let value):

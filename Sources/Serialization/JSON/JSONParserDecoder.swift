@@ -126,22 +126,23 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             midContainer: Bool,
             peekedMatchOffset: Int = -1,
             peekedJumpOffset: Int = -1
-        ) throws(JSONError) {
+        ) throws(CodingError.Decoding) {
+            self.parserState = parserState
             if !midContainer {
-                guard parserState.depth < JSONParserDecoder.maximumRecursionDepth else {
-                    throw JSONError.tooManyNestedArraysOrDictionaries()
-                }
-                self.parserState = parserState
-                self.parserState.depth += 1
                 self.peekedMatchOffset = -1
                 self.peekedJumpOffset = -1
                 self.peekedKeyAndLeading = -1
+                if _slowPath(self.parserState.depth >= JSONParserDecoder.maximumRecursionDepth) {
+                    try self.parserState._throwTooManyNestedContainers()
+                }
+                self.parserState.depth += 1
 
-                let brace = try self.parserState.reader.consumeWhitespaceAndPeek()
-                try self.parserState.reader.expectBeginningOfObject(brace)
+                let brace = try self.parserState.consumeWhitespaceAndPeekDecoding()
+                if _slowPath(brace != ._openbrace) {
+                    try self.parserState._throwUnexpectedCharacter(context: "at beginning of object", ascii: brace)
+                }
                 self.parserState.reader.moveReaderIndex(forwardBy: 1) // consume open brace
             } else {
-                self.parserState = parserState
                 self.peekedMatchOffset = peekedMatchOffset
                 self.peekedJumpOffset = peekedJumpOffset
                 self.peekedKeyAndLeading = -1
@@ -156,92 +157,87 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeExpectedOrderField(required: Bool, matchingClosure: (UTF8Span) -> Bool, optimizedSafeStringKey: JSONSafeStringKey?, andValue valueDecoderClosure: (inout ValueDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) -> Bool {
-            do throws(_JSONDecodingError) {
-                // The dictionary could be empty.
-                var nextChar = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                if _slowPath(parserState.reader.readOffset == peekedMatchOffset) {
-                    let skipTo = peekedJumpOffset
-                    peekedMatchOffset = -1
-                    parserState.reader.readOffset = skipTo
-                    nextChar = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                }
-                if nextChar == ._closebrace {
-                    return !required
-                }
-                
-                _ = try parserState.reader.expectBeginningOfObjectKey(nextChar) ^^ .jsonError
-                
-                let savedPosition = parserState.reader.readOffset
-                parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
-                let matches: Bool
-                if let key = optimizedSafeStringKey {
-                    if _fastPath(key.string.hasPointerRepresentation) {
-                        matches = (try parserState.reader.matchExpectedString(key.string) ^^ .jsonError) && parserState.reader.read() == ._quote
-                    } else {
-                        let parsed = try parserState.reader.parsedStringContentAndTrailingQuote()
-                        switch parsed {
-                        case .span(let span):
-                            matches = key.string.withUTF8SpanForCodable { keySpan in
-                                DecodingFieldUTF8SpanRawByteEquivalanceComparator(span).matchesSpan(keySpan)
-                            }
-                        case .string(let str, _):
-                            matches = str == key.string.description
-                        }
-                    }
+            // The dictionary could be empty.
+            var nextChar = try parserState.consumeWhitespaceAndPeekDecoding()
+            if _slowPath(parserState.reader.readOffset == peekedMatchOffset) {
+                let skipTo = peekedJumpOffset
+                peekedMatchOffset = -1
+                parserState.reader.readOffset = skipTo
+                nextChar = try parserState.consumeWhitespaceAndPeekDecoding()
+            }
+            if nextChar == ._closebrace {
+                return !required
+            }
+            
+            if _slowPath(nextChar != ._quote) {
+                try parserState._throwUnexpectedCharacter(context: "at beginning of object key", ascii: nextChar)
+            }
+            
+            let savedPosition = parserState.reader.readOffset
+            parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
+            let matches: Bool
+            if let key = optimizedSafeStringKey {
+                if _fastPath(key.string.hasPointerRepresentation) {
+                    matches = (try parserState.matchExpectedStringDecoding(key.string)) && parserState.reader.read() == ._quote
                 } else {
-                    let parsed = try parserState.reader.parsedStringContentAndTrailingQuote()
+                    let parsed = try parserState.parsedStringContentAndTrailingQuoteDecoding()
                     switch parsed {
                     case .span(let span):
-                        matches = matchingClosure(span)
+                        matches = key.string.withUTF8SpanForCodable { keySpan in
+                            DecodingFieldUTF8SpanRawByteEquivalanceComparator(span).matchesSpan(keySpan)
+                        }
                     case .string(let str, _):
-                        matches = matchingClosure(str.utf8Span)
+                        matches = str == key.string.description
                     }
                 }
-                
-                guard matches else {
-                    parserState.reader.readOffset = savedPosition
-                    return !required
-                }
-                
-                let sourceKeyBytes: UnsafeRawBufferPointer = parserState.reader.bytes.extracting(unchecked: savedPosition+1..<parserState.reader.readOffset-1).withUnsafeBytes{ $0 }
-                
-                let colon = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                try parserState.reader.expectObjectKeyValueColon(colon) ^^ .jsonError
-                parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
-                
-                // Cheating a bit, using the StaticString parameter for the key here.
-                parserState.currentTopCodingPathNode.pointee.setDictionaryKey(sourceKeyBytes)
-                
-                let preValueOffset = self.parserState.reader.readOffset
-                var valueDecoder = JSONParserDecoder(state: self.parserState)
-                valueDecoder.state.copyRelevantState(from: self.parserState)
-                try valueDecoderClosure(&valueDecoder) ^^ .decodingError
-                if valueDecoder.state.reader.readOffset == preValueOffset {
-                    try valueDecoder.state.skipValue() ^^ .decodingError
-                }
-                self.parserState.copyRelevantState(from: valueDecoder.state)
-                
-                // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
-                let next = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                switch next {
-                case ._comma:
-                    parserState.reader.moveReaderIndex(forwardBy: 1) // consume comma (which *could* be a trailing comma)
-                    _ = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                case ._closebrace:
-                    break // Wait for something else to consume brace
-                default:
-                    throw .json(JSONError.unexpectedCharacter(context: "in object", ascii: next, location: parserState.reader.sourceLocation))
-                }
-                
-                return true
-            } catch {
-                switch error {
-                case .json(let error):
-                    throw error.at(self.codingPath)
-                case .decoding(let error):
-                    throw error
+            } else {
+                let parsed = try parserState.parsedStringContentAndTrailingQuoteDecoding()
+                switch parsed {
+                case .span(let span):
+                    matches = matchingClosure(span)
+                case .string(let str, _):
+                    matches = matchingClosure(str.utf8Span)
                 }
             }
+            
+            guard matches else {
+                parserState.reader.readOffset = savedPosition
+                return !required
+            }
+            
+            let sourceKeyBytes: UnsafeRawBufferPointer = parserState.reader.bytes.extracting(unchecked: savedPosition+1..<parserState.reader.readOffset-1).withUnsafeBytes{ $0 }
+            
+            let colon = try parserState.consumeWhitespaceAndPeekDecoding()
+            if _slowPath(colon != ._colon) {
+                try parserState._throwUnexpectedCharacter(context: "in between object key and value", ascii: colon)
+            }
+            parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
+            
+            // Cheating a bit, using the StaticString parameter for the key here.
+            parserState.currentTopCodingPathNode.pointee.setDictionaryKey(sourceKeyBytes)
+            
+            let preValueOffset = self.parserState.reader.readOffset
+            var valueDecoder = JSONParserDecoder(state: self.parserState)
+            valueDecoder.state.copyRelevantState(from: self.parserState)
+            try valueDecoderClosure(&valueDecoder)
+            if valueDecoder.state.reader.readOffset == preValueOffset {
+                try valueDecoder.state.skipValue()
+            }
+            self.parserState.copyRelevantState(from: valueDecoder.state)
+            
+            // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
+            let next = try parserState.consumeWhitespaceAndPeekDecoding()
+            switch next {
+            case ._comma:
+                parserState.reader.moveReaderIndex(forwardBy: 1) // consume comma (which *could* be a trailing comma)
+                _ = try parserState.consumeWhitespaceAndPeekDecoding()
+            case ._closebrace:
+                break // Wait for something else to consume brace
+            default:
+                try parserState._throwUnexpectedCharacter(context: "in object", ascii: next)
+            }
+            
+            return true
         }
         
         /// Iterates every key-value pair in wire order, including duplicate keys, so struct and
@@ -250,92 +246,81 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeEachField(_ fieldDecoderClosure: (inout FieldDecoder) throws(CodingError.Decoding) -> Void, andValue valueDecoderClosure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
+            // The dictionary could be empty.
+            let nextChar = try parserState.consumeWhitespaceAndPeekDecoding()
+            if nextChar == ._closebrace {
+                return
+            }
             
-            do throws(_JSONDecodingError) {
-                // The dictionary could be empty.
-                let nextChar = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                if nextChar == ._closebrace {
-                    return
+            // A single decoder value that will be reused for each individual sub-value.
+            var valueDecoder = JSONParserDecoder(state: self.parserState)
+            var foundQuote = nextChar == ._quote
+            var foundCloseBrace = false
+            while !foundCloseBrace {
+                if _slowPath(!foundQuote) {
+                    try parserState._throwUnexpectedObjectKeyAtCurrent()
                 }
+                if _slowPath(parserState.reader.readOffset == peekedMatchOffset) {
+                    let skipTo = peekedJumpOffset
+                    peekedMatchOffset = -1
+                    parserState.reader.readOffset = skipTo
+                    switch parserState.reader.bytes._loadByteUnchecked(skipTo) {
+                    case ._quote: foundQuote = true
+                    case ._closebrace: foundCloseBrace = true
+                    default: foundQuote = false
+                    }
+                    continue
+                }
+                parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
                 
-                // A single decoder value that will be reused for each individual sub-value.
-                var valueDecoder = JSONParserDecoder(state: self.parserState)
-                var foundQuote = nextChar == ._quote
-                var foundCloseBrace = false
-                while !foundCloseBrace {
-                    guard foundQuote else {
-                        guard let byte = parserState.reader.peek() else {
-                            throw .json(JSONError.unexpectedEndOfFile)
-                        }
-                        throw .json(JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: byte, location: parserState.reader.sourceLocation))
-                    }
-                    if _slowPath(parserState.reader.readOffset == peekedMatchOffset) {
-                        let skipTo = peekedJumpOffset
+                let keyStart = parserState.reader.readOffset
+                do {
+                    let key = try parserState.parsedStringContentAndTrailingQuoteDecoding()
+                    var fieldDecoder = FieldDecoder(string: key)
+                    try fieldDecoderClosure(&fieldDecoder)
+                }
+                let rawKeyEnd = parserState.reader.readOffset &- 1
+                
+                let colon = try parserState.consumeWhitespaceAndPeekDecoding()
+                if _slowPath(colon != ._colon) {
+                    try parserState._throwUnexpectedCharacter(context: "in between object key and value", ascii: colon)
+                }
+                parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
+                
+                let rawKeyBuf = parserState.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
+                parserState.currentTopCodingPathNode.pointee.setDictionaryKey(rawKeyBuf)
+                
+                let preValueOffset = self.parserState.reader.readOffset
+                valueDecoder.state.copyRelevantState(from: self.parserState)
+                try valueDecoderClosure(&valueDecoder)
+                if valueDecoder.state.reader.readOffset == preValueOffset {
+                    if (preValueOffset | JSONParserDecoder._peekFlagMode1ValueSkip) == peekedMatchOffset {
+                        valueDecoder.state.reader.readOffset = peekedJumpOffset
                         peekedMatchOffset = -1
-                        parserState.reader.readOffset = skipTo
-                        switch parserState.reader.bytes._loadByteUnchecked(skipTo) {
-                        case ._quote: foundQuote = true
-                        case ._closebrace: foundCloseBrace = true
-                        default: foundQuote = false
-                        }
-                        continue
-                    }
-                    parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
-                    
-                    let keyStart = parserState.reader.readOffset
-                    do {
-                        let key = try parserState.reader.parsedStringContentAndTrailingQuote()
-                        var fieldDecoder = FieldDecoder(string: key)
-                        try fieldDecoderClosure(&fieldDecoder) ^^ .decodingError
-                    }
-                    let rawKeyEnd = parserState.reader.readOffset &- 1
-                    
-                    let colon = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                    try parserState.reader.expectObjectKeyValueColon(colon) ^^ .jsonError
-                    parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
-                    
-                    let rawKeyBuf = parserState.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
-                    parserState.currentTopCodingPathNode.pointee.setDictionaryKey(rawKeyBuf)
-                    
-                    let preValueOffset = self.parserState.reader.readOffset
-                    valueDecoder.state.copyRelevantState(from: self.parserState)
-                    try valueDecoderClosure(&valueDecoder) ^^ .decodingError
-                    if valueDecoder.state.reader.readOffset == preValueOffset {
-                        if (preValueOffset | JSONParserDecoder._peekFlagMode1ValueSkip) == peekedMatchOffset {
-                            valueDecoder.state.reader.readOffset = peekedJumpOffset
-                            peekedMatchOffset = -1
-                        } else {
-                            try valueDecoder.state.skipValue() ^^ .decodingError
-                        }
-                    }
-                    self.parserState.copyRelevantState(from: valueDecoder.state)
-                    
-                    // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
-                    let next = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                    switch next {
-                    case ._comma:
-                        parserState.reader.moveReaderIndex(forwardBy: 1) // consume comma (which *could* be a trailing comma)
-                        
-                        switch try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError {
-                        case ._quote: foundQuote = true
-                        case ._closebrace: foundCloseBrace = true
-                        // Anything else after a comma is not a key; previously `foundQuote`
-                        // stayed true from the prior key and the stray byte was consumed as
-                        // an open quote (e.g. `{"a":1,x":2}` was accepted).
-                        default: foundQuote = false
-                        }
-                    case ._closebrace:
-                        foundCloseBrace = true
-                    default:
-                        throw .json(JSONError.unexpectedCharacter(context: "in object", ascii: next, location: parserState.reader.sourceLocation))
+                    } else {
+                        try valueDecoder.state.skipValue()
                     }
                 }
-            } catch {
-                switch error {
-                case .json(let error):
-                    throw error.at(self.codingPath)
-                case .decoding(let error):
-                    throw error
+                self.parserState.copyRelevantState(from: valueDecoder.state)
+                
+                // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
+                let next = try parserState.consumeWhitespaceAndPeekDecoding()
+                switch next {
+                case ._comma:
+                    parserState.reader.moveReaderIndex(forwardBy: 1) // consume comma (which *could* be a trailing comma)
+                    
+                    switch try parserState.consumeWhitespaceAndPeekDecoding() {
+                    case ._quote: foundQuote = true
+                    case ._closebrace: foundCloseBrace = true
+                    // Anything else after a comma is not a key; previously `foundQuote`
+                    // stayed true from the prior key and the stray byte was consumed as
+                    // an open quote (e.g. `{"a":1,x":2}` was accepted).
+                    default: foundQuote = false
+                    }
+                case ._closebrace:
+                    foundCloseBrace = true
+                default:
+                    try parserState._throwUnexpectedCharacter(context: "in object", ascii: next)
                 }
             }
         }
@@ -345,98 +330,79 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeEachKeyAndValue(_ closure: (String, inout ValueDecoder) throws(CodingError.Decoding) -> Bool) throws(CodingError.Decoding) {
-            do throws(_JSONDecodingError) {
-                // The dictionary could be empty.
-                let nextChar = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                if nextChar == ._closebrace {
-                    // NOTE: Repeated "flatten" passes over one object are unsupported: a second pass that sees `}` returns here
-                    // without consuming it. Open question: should a third pass be detected and rejected explicitly?
-                    return
+            // The dictionary could be empty.
+            let nextChar = try parserState.consumeWhitespaceAndPeekDecoding()
+            if nextChar == ._closebrace {
+                // NOTE: Repeated "flatten" passes over one object are unsupported: a second pass that sees `}` returns here
+                // without consuming it. Open question: should a third pass be detected and rejected explicitly?
+                return
+            }
+            
+            // A single decoder value that will be reused for each individual sub-value.
+            var valueDecoder = JSONParserDecoder(state: self.parserState)
+            var foundQuote = nextChar == ._quote
+            var foundCloseBrace = false
+            while !foundCloseBrace {
+                if _slowPath(!foundQuote) {
+                    try parserState._throwUnexpectedObjectKeyAtCurrent()
+                }
+                if _slowPath(parserState.reader.readOffset == peekedMatchOffset) {
+                    let skipTo = peekedJumpOffset
+                    peekedMatchOffset = -1
+                    parserState.reader.readOffset = skipTo
+                    switch parserState.reader.bytes._loadByteUnchecked(skipTo) {
+                    case ._quote: foundQuote = true
+                    case ._closebrace: foundCloseBrace = true
+                    default: foundQuote = false
+                    }
+                    continue
+                }
+                parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
+                
+                let keyStart = parserState.reader.readOffset
+                let key = try parserState.decodeStringValueDecoding()
+                let rawKeyEnd = parserState.reader.readOffset &- 1
+                
+                let colon = try parserState.consumeWhitespaceAndPeekDecoding()
+                if _slowPath(colon != ._colon) {
+                    try parserState._throwUnexpectedCharacter(context: "in between object key and value", ascii: colon)
+                }
+                parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
+                
+                // Update coding path with the key
+                let keyBuf = parserState.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
+                parserState.currentTopCodingPathNode.pointee.setDictionaryKey(keyBuf)
+                
+                let preValueOffset = self.parserState.reader.readOffset
+                valueDecoder.state.copyRelevantState(from: self.parserState)
+                let stopped = try closure(key, &valueDecoder)
+                if valueDecoder.state.reader.readOffset == preValueOffset {
+                    try valueDecoder.state.skipValue()
+                }
+                self.parserState.copyRelevantState(from: valueDecoder.state)
+                
+                // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
+                let next = try parserState.consumeWhitespaceAndPeekDecoding()
+                switch next {
+                case ._comma:
+                    parserState.reader.moveReaderIndex(forwardBy: 1) // consume comma (which *could* be a trailing comma)
+                    
+                    switch try parserState.consumeWhitespaceAndPeekDecoding() {
+                    case ._quote: foundQuote = true
+                    case ._closebrace: foundCloseBrace = true
+                    // Anything else after a comma is not a key; previously `foundQuote`
+                    // stayed true from the prior key and the stray byte was consumed as
+                    // an open quote (e.g. `{"a":1,x":2}` was accepted).
+                    default: foundQuote = false
+                    }
+                case ._closebrace:
+                    foundCloseBrace = true
+                default:
+                    try parserState._throwUnexpectedCharacter(context: "in object", ascii: next)
                 }
                 
-                // A single decoder value that will be reused for each individual sub-value.
-                var valueDecoder = JSONParserDecoder(state: self.parserState)
-                var foundQuote = nextChar == ._quote
-                var foundCloseBrace = false
-                while !foundCloseBrace {
-                    guard foundQuote else {
-                        guard let byte = parserState.reader.peek() else {
-                            throw .json(JSONError.unexpectedEndOfFile)
-                        }
-                        throw .json(JSONError.unexpectedCharacter(context: "at beginning of object key", ascii: byte, location: parserState.reader.sourceLocation))
-                    }
-                    if _slowPath(parserState.reader.readOffset == peekedMatchOffset) {
-                        let skipTo = peekedJumpOffset
-                        peekedMatchOffset = -1
-                        parserState.reader.readOffset = skipTo
-                        switch parserState.reader.bytes._loadByteUnchecked(skipTo) {
-                        case ._quote: foundQuote = true
-                        case ._closebrace: foundCloseBrace = true
-                        default: foundQuote = false
-                        }
-                        continue
-                    }
-                    parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
-                    
-                    let keyStart = parserState.reader.readOffset
-                    let key: String
-                    do {
-                        let parsed = try parserState.reader.parsedStringContentAndTrailingQuote()
-                        switch parsed {
-                        case .span(let span):
-                            key = String(copying: span)
-                        case .string(let str, _):
-                            key = str
-                        }
-                    }
-                    let rawKeyEnd = parserState.reader.readOffset &- 1
-                    
-                    let colon = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                    try parserState.reader.expectObjectKeyValueColon(colon) ^^ .jsonError
-                    parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
-                    
-                    // Update coding path with the key
-                    let keyBuf = parserState.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
-                    parserState.currentTopCodingPathNode.pointee.setDictionaryKey(keyBuf)
-                    
-                    let preValueOffset = self.parserState.reader.readOffset
-                    valueDecoder.state.copyRelevantState(from: self.parserState)
-                    let stopped = try closure(key, &valueDecoder) ^^ .decodingError
-                    if valueDecoder.state.reader.readOffset == preValueOffset {
-                        try valueDecoder.state.skipValue() ^^ .decodingError
-                    }
-                    self.parserState.copyRelevantState(from: valueDecoder.state)
-                    
-                    // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
-                    let next = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                    switch next {
-                    case ._comma:
-                        parserState.reader.moveReaderIndex(forwardBy: 1) // consume comma (which *could* be a trailing comma)
-                        
-                        switch try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError {
-                        case ._quote: foundQuote = true
-                        case ._closebrace: foundCloseBrace = true
-                        // Anything else after a comma is not a key; previously `foundQuote`
-                        // stayed true from the prior key and the stray byte was consumed as
-                        // an open quote (e.g. `{"a":1,x":2}` was accepted).
-                        default: foundQuote = false
-                        }
-                    case ._closebrace:
-                        foundCloseBrace = true
-                    default:
-                        throw .json(JSONError.unexpectedCharacter(context: "in object", ascii: next, location: parserState.reader.sourceLocation))
-                    }
-                    
-                    // If stopped, exit loop by returning early, before potentially consuming a close brace. Parser should be queued up to the next quote or the close brace.
-                    if stopped { return }
-                }
-            } catch {
-                switch error {
-                case .json(let error):
-                    throw error.at(self.codingPath)
-                case .decoding(let error):
-                    throw error
-                }
+                // If stopped, exit loop by returning early, before potentially consuming a close brace. Parser should be queued up to the next quote or the close brace.
+                if stopped { return }
             }
         }
         
@@ -569,130 +535,120 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             let savedOffset = parserState.reader.readOffset
             self.peekedKeyAndLeading = -1
             self.peekedMatchOffset = -1
-            do throws(_JSONDecodingError) {
-                var nextChar = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                if nextChar == ._closebrace {
-                    parserState.reader.readOffset = savedOffset
-                    return nil
+            defer { self.parserState.reader.readOffset = savedOffset }
+
+            var nextChar = try parserState.consumeWhitespaceAndPeekDecoding()
+            if nextChar == ._closebrace {
+                return nil
+            }
+
+            var valueDecoder = JSONParserDecoder(state: self.parserState)
+            var isFirstField = true
+            while true {
+                if _slowPath(nextChar != ._quote) {
+                    try parserState._throwUnexpectedCharacter(context: "at beginning of object key", ascii: nextChar)
                 }
+                let keyOpenQuoteOffset = parserState.reader.readOffset
+                parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
 
-                var valueDecoder = JSONParserDecoder(state: self.parserState)
-                var isFirstField = true
-                while true {
-                    _ = try parserState.reader.expectBeginningOfObjectKey(nextChar) ^^ .jsonError
-                    let keyOpenQuoteOffset = parserState.reader.readOffset
-                    parserState.reader.moveReaderIndex(forwardBy: 1) // consume open quote
-
-                    let keyStart = parserState.reader.readOffset
-                    var matched = false
-                    if _fastPath(key.hasPointerRepresentation) {
-                        let keyLen = key.utf8CodeUnitCount
-                        if keyLen == 0 {
-                            if parserState.reader.peek() == ._quote {
-                                parserState.reader.moveReaderIndex(forwardBy: 1)
-                                matched = true
-                            }
-                        } else if parserState.reader.peek() == key.utf8Start[0],
-                                  try (parserState.reader.matchExpectedString(key) ^^ .jsonError),
-                                  parserState.reader.peek() == ._quote
-                        {
-                            parserState.reader.moveReaderIndex(forwardBy: 1) // consume close quote
+                let keyStart = parserState.reader.readOffset
+                var matched = false
+                if _fastPath(key.hasPointerRepresentation) {
+                    let keyLen = key.utf8CodeUnitCount
+                    if keyLen == 0 {
+                        if parserState.reader.peek() == ._quote {
+                            parserState.reader.moveReaderIndex(forwardBy: 1)
                             matched = true
                         }
-                        if !matched {
+                    } else if parserState.reader.peek() == key.utf8Start[0],
+                              try parserState.matchExpectedStringDecoding(key),
+                              parserState.reader.peek() == ._quote
+                    {
+                        parserState.reader.moveReaderIndex(forwardBy: 1) // consume close quote
+                        matched = true
+                    }
+                    if !matched {
+                        parserState.reader.readOffset = keyStart
+                        let stopByte = try parserState._skipUTF8StringTillQuoteOrBackslashDecoding()
+                        if _fastPath(stopByte == ._quote) {
+                            parserState.reader.moveReaderIndex(forwardBy: 1) // consume close quote
+                        } else {
+                            // Rare escaped key (e.g. "\u0024type"): decode and compare.
                             parserState.reader.readOffset = keyStart
-                            let stopByte = try parserState.reader.skipUTF8StringTillQuoteOrBackslash() ^^ .jsonError
-                            if _fastPath(stopByte == ._quote) {
-                                parserState.reader.moveReaderIndex(forwardBy: 1) // consume close quote
-                            } else {
-                                // Rare escaped key (e.g. "\u0024type"): decode and compare.
-                                parserState.reader.readOffset = keyStart
-                                let parsed = try parserState.reader.parsedStringContentAndTrailingQuote()
-                                switch parsed {
-                                case .span(let span):
-                                    matched = span.span.withUnsafeBufferPointer { buff in
-                                        guard buff.count == keyLen else { return false }
-                                        guard let base = buff.baseAddress else { return keyLen == 0 }
-                                        return DecodingFieldUTF8SpanRawByteEquivalanceComparator._rawBytesEqual(key.utf8Start, base, count: keyLen)
-                                    }
-                                case .string(let s, _):
-                                    matched = (s == key.description)
+                            let parsed = try parserState.parsedStringContentAndTrailingQuoteDecoding()
+                            switch parsed {
+                            case .span(let span):
+                                matched = span.span.withUnsafeBufferPointer { buff in
+                                    guard buff.count == keyLen else { return false }
+                                    guard let base = buff.baseAddress else { return keyLen == 0 }
+                                    return DecodingFieldUTF8SpanRawByteEquivalanceComparator._rawBytesEqual(key.utf8Start, base, count: keyLen)
                                 }
+                            case .string(let s, _):
+                                matched = (s == key.description)
                             }
                         }
-                    } else {
-                        let parsed = try parserState.reader.parsedStringContentAndTrailingQuote()
-                        switch parsed {
-                        case .span(let span):
-                            matched = key.withUTF8SpanForCodable { keySpan in
-                                DecodingFieldUTF8SpanRawByteEquivalanceComparator(span).matchesSpan(keySpan)
-                            }
-                        case .string(let s, _):
-                            matched = (s == key.description)
-                        }
                     }
-                    let rawKeyEnd = parserState.reader.readOffset &- 1
-
-                    let colon = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                    try parserState.reader.expectObjectKeyValueColon(colon) ^^ .jsonError
-                    parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
-
-                    if matched {
-                        let postColonOffset = parserState.reader.readOffset
-                        let keyBuf = parserState.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
-                        let savedNode = parserState.currentTopCodingPathNode.pointee
-                        parserState.currentTopCodingPathNode.pointee.setDictionaryKey(keyBuf)
-                        valueDecoder.state.copyRelevantState(from: self.parserState)
-                        _ = try? valueDecoder.state.reader.consumeWhitespaceAndPeek()
-                        let firstValueByteOffset = valueDecoder.state.reader.readOffset
-                        let result: T
-                        do throws(CodingError.Decoding) {
-                            result = try valueDecoderClosure(&valueDecoder)
-                        } catch {
-                            let errWithPath = error.addingIfNecessary(codingPath: self.codingPath)
-                            self.parserState.currentTopCodingPathNode.pointee = savedNode
-                            throw .decoding(errWithPath)
+                } else {
+                    let parsed = try parserState.parsedStringContentAndTrailingQuoteDecoding()
+                    switch parsed {
+                    case .span(let span):
+                        matched = key.withUTF8SpanForCodable { keySpan in
+                            DecodingFieldUTF8SpanRawByteEquivalanceComparator(span).matchesSpan(keySpan)
                         }
-                        self.parserState.currentTopCodingPathNode.pointee = savedNode
-
-                        let valueEnd = valueDecoder.state.reader.readOffset
-                        if _fastPath(valueEnd > firstValueByteOffset && postColonOffset <= JSONParserDecoder._peekOffsetMask) {
-                            self.peekedKeyAndLeading = keyOpenQuoteOffset | (isFirstField ? JSONParserDecoder._peekFlagIsLeading : 0)
-                            self.peekedMatchOffset = postColonOffset | JSONParserDecoder._peekFlagMode1ValueSkip
-                            self.peekedJumpOffset = valueEnd
-                        }
-
-                        self.parserState.reader.readOffset = savedOffset
-                        return result
-                    }
-
-                    isFirstField = false
-                    let remainingDepth = max(0, JSONParserDecoder.maximumRecursionDepth - self.parserState.depth)
-                    try parserState.reader.fastSkipValue(maxDepth: remainingDepth) ^^ .jsonError
-
-                    let sep = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                    switch sep {
-                    case ._comma:
-                        parserState.reader.moveReaderIndex(forwardBy: 1)
-                        nextChar = try parserState.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                        if nextChar == ._closebrace {
-                            self.parserState.reader.readOffset = savedOffset
-                            return nil
-                        }
-                    case ._closebrace:
-                        self.parserState.reader.readOffset = savedOffset
-                        return nil
-                    default:
-                        throw .json(JSONError.unexpectedCharacter(context: "in object during peekField", ascii: sep, location: parserState.reader.sourceLocation))
+                    case .string(let s, _):
+                        matched = (s == key.description)
                     }
                 }
-            } catch {
-                self.parserState.reader.readOffset = savedOffset
-                switch error {
-                case .json(let error):
-                    throw error.at(self.codingPath)
-                case .decoding(let error):
-                    throw error
+                let rawKeyEnd = parserState.reader.readOffset &- 1
+
+                let colon = try parserState.consumeWhitespaceAndPeekDecoding()
+                if _slowPath(colon != ._colon) {
+                    try parserState._throwUnexpectedCharacter(context: "in between object key and value", ascii: colon)
+                }
+                parserState.reader.moveReaderIndex(forwardBy: 1) // consume colon
+
+                if matched {
+                    let postColonOffset = parserState.reader.readOffset
+                    let keyBuf = parserState.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
+                    let savedNode = parserState.currentTopCodingPathNode.pointee
+                    parserState.currentTopCodingPathNode.pointee.setDictionaryKey(keyBuf)
+                    defer { self.parserState.currentTopCodingPathNode.pointee = savedNode }
+                    valueDecoder.state.copyRelevantState(from: self.parserState)
+                    _ = try? valueDecoder.state.reader.consumeWhitespaceAndPeek()
+                    let firstValueByteOffset = valueDecoder.state.reader.readOffset
+                    let result: T
+                    do throws(CodingError.Decoding) {
+                        result = try valueDecoderClosure(&valueDecoder)
+                    } catch {
+                        try self.parserState._rethrowWithCodingPath(error)
+                    }
+
+                    let valueEnd = valueDecoder.state.reader.readOffset
+                    if _fastPath(valueEnd > firstValueByteOffset && postColonOffset <= JSONParserDecoder._peekOffsetMask) {
+                        self.peekedKeyAndLeading = keyOpenQuoteOffset | (isFirstField ? JSONParserDecoder._peekFlagIsLeading : 0)
+                        self.peekedMatchOffset = postColonOffset | JSONParserDecoder._peekFlagMode1ValueSkip
+                        self.peekedJumpOffset = valueEnd
+                    }
+
+                    return result
+                }
+
+                isFirstField = false
+                let remainingDepth = max(0, JSONParserDecoder.maximumRecursionDepth - self.parserState.depth)
+                try parserState._fastSkipValueDecoding(maxDepth: remainingDepth)
+
+                let sep = try parserState.consumeWhitespaceAndPeekDecoding()
+                switch sep {
+                case ._comma:
+                    parserState.reader.moveReaderIndex(forwardBy: 1)
+                    nextChar = try parserState.consumeWhitespaceAndPeekDecoding()
+                    if nextChar == ._closebrace {
+                        return nil
+                    }
+                case ._closebrace:
+                    return nil
+                default:
+                    try parserState._throwUnexpectedCharacter(context: "in object during peekField", ascii: sep)
                 }
             }
         }
@@ -724,6 +680,13 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             self.string = string
         }
         
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        internal static func _decodeEscaped<T: DecodingField>(_: T.Type, string: String) throws(CodingError.Decoding) -> T {
+            return try T.field(for: string)
+        }
+
         @_alwaysEmitIntoClient
         @inlinable
         public func decode<T: DecodingField>(_: T.Type) throws(CodingError.Decoding) -> T {
@@ -731,7 +694,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             case .span(let span):
                 return try T.field(for: span)
             case .string(let string, _):
-                return try T.field(for: string)
+                return try Self._decodeEscaped(T.self, string: string)
             }
         }
         
@@ -767,19 +730,19 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         
         @inlinable
         @_lifetime(copy parserState)
-        init(parserState: ParserState, midContainer: Bool) throws(JSONError) {
+        init(parserState: ParserState, midContainer: Bool) throws(CodingError.Decoding) {
             self.innerParser = .init(state: parserState)
             
             if !midContainer {
                 // Check depth limit before creating container
-                guard parserState.depth < JSONParserDecoder.maximumRecursionDepth else {
-                    throw JSONError.tooManyNestedArraysOrDictionaries()
+                if _slowPath(self.innerParser.state.depth >= JSONParserDecoder.maximumRecursionDepth) {
+                    try self.innerParser.state._throwTooManyNestedContainers()
                 }
                 
                 self.innerParser.state.depth += 1
-                try innerParser.parseArrayBeginning()
+                try innerParser.parseArrayBeginningDecoding()
             }
-            hasNext = try innerParser.prepareForArrayElement(first: true, consumingCloseBracket: false)
+            hasNext = try innerParser.prepareForArrayElementDecoding(first: true, consumingCloseBracket: false)
         }
         
         @inlinable
@@ -790,22 +753,13 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         @inlinable
         @_lifetime(self: copy self)
         public mutating func decodeNext<T: ~Copyable>(_ closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T? {
-            do throws(_JSONDecodingError) {
-                guard hasNext else {
-                    return nil
-                }
-                self.innerParser.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
-                let result = try closure(&innerParser) ^^ .decodingError
-                hasNext = try innerParser.prepareForArrayElement(first: false, consumingCloseBracket: false) ^^ .jsonError
-                return result
-            } catch {
-                switch error {
-                case .json(let error):
-                    throw error.at(self.codingPath)
-                case .decoding(let error):
-                    throw error
-                }
+            guard hasNext else {
+                return nil
             }
+            self.innerParser.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+            let result = try closure(&innerParser)
+            hasNext = try innerParser.prepareForArrayElementDecoding(first: false, consumingCloseBracket: false)
+            return result
         }
         
         @inlinable
@@ -813,26 +767,32 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         public mutating func decodeEachElement(_ closure: (inout ElementDecoder) throws(CodingError.Decoding) -> Void) throws(CodingError.Decoding) {
             // noop for empty array
             guard hasNext else { return }
-            do throws(_JSONDecodingError) {
-                repeat {
-                    self.innerParser.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
-                    try closure(&innerParser) ^^ .decodingError
-                } while try self.innerParser.prepareForArrayElement(first: false, consumingCloseBracket: false) ^^ .jsonError
-                hasNext = false
-            } catch {
-                switch error {
-                case .json(let error):
-                    throw error.at(self.codingPath)
-                case .decoding(let error):
-                    throw error
-                }
+            repeat {
+                self.innerParser.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+                try closure(&innerParser)
+            } while try self.innerParser.prepareForArrayElementDecoding(first: false, consumingCloseBracket: false)
+            hasNext = false
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        internal mutating func _drainRemaining() throws(CodingError.Decoding) {
+            while hasNext {
+                self.innerParser.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+                try self.innerParser.state.skipValue()
+                hasNext = try self.innerParser.prepareForArrayElementDecoding(first: false, consumingCloseBracket: false)
             }
         }
         
         @inlinable
+        @inline(__always)
         @_lifetime(self: copy self)
         internal mutating func _finish() throws(CodingError.Decoding) {
-            while let _ = try decodeNext(BlackHoleDecodable.self) { }
+            if _slowPath(hasNext) {
+                try _drainRemaining()
+            }
             self.innerParser.finishArray()
         }
     }
@@ -855,30 +815,18 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
         
-        do throws(_JSONDecodingError) {
-            var decoder: StructDecoder
-            do throws(JSONError) {
-                decoder = try StructDecoder(
-                    parserState: self.state,
-                    midContainer: self.midContainer,
-                    peekedMatchOffset: self.peekedMatchOffset,
-                    peekedJumpOffset: self.peekedJumpOffset
-                )
-            } catch { throw .json(error) }
-            let result = try closure(&decoder) ^^ .decodingError
-            if !midContainer {
-                try decoder._finish() ^^ .decodingError
-            }
-            self.state.copyRelevantState(from: decoder.parserState)
-            return result
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error
-            }
+        var decoder = try StructDecoder(
+            parserState: self.state,
+            midContainer: self.midContainer,
+            peekedMatchOffset: self.peekedMatchOffset,
+            peekedJumpOffset: self.peekedJumpOffset
+        )
+        let result = try closure(&decoder)
+        if !midContainer {
+            try decoder._finish()
         }
+        self.state.copyRelevantState(from: decoder.parserState)
+        return result
     }
     
     @inlinable
@@ -904,23 +852,13 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
         
-        do throws(_JSONDecodingError) {
-            var decoder: ArrayDecoder
-            do throws(JSONError) { decoder = try ArrayDecoder(parserState: self.state, midContainer: self.midContainer) } catch { throw .json(error) }
-            let result = try closure(&decoder) ^^ .decodingError
-            // Elements the closure did not consume are drained and validated by `_finish()`
-            // (covered by DecoderHardeningTests.unconsumedArrayElements).
-            try decoder._finish() ^^ .decodingError
-            self.state.copyRelevantState(from: decoder.innerParser.state)
-            return result
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error
-            }
-        }
+        var decoder = try ArrayDecoder(parserState: self.state, midContainer: self.midContainer)
+        let result = try closure(&decoder)
+        // Elements the closure did not consume are drained and validated by `_finish()`
+        // (covered by DecoderHardeningTests.unconsumedArrayElements).
+        try decoder._finish()
+        self.state.copyRelevantState(from: decoder.innerParser.state)
+        return result
     }
     
     // MARK: - Enum Decoding
@@ -957,119 +895,123 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         state.depth += 1
         defer { state.depth -= 1 }
 
-        do throws(_JSONDecodingError) {
-            // Parse opening brace
-            let openBrace = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-            guard openBrace == ._openbrace else {
-                throw .json(JSONError.unexpectedCharacter(context: "expecting enum object", ascii: openBrace, location: state.reader.sourceLocation))
-            }
-            state.reader.moveReaderIndex(forwardBy: 1)
-
-            // Parse the case name (key)
-            let openQuote = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-            guard openQuote == ._quote else {
-                throw .json(JSONError.unexpectedCharacter(context: "expecting enum case name", ascii: openQuote, location: state.reader.sourceLocation))
-            }
-            state.reader.moveReaderIndex(forwardBy: 1)
-
-            let caseName = try state.reader.parsedStringContentAndTrailingQuote()
-
-            // Update coding path with case name
-            state.currentTopCodingPathNode.pointee.setDictionaryKey(caseName.buffer)
-
-            // Phase 1: decode the case field
-            var fieldDecoder = FieldDecoder(string: caseName)
-            try caseDecoder(&fieldDecoder) ^^ .decodingError
-
-            // Parse colon
-            let colon = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-            guard colon == ._colon else {
-                throw .json(JSONError.unexpectedCharacter(context: "after enum case name", ascii: colon, location: state.reader.sourceLocation))
-            }
-            state.reader.moveReaderIndex(forwardBy: 1)
-
-            // Phase 2: decode associated values via struct decoder
-            var innerDecoder: StructDecoder
-            do throws(JSONError) { innerDecoder = try StructDecoder(parserState: state, midContainer: false) } catch { throw .json(error) }
-            let result = try valueDecoder(&innerDecoder) ^^ .decodingError
-            try innerDecoder._finish() ^^ .decodingError
-
-            state.copyRelevantState(from: innerDecoder.parserState)
-
-            // Parse closing brace of outer object
-            let next = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-            let foundCloseBrace: Bool
-            switch next {
-            case ._comma:
-                state.reader.moveReaderIndex(forwardBy: 1)
-                foundCloseBrace = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError == ._closebrace
-            case ._closebrace:
-                foundCloseBrace = true
-            default:
-                foundCloseBrace = false
-            }
-
-            guard foundCloseBrace else {
-                throw .json(JSONError.unexpectedCharacter(context: "after enum object", ascii: next, location: state.reader.sourceLocation))
-            }
-            state.reader.moveReaderIndex(forwardBy: 1)
-
-            return result
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error
-            }
+        // Parse opening brace
+        let openBrace = try state.consumeWhitespaceAndPeekDecoding()
+        guard openBrace == ._openbrace else {
+            try state._throwUnexpectedCharacter(context: "expecting enum object", ascii: openBrace)
         }
+        state.reader.moveReaderIndex(forwardBy: 1)
+
+        // Parse the case name (key)
+        let openQuote = try state.consumeWhitespaceAndPeekDecoding()
+        guard openQuote == ._quote else {
+            try state._throwUnexpectedCharacter(context: "expecting enum case name", ascii: openQuote)
+        }
+        state.reader.moveReaderIndex(forwardBy: 1)
+
+        let caseName = try state.parsedStringContentAndTrailingQuoteDecoding()
+
+        // Update coding path with case name
+        state.currentTopCodingPathNode.pointee.setDictionaryKey(caseName.buffer)
+
+        // Phase 1: decode the case field
+        var fieldDecoder = FieldDecoder(string: caseName)
+        try caseDecoder(&fieldDecoder)
+
+        // Parse colon
+        let colon = try state.consumeWhitespaceAndPeekDecoding()
+        guard colon == ._colon else {
+            try state._throwUnexpectedCharacter(context: "after enum case name", ascii: colon)
+        }
+        state.reader.moveReaderIndex(forwardBy: 1)
+
+        // Phase 2: decode associated values via struct decoder
+        var innerDecoder = try StructDecoder(parserState: state, midContainer: false)
+        let result = try valueDecoder(&innerDecoder)
+        try innerDecoder._finish()
+
+        state.copyRelevantState(from: innerDecoder.parserState)
+
+        // Parse closing brace of outer object
+        let next = try state.consumeWhitespaceAndPeekDecoding()
+        let foundCloseBrace: Bool
+        switch next {
+        case ._comma:
+            state.reader.moveReaderIndex(forwardBy: 1)
+            foundCloseBrace = try state.consumeWhitespaceAndPeekDecoding() == ._closebrace
+        case ._closebrace:
+            foundCloseBrace = true
+        default:
+            foundCloseBrace = false
+        }
+
+        guard foundCloseBrace else {
+            try state._throwUnexpectedCharacter(context: "after enum object", ascii: next)
+        }
+        state.reader.moveReaderIndex(forwardBy: 1)
+
+        return result
     }
     
     @inlinable
+    @inline(__always)
     @_lifetime(self: copy self)
-    internal mutating func parseDictionaryBeginning() throws(JSONError) {
-        let byte = try state.reader.consumeWhitespaceAndPeek()
-        try state.reader.expectBeginningOfObject(byte)
+    internal mutating func parseDictionaryBeginningDecoding() throws(CodingError.Decoding) {
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        if _slowPath(byte != ._openbrace) {
+            try state._throwUnexpectedCharacter(context: "at beginning of object", ascii: byte)
+        }
         state.reader.moveReaderIndex(forwardBy: 1) // Consume open brace.
     }
     
     @inlinable
+    @inline(__always)
     @_lifetime(self: copy self)
-    internal mutating func prepareForDictKey(first: Bool) throws(JSONError) -> Bool {
-        let byte = try state.reader.consumeWhitespaceAndPeek()
+    internal mutating func prepareForDictKeyDecoding(first: Bool) throws(CodingError.Decoding) -> Bool {
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
         switch (first, byte) {
         case (_, ._closebrace):
             state.reader.moveReaderIndex(forwardBy: 1) // Consume close brace.
             return false
         case (false, ._comma):
             state.reader.moveReaderIndex(forwardBy: 1) // Consume comma.
-            let nextChar = try state.reader.consumeWhitespaceAndPeek()
-            if try state.reader.expectBeginningOfObjectKey(nextChar, orEndOfObjectAfterTrailingQuote: true) == false {
+            let nextChar = try state.consumeWhitespaceAndPeekDecoding()
+            if nextChar == ._closebrace {
                 state.reader.moveReaderIndex(forwardBy: 1) // Consume close brace.
                 return false
+            }
+            if _slowPath(nextChar != ._quote) {
+                try state._throwUnexpectedCharacter(context: "at beginning of object key", ascii: nextChar)
             }
             fallthrough // to quote
         case (true, ._quote):
             state.reader.moveReaderIndex(forwardBy: 1) // Consume quote.
             return true
         default:
-            throw .unexpectedCharacter(context: "in object", ascii: byte, location: state.reader.sourceLocation)
+            try state._throwUnexpectedCharacter(context: "in object", ascii: byte)
         }
     }
     
     @inlinable
+    @inline(__always)
     @_lifetime(self: copy self)
-    internal mutating func prepareForDictValue() throws(JSONError) {
-        let colon = try state.reader.consumeWhitespaceAndPeek()
-        try state.reader.expectObjectKeyValueColon(colon)
+    internal mutating func prepareForDictValueDecoding() throws(CodingError.Decoding) {
+        let colon = try state.consumeWhitespaceAndPeekDecoding()
+        if _slowPath(colon != ._colon) {
+            try state._throwUnexpectedCharacter(context: "in between object key and value", ascii: colon)
+        }
         state.reader.moveReaderIndex(forwardBy: 1) // consume colon
     }
-    
+
     @inlinable
+    @inline(__always)
     @_lifetime(self: copy self)
-    public mutating func decode<Key: CodingStringKeyRepresentable, Value: JSONDecodable>(_: [Key:Value].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Key:Value] {
-        guard state.depth < Self.maximumRecursionDepth else {
-            throw JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation).at(self.codingPath)
+    internal mutating func _decodeDictionary<Key: CodingStringKeyRepresentable, Value>(
+        sizeHint: Int,
+        decodeValue: (inout JSONParserDecoder) throws(CodingError.Decoding) -> Value
+    ) throws(CodingError.Decoding) -> [Key: Value] {
+        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
         defer { state.depth -= 1 }
@@ -1087,62 +1029,69 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
 
-        do throws(_JSONDecodingError) {
-            try parseDictionaryBeginning() ^^ .jsonError
-            
-            guard try prepareForDictKey(first: true) ^^ .jsonError else {
-                return [:]
-            }
-            
-            var result = [Key:Value]()
-            if sizeHint > 0 {
-                result.reserveCapacity(sizeHint)
-            }
-            
+        try parseDictionaryBeginningDecoding()
+        
+        guard try prepareForDictKeyDecoding(first: true) else {
+            return [:]
+        }
+        
+        var result = [Key: Value]()
+        if sizeHint > 0 {
+            result.reserveCapacity(sizeHint)
+        }
+        
+        do throws(CodingError.Decoding) {
             repeat {
                 let keyStart = state.reader.readOffset
-                let parsed = try state.reader.parsedStringContentAndTrailingQuote()
+                let parsed = try state.parsedStringContentAndTrailingQuoteDecoding()
                 let rawKeyEnd = state.reader.readOffset &- 1
                 let rawKeyBuf = state.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
                 state.currentTopCodingPathNode.pointee.setDictionaryKey(rawKeyBuf)
-                let key = switch parsed {
+                let key: Key = switch parsed {
                 case .span(let span):
-                    try Key.codingStringKeyVisitor.visitUTF8Bytes(span) ^^ .decodingError
+                    try Key.codingStringKeyVisitor.visitUTF8Bytes(span)
                 case .string(let string, _):
-                    try Key.codingStringKeyVisitor.visitString(string) ^^ .decodingError
+                    try Key.codingStringKeyVisitor.visitString(string)
                 }
-                try prepareForDictValue() ^^ .jsonError
-                let value = try self.decode(Value.self) ^^ .decodingError
+                try prepareForDictValueDecoding()
+                let value = try decodeValue(&self)
                 // Fork policy (vs. upstream d8815e97 last-wins `result[key] = value`):
                 // keep the first occurrence after decoding/validating duplicate values.
                 if result.index(forKey: key) == nil {
                     result[key] = value
                 }
-            } while try prepareForDictKey(first: false) ^^ .jsonError
-            
-            return result
+            } while try prepareForDictKeyDecoding(first: false)
         } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error.addingIfNecessary(codingPath: self.codingPath)
-            }
+            try state._rethrowWithCodingPath(error)
+        }
+        
+        return result
+    }
+    
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func decode<Key: CodingStringKeyRepresentable, Value: JSONDecodable>(_: [Key:Value].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Key:Value] {
+        try _decodeDictionary(sizeHint: sizeHint) { decoder throws(CodingError.Decoding) in
+            try decoder.decode(Value.self)
         }
     }
     
     @inlinable
+    @inline(__always)
     @_lifetime(self: copy self)
-    internal mutating func parseArrayBeginning() throws(JSONError) {
-        let byte = try state.reader.consumeWhitespaceAndPeek()
-        try state.reader.expectBeginningOfArray(byte)
+    internal mutating func parseArrayBeginningDecoding() throws(CodingError.Decoding) {
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        if _slowPath(byte != ._openbracket) {
+            try state._throwUnexpectedCharacter(context: "at beginning of array", ascii: byte)
+        }
         state.reader.moveReaderIndex(forwardBy: 1) // Consume open bracket.
     }
     
     @inlinable
+    @inline(__always)
     @_lifetime(self: copy self)
-    internal mutating func prepareForArrayElement(first: Bool, consumingCloseBracket: Bool = true) throws(JSONError) -> Bool {
-        let byte = try state.reader.consumeWhitespaceAndPeek()
+    internal mutating func prepareForArrayElementDecoding(first: Bool, consumingCloseBracket: Bool = true) throws(CodingError.Decoding) -> Bool {
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
         switch (first, byte) {
         case (_, ._closebracket):
             if consumingCloseBracket {
@@ -1151,7 +1100,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             return false
         case (false, ._comma):
             state.reader.moveReaderIndex(forwardBy: 1) // Consume comma
-            if try state.reader.consumeWhitespaceAndPeek() == ._closebracket {
+            if try state.consumeWhitespaceAndPeekDecoding() == ._closebracket {
                 if consumingCloseBracket {
                     state.reader.moveReaderIndex(forwardBy: 1) // Consume close bracket
                 }
@@ -1161,7 +1110,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         case (true, _):
             return true
         default:
-            throw .unexpectedCharacter(context: "in array", ascii: byte, location: state.reader.sourceLocation)
+            try state._throwUnexpectedCharacter(context: "in array", ascii: byte)
         }
     }
     
@@ -1172,12 +1121,16 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         state.reader.moveReaderIndex(forwardBy: 1) // Consume close bracket
         state.depth -= 1
     }
-    
+
     @inlinable
+    @inline(__always)
     @_lifetime(self: copy self)
-    public mutating func decode<Element: JSONDecodable>(_: [Element].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Element] {
-        guard state.depth < Self.maximumRecursionDepth else {
-            throw JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation).at(self.codingPath)
+    internal mutating func _decodeArray<Element>(
+        sizeHint: Int,
+        decodeElement: (inout JSONParserDecoder) throws(CodingError.Decoding) -> Element
+    ) throws(CodingError.Decoding) -> [Element] {
+        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
         defer { state.depth -= 1 }
@@ -1195,97 +1148,51 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
         }
 
-        do throws(_JSONDecodingError) {
-            try parseArrayBeginning() ^^ .jsonError
-            
-            guard try prepareForArrayElement(first: true) ^^ .jsonError else {
-                return []
-            }
-            
-            var result = [Element]()
-            if sizeHint > 0 {
-                result.reserveCapacity(sizeHint)
-            }
-            
+        try parseArrayBeginningDecoding()
+        
+        guard try prepareForArrayElementDecoding(first: true) else {
+            return []
+        }
+        
+        var result = [Element]()
+        if sizeHint > 0 {
+            result.reserveCapacity(sizeHint)
+        }
+        
+        do throws(CodingError.Decoding) {
             repeat {
                 state.currentTopCodingPathNode.pointee.incrementArrayIndex()
-                
-                let value = try self.decode(Element.self) ^^ .decodingError
+                let value = try decodeElement(&self)
                 result.append(value)
-            } while try prepareForArrayElement(first: false) ^^ .jsonError
-            
-            return result
+            } while try prepareForArrayElementDecoding(first: false)
         } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error.addingIfNecessary(codingPath: self.codingPath)
-            }
+            try state._rethrowWithCodingPath(error)
+        }
+        
+        return result
+    }
+    
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func decode<Element: JSONDecodable>(_: [Element].Type, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Element] {
+        try _decodeArray(sizeHint: sizeHint) { decoder throws(CodingError.Decoding) in
+            try decoder.decode(Element.self)
         }
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode<Element: JSONDecodableWithContext>(_: [Element].Type, context: inout Element.JSONDecodingContext, sizeHint: Int = 0) throws(CodingError.Decoding) -> [Element] {
-        guard state.depth < Self.maximumRecursionDepth else {
-            throw JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation).at(self.codingPath)
-        }
-        state.depth += 1
-        defer { state.depth -= 1 }
-
-        var arrayNode: InlineArray = [
-            CodingPathNode.array(-1, parent: state.currentTopCodingPathNode)
-        ]
-        var nodeSpan = arrayNode.mutableSpan
-        state.currentTopCodingPathNode = nodeSpan.withUnsafeMutableBufferPointer {
-            $0.baseAddress!
-        }
-        defer {
-            withExtendedLifetime(nodeSpan) {
-                state.currentTopCodingPathNode.unwindToParent()
-            }
-        }
-
-        do throws(_JSONDecodingError) {
-            try parseArrayBeginning() ^^ .jsonError
-            
-            guard try prepareForArrayElement(first: true) ^^ .jsonError else {
-                return []
-            }
-            
-            var result = [Element]()
-            if sizeHint > 0 {
-                result.reserveCapacity(sizeHint)
-            }
-            
-            repeat {
-                state.currentTopCodingPathNode.pointee.incrementArrayIndex()
-                
-                let value = try Element.decode(from: &self, context: &context) ^^ .decodingError
-                result.append(value)
-            } while try prepareForArrayElement(first: false) ^^ .jsonError
-            
-            return result
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error.addingIfNecessary(codingPath: self.codingPath)
-            }
+        try _decodeArray(sizeHint: sizeHint) { decoder throws(CodingError.Decoding) in
+            try Element.decode(from: &decoder, context: &context)
         }
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func _finishDecode() throws(CodingError.Decoding) {
-        do throws(JSONError) {
-            if let nonWhitespace = try state.reader.consumeWhitespaceAndPeek(allowingEOF: true) {
-                throw JSONError.unexpectedCharacter(context: "after top-level values", ascii: nonWhitespace, location: state.reader.sourceLocation)
-            }
-        } catch {
-            throw error.at(.init([]))
+        if let nonWhitespace = try state.consumeWhitespaceAndPeekAllowingEOFDecoding() {
+            try state._throwUnexpectedAfterTopLevel(ascii: nonWhitespace)
         }
     }
 }
@@ -1314,22 +1221,11 @@ extension JSONParserDecoder {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_: Bool.Type) throws(CodingError.Decoding) -> Bool {
-        do throws(_JSONDecodingError) {
-            let byte = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-            switch byte {
-            case UInt8(ascii: "f"), UInt8(ascii: "t"):
-                return try state.reader.readBool() ^^ .jsonError
-            default:
-                throw .decoding(state.decodingError(expectedTypeDescription: "boolean"))
-            }
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error
-            }
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        if _fastPath(byte == UInt8(ascii: "t") || byte == UInt8(ascii: "f")) {
+            return try state.readBoolDecoding(firstByte: byte)
         }
+        try state._throwDecodingError(expectedTypeDescription: "boolean")
     }
     
     @inlinable
@@ -1500,78 +1396,32 @@ extension JSONParserDecoder {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_: String.Type) throws(CodingError.Decoding) -> String {
-        do throws(_JSONDecodingError) {
-            let byte = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-            switch byte {
-            case ._quote:
-                state.reader.moveReaderIndex(forwardBy: 1) // consume start quote.
-                let startIndex = state.reader.readOffset
-                let (stopByte, isASCII) = try state.reader.skipUTF8StringTillQuoteOrBackslashOrInvalidCharacterTrackingASCII() ^^ .jsonError
-                if _fastPath(stopByte == ._quote) {
-                    let contentEnd = state.reader.readOffset
-                    state.reader.moveReaderIndex(forwardBy: 1)
-                    let subspan = state.reader.bytes.extracting(unchecked: startIndex..<contentEnd)
-                    if _fastPath(isASCII) {
-                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
-                    }
-                    if state.reader.utf8Validated {
-                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
-                    }
-                    guard let str = String._tryFromUTF8(subspan) else {
-                        throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: state.reader.bytes)))
-                    }
-                    return str
-                }
-                var out = ""
-                do throws(JSONError) {
-                    _ = try state.reader._slowpath_parseStringAfterFirstStop(
-                        startIndex: startIndex,
-                        stopByte: stopByte,
-                        firstChunkIsASCII: isASCII,
-                        output: &out
-                    )
-                } catch {
-                    throw .json(error)
-                }
-                return out
-            default:
-                throw .decoding(state.decodingError(expectedTypeDescription: "string"))
-            }
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error
-            }
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        if _fastPath(byte == ._quote) {
+            state.reader.moveReaderIndex(forwardBy: 1) // consume start quote.
+            return try state.decodeStringValueDecoding()
         }
+        try state._throwDecodingError(expectedTypeDescription: "string")
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decodeString<V: DecodingStringVisitor & ~Copyable & ~Escapable>(_ visitor: borrowing V) throws(CodingError.Decoding) -> V.DecodedValue {
-        do throws(_JSONDecodingError) {
-            let byte = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-            switch byte {
-            case ._quote:
-                state.reader.moveReaderIndex(forwardBy: 1) // consume start quote.
-                let parsed = try state.reader.parsedStringContentAndTrailingQuote()
-                switch parsed {
-                case .span(let span):
-                    return try visitor.visitUTF8Bytes(span) ^^ .decodingError
-                case .string(let string, _):
-                    return try visitor.visitString(string) ^^ .decodingError
-                }
-            default:
-                throw .decoding(state.decodingError(expectedTypeDescription: "string"))
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        guard _fastPath(byte == ._quote) else {
+            try state._throwDecodingError(expectedTypeDescription: "string")
+        }
+        state.reader.moveReaderIndex(forwardBy: 1) // consume start quote.
+        let parsed = try state.parsedStringContentAndTrailingQuoteDecoding()
+        do throws(CodingError.Decoding) {
+            switch parsed {
+            case .span(let span):
+                return try visitor.visitUTF8Bytes(span)
+            case .string(let string, _):
+                return try visitor.visitString(string)
             }
         } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error.addingIfNecessary(codingPath: self.codingPath)
-            }
+            try state._rethrowWithCodingPath(error)
         }
     }
     
@@ -1602,17 +1452,11 @@ extension JSONParserDecoder {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decodeNil() throws(CodingError.Decoding) -> Bool {
-        do {
-            let byte = try state.reader.consumeWhitespaceAndPeek()
-            switch byte {
-            case UInt8(ascii: "n"):
-                return try state.reader.matchExpectedString("null")
-            default:
-                return false
-            }
-        } catch {
-            throw error.at(self.codingPath)
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        if byte == UInt8(ascii: "n") {
+            return try state.matchNullDecoding()
         }
+        return false
     }
     
     @inlinable
@@ -1632,43 +1476,32 @@ extension JSONParserDecoder {
                 try visitor.visit(decoder: &dictDecoder)
             }
         }
-        do throws(_JSONDecodingError) {
-            let byte = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-            let result: V.DecodedValue
-            switch byte {
-            case ._quote:
-                result = try self.decodeString(visitor) ^^ .decodingError
-            case ._openbrace:
-                result = try self.decodeDictionary { dictDecoder throws(CodingError.Decoding) in
-                    try visitor.visit(decoder: &dictDecoder)
-                } ^^ .decodingError
-            case ._openbracket:
-                result = try self.decodeArray { seqDecoder throws(CodingError.Decoding) in
-                    try visitor.visit(decoder: &seqDecoder)
-                } ^^ .decodingError
-            case UInt8(ascii: "f"), UInt8(ascii: "t"):
-                let bool = try state.reader.readBool() ^^ .jsonError
-                result = try visitor.visit(bool) ^^ .decodingError
-            case UInt8(ascii: "n"):
-                try state.reader.readNull() ^^ .jsonError
-                result = try visitor.visitNone() ^^ .decodingError
-            case UInt8(ascii: "-"):
-                result = try state.decodeUnhintedNumber(visitor, isNegative: true) ^^ .decodingError
-            case _asciiNumbers:
-                result = try state.decodeUnhintedNumber(visitor, isNegative: false) ^^ .decodingError
-            default:
-                // Whitespace cannot reach here (consumeWhitespaceAndPeek skips it); any other
-                // byte is not a valid start of a JSON value.
-                throw .json(JSONError.unexpectedCharacter(ascii: byte, location: state.reader.sourceLocation))
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        switch byte {
+        case ._quote:
+            return try self.decodeString(visitor)
+        case ._openbrace:
+            return try self.decodeDictionary { dictDecoder throws(CodingError.Decoding) in
+                try visitor.visit(decoder: &dictDecoder)
             }
-            return result
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error
+        case ._openbracket:
+            return try self.decodeArray { seqDecoder throws(CodingError.Decoding) in
+                try visitor.visit(decoder: &seqDecoder)
             }
+        case UInt8(ascii: "f"), UInt8(ascii: "t"):
+            let bool = try state.readBoolDecoding(firstByte: byte)
+            return try visitor.visit(bool)
+        case UInt8(ascii: "n"):
+            try state.readNullDecoding()
+            return try visitor.visitNone()
+        case UInt8(ascii: "-"):
+            return try state.decodeUnhintedNumber(visitor, isNegative: true)
+        case _asciiNumbers:
+            return try state.decodeUnhintedNumber(visitor, isNegative: false)
+        default:
+            // Whitespace cannot reach here (consumeWhitespaceAndPeek skips it); any other
+            // byte is not a valid start of a JSON value.
+            try state._throwUnexpectedCharacterNoContext(ascii: byte)
         }
     }
     
@@ -1681,58 +1514,57 @@ extension JSONParserDecoder {
         }
         return try decodeAny(JSONElementVisitor())
     }
+
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    internal func _assembleMidContainerRawBytes(from beforeStart: Int, to closeBraceOffset: Int) -> [UInt8] {
+        let innerSpan = self.state.reader.bytes.extracting(unchecked: beforeStart..<(closeBraceOffset &+ 1))
+        var assembled = [UInt8]()
+        assembled.reserveCapacity(innerSpan.byteCount &+ 1)
+        assembled.append(._openbrace)
+        innerSpan.withUnsafeBytes { buf in
+            assembled.append(contentsOf: buf)
+        }
+        return assembled
+    }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func withRawJSONBytes<T: ~Copyable>(
         _ body: (Span<UInt8>) throws(CodingError.Decoding) -> T
     ) throws(CodingError.Decoding) -> T {
-        do throws(_JSONDecodingError) {
-            if midContainer {
-                let remainingDepth = max(1, Self.maximumRecursionDepth - self.state.depth + 1)
-                let beforeStart = self.state.reader.readOffset
-                _ = try self.state.reader.validateAndSkipRestOfObjectLeavingCloseBrace(
-                    maxDepth: remainingDepth,
-                    allowTrailingCommas: false
-                ) ^^ .jsonError
-                let closeBraceOffset = self.state.reader.readOffset
-                if beforeStart > 0 && self.state.reader.bytes._loadByteUnchecked(beforeStart &- 1) == ._openbrace {
-                    let start = beforeStart &- 1
-                    let rawSpan = self.state.reader.bytes.extracting(unchecked: start..<(closeBraceOffset &+ 1))
-                    let byteSpan = Span<UInt8>(_bytes: rawSpan)
-                    return try body(byteSpan) ^^ .decodingError
-                } else {
-                    // Fallback if fields were already partially consumed before `withWrappingDecoder`:
-                    // synthesize `{` + remaining object bytes + `}` while leaving readOffset AT `}`.
-                    let innerSpan = self.state.reader.bytes.extracting(unchecked: beforeStart..<(closeBraceOffset &+ 1))
-                    var assembled = [UInt8]()
-                    assembled.reserveCapacity(innerSpan.byteCount &+ 1)
-                    assembled.append(._openbrace)
-                    innerSpan.withUnsafeBytes { buf in
-                        assembled.append(contentsOf: buf)
-                    }
-                    return try body(assembled.span) ^^ .decodingError
-                }
-            } else {
-                let remainingDepth = max(0, Self.maximumRecursionDepth - self.state.depth)
-                _ = try self.state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-                let start = self.state.reader.readOffset
-                _ = try self.state.reader.validateAndSkipValue(
-                    maxDepth: remainingDepth,
-                    allowTrailingCommas: false
-                ) ^^ .jsonError
-                let end = self.state.reader.readOffset
-                let rawSpan = self.state.reader.bytes.extracting(unchecked: start..<end)
+        if midContainer {
+            let remainingDepth = max(1, Self.maximumRecursionDepth - self.state.depth + 1)
+            let beforeStart = self.state.reader.readOffset
+            try self.state._validateAndSkipRestOfObjectLeavingCloseBraceDecoding(
+                maxDepth: remainingDepth,
+                allowTrailingCommas: false
+            )
+            let closeBraceOffset = self.state.reader.readOffset
+            if beforeStart > 0 && self.state.reader.bytes._loadByteUnchecked(beforeStart &- 1) == ._openbrace {
+                let start = beforeStart &- 1
+                let rawSpan = self.state.reader.bytes.extracting(unchecked: start..<(closeBraceOffset &+ 1))
                 let byteSpan = Span<UInt8>(_bytes: rawSpan)
-                return try body(byteSpan) ^^ .decodingError
+                return try body(byteSpan)
+            } else {
+                // Fallback if fields were already partially consumed before `withWrappingDecoder`:
+                // synthesize `{` + remaining object bytes + `}` while leaving readOffset AT `}`.
+                let assembled = _assembleMidContainerRawBytes(from: beforeStart, to: closeBraceOffset)
+                return try body(assembled.span)
             }
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error
-            }
+        } else {
+            let remainingDepth = max(0, Self.maximumRecursionDepth - self.state.depth)
+            _ = try self.state.consumeWhitespaceAndPeekDecoding()
+            let start = self.state.reader.readOffset
+            try self.state._validateAndSkipValueDecoding(
+                maxDepth: remainingDepth,
+                allowTrailingCommas: false
+            )
+            let end = self.state.reader.readOffset
+            let rawSpan = self.state.reader.bytes.extracting(unchecked: start..<end)
+            let byteSpan = Span<UInt8>(_bytes: rawSpan)
+            return try body(byteSpan)
         }
     }
 
@@ -1914,6 +1746,7 @@ extension JSONParserDecoder {
             }
         }
         
+        @_optimize(size)
         var pathComponents: [CodingPath.Component] {
             switch self {
             case .root: return []
@@ -1932,6 +1765,7 @@ extension JSONParserDecoder {
             }
         }
 
+        @_optimize(size)
         static func decodedDictionaryKey(_ buffer: UnsafeRawBufferPointer) -> String {
             guard buffer.contains(._backslash) else {
                 return String(decoding: buffer, as: UTF8.self)
@@ -1983,118 +1817,16 @@ extension JSONParserDecoder: CommonDecoder {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode<Key: CodingStringKeyRepresentable, Value: CommonDecodable>(_: [Key:Value].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Key:Value] {
-        guard state.depth < Self.maximumRecursionDepth else {
-            throw JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation).at(self.codingPath)
-        }
-        state.depth += 1
-        defer { state.depth -= 1 }
-
-        var dictionaryNode: InlineArray = [
-            CodingPathNode.newDictionaryNode(withParent: state.currentTopCodingPathNode)
-        ]
-        var nodeSpan = dictionaryNode.mutableSpan
-        state.currentTopCodingPathNode = nodeSpan.withUnsafeMutableBufferPointer {
-            $0.baseAddress!
-        }
-        defer {
-            withExtendedLifetime(nodeSpan) {
-                state.currentTopCodingPathNode.unwindToParent()
-            }
-        }
-
-        do throws(_JSONDecodingError) {
-            try parseDictionaryBeginning() ^^ .jsonError
-            
-            guard try prepareForDictKey(first: true) ^^ .jsonError else {
-                return [:]
-            }
-            
-            var result = [Key:Value]()
-            if sizeHint > 0 {
-                result.reserveCapacity(sizeHint)
-            }
-            
-            repeat {
-                let keyStart = state.reader.readOffset
-                let parsed = try state.reader.parsedStringContentAndTrailingQuote()
-                let rawKeyEnd = state.reader.readOffset &- 1
-                let rawKeyBuf = state.reader.bytes.extracting(unchecked: keyStart..<rawKeyEnd).withUnsafeBytes { $0 }
-                state.currentTopCodingPathNode.pointee.setDictionaryKey(rawKeyBuf)
-                let key = switch parsed {
-                case .span(let span):
-                    try Key.codingStringKeyVisitor.visitUTF8Bytes(span) ^^ .decodingError
-                case .string(let string, _):
-                    try Key.codingStringKeyVisitor.visitString(string) ^^ .decodingError
-                }
-                try prepareForDictValue() ^^ .jsonError
-                let value = try self.decode(Value.self) ^^ .decodingError
-                // Fork policy (vs. upstream d8815e97 last-wins `result[key] = value`):
-                // keep the first occurrence after decoding/validating duplicate values.
-                if result.index(forKey: key) == nil {
-                    result[key] = value
-                }
-            } while try prepareForDictKey(first: false) ^^ .jsonError
-            
-            return result
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error.addingIfNecessary(codingPath: self.codingPath)
-            }
+        try _decodeDictionary(sizeHint: sizeHint) { decoder throws(CodingError.Decoding) in
+            try decoder.decode(Value.self)
         }
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode<Element: CommonDecodable>(_: [Element].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Element] {
-        guard state.depth < Self.maximumRecursionDepth else {
-            throw JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation).at(self.codingPath)
-        }
-        state.depth += 1
-        defer { state.depth -= 1 }
-
-        var arrayNode: InlineArray = [
-            CodingPathNode.array(-1, parent: state.currentTopCodingPathNode)
-        ]
-        var nodeSpan = arrayNode.mutableSpan
-        state.currentTopCodingPathNode = nodeSpan.withUnsafeMutableBufferPointer {
-            $0.baseAddress!
-        }
-        defer {
-            withExtendedLifetime(nodeSpan) {
-                state.currentTopCodingPathNode.unwindToParent()
-            }
-        }
-
-        do throws(_JSONDecodingError) {
-            try parseArrayBeginning() ^^ .jsonError
-            
-            guard try prepareForArrayElement(first: true) ^^ .jsonError else {
-                return []
-            }
-            
-            var result = [Element]()
-            if sizeHint > 0 {
-                result.reserveCapacity(sizeHint)
-            }
-            
-            repeat {
-                state.currentTopCodingPathNode.pointee.incrementArrayIndex()
-                
-                let value = try self.decode(Element.self) ^^ .decodingError
-                result.append(value)
-            } while try prepareForArrayElement(first: false) ^^ .jsonError
-            
-            return result
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error.addingIfNecessary(codingPath: self.codingPath)
-            }
+        try _decodeArray(sizeHint: sizeHint) { decoder throws(CodingError.Decoding) in
+            try decoder.decode(Element.self)
         }
     }
 
