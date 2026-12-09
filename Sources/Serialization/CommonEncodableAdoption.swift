@@ -14,6 +14,8 @@
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension String: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encodeString(self)
     }
@@ -21,6 +23,8 @@ extension String: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -28,6 +32,8 @@ extension Int: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int8: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -35,6 +41,8 @@ extension Int8: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int16: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -42,6 +50,8 @@ extension Int16: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int32: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -49,6 +59,8 @@ extension Int32: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int64: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -56,6 +68,8 @@ extension Int64: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int128: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -63,6 +77,8 @@ extension Int128: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -70,6 +86,8 @@ extension UInt: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt8: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -77,6 +95,8 @@ extension UInt8: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt16: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -84,6 +104,8 @@ extension UInt16: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt32: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -91,6 +113,8 @@ extension UInt32: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt64: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -98,6 +122,8 @@ extension UInt64: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension UInt128: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -105,6 +131,8 @@ extension UInt128: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Float: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -112,6 +140,8 @@ extension Float: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Double: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -119,6 +149,8 @@ extension Double: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Bool: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
@@ -126,6 +158,8 @@ extension Bool: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Dictionary: CommonEncodable where Key: CodingStringKeyRepresentable, Value: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encodeDictionary(self)
     }
@@ -133,6 +167,8 @@ extension Dictionary: CommonEncodable where Key: CodingStringKeyRepresentable, V
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Array: CommonEncodable where Element: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encodeArray(self)
     }
@@ -140,6 +176,8 @@ extension Array: CommonEncodable where Element: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Optional: CommonEncodable where Wrapped: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         switch self {
         case .none: try encoder.encodeNil()
@@ -176,6 +214,8 @@ extension InlineArray: CommonEncodable where Element: CommonEncodable & ~Copyabl
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Range: CommonEncodable where Bound: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encodeArray(elementCount: 2) { arrayEncoder throws(CodingError.Encoding) in
             try arrayEncoder.encode(lowerBound)
@@ -186,6 +226,8 @@ extension Range: CommonEncodable where Bound: CommonEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension PartialRangeUpTo: CommonEncodable where Bound: CommonEncodable {
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encodeArray(elementCount: 1) { arrayEncoder throws(CodingError.Encoding) in
             try arrayEncoder.encode(upperBound)

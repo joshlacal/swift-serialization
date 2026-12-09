@@ -568,9 +568,7 @@ public extension CommonStructEncoder where Self: ~Copyable & ~Escapable {
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
     mutating func encode(field: some EncodingField, value: borrowing some CommonEncodable & ~Copyable) throws(CodingError.Encoding) {
-        try field.withUTF8Span { span throws(CodingError.Encoding) in
-            try self.encode(key: span) { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
-        }
+        try self.encode(field: field) { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
     }
     
     @inline(__always)
@@ -593,9 +591,7 @@ public extension CommonStructEncoder where Self: ~Copyable & ~Escapable {
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
     mutating func encode(field: some EncodingField, value: some Encodable) throws(CodingError.Encoding) {
-        try field.withUTF8Span { span throws(CodingError.Encoding) in
-            try self.encode(key: span) { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
-        }
+        try self.encode(field: field) { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
     }
     
     @_disfavoredOverload
@@ -638,9 +634,7 @@ public extension CommonStructEncoder where Self: CommonDictionaryEncoder & ~Copy
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
     mutating func encode(field: some EncodingField, value: some Encodable) throws(CodingError.Encoding) {
-        try field.withUTF8Span { span throws(CodingError.Encoding) in
-            try self.encode(key: span) { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
-        }
+        try self.encode(field: field) { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
     }
     
     @_disfavoredOverload
@@ -695,57 +689,57 @@ extension CommonArrayEncoder where Self: ~Copyable & ~Escapable {
 // Fall back error implementations:
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension CommonEncoder where Self: ~Copyable & ~Escapable {
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encodeNil() throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("nil") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ bool: Bool) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("boolean") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: Int) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("Int") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: Int8) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("Int8") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: Int16) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("Int16") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: Int32) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("Int32") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: Int64) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("Int64") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: Int128) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("Int128") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: UInt) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("UInt") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: UInt8) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("UInt8") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: UInt16) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("UInt16") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: UInt32) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("UInt32") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: UInt64) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("UInt64") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: UInt128) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("UInt128") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: Float) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("Float") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: Double) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("Double") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encodeString(_ string: String) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("string") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encodeString(_ span: UTF8Span) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("string (UTF8Span)") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encodeBytes(_ span: RawSpan) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("bytes") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encodeStructFields(count: Int?, _ closure: (inout StructEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) -> Void { throw CodingError.unsupportedEncodingType("struct") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encodeDictionary(elementCount: Int?, _ closure: (inout DictionaryEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) -> Void { throw CodingError.unsupportedEncodingType("dictionary") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encodeArray(elementCount: Int?, _ closure: (inout ArrayEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) -> Void { throw CodingError.unsupportedEncodingType("array") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encodeEnumCase(_ name: UTF8Span) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("enum") }
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encodeEnumCase(_ name: UTF8Span, associatedValueCount: Int, _ associatedValueClosure: (inout StructEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("enum") }
 #if !hasFeature(Embedded)
     @_disfavoredOverload
-    @_lifetime(self: copy self)
+    @inline(never) @_lifetime(self: copy self)
     mutating func encode(_ value: some Encodable) throws(CodingError.Encoding) { throw CodingError.unsupportedEncodingType("Encodable") }
 #endif
 }

@@ -118,11 +118,14 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
 
     var ownerEncoder: AdaptorEncoder<Value>?
     var sharedSubEncoder: AdaptorEncoder<Value>?
-    /// Shared by every encoder in one encoding tree. Records `Encoder` contract violations reported from
-    /// non-throwing requirements (e.g. `container(keyedBy:)`) so they surface as thrown errors instead of traps.
-    let misuseSink: AdaptorEncoderMisuseSink
+    /// Records `Encoder` contract violations reported from non-throwing requirements (e.g. `container(keyedBy:)`)
+    /// on the root encoder so they surface as thrown errors instead of traps without allocating a separate sink object.
+    var _misuseError: (any Error)?
     var codingKey: (any CodingKey)?
     var rootCodingPath: [any CodingKey]?
+    /// Scoped borrowed pointer to the enclosing `JSONDirectEncoder.CodingPathNode` so `codingPath` is only
+    /// materialized into `[any CodingKey]` on demand (e.g. when an `Encodable` reads `encoder.codingPath` or throws).
+    internal var _lazyRootCodingPathNode: UnsafePointer<JSONDirectEncoder.CodingPathNode>?
 
     /// The path to the current point in encoding.
     public var codingPath: [any CodingKey] {
@@ -132,14 +135,17 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
             result.append(codingKey)
         }
 
-        while let ownerEncoder = encoder.ownerEncoder,
-              let key = ownerEncoder.codingKey {
-            result.append(key)
+        while let ownerEncoder = encoder.ownerEncoder {
+            if let key = ownerEncoder.codingKey {
+                result.append(key)
+            }
             encoder = ownerEncoder
         }
         
-        if let rootCodingPath {
+        if let rootCodingPath = encoder.rootCodingPath {
             result.append(contentsOf: rootCodingPath.reversed())
+        } else if let lazyNode = encoder._lazyRootCodingPathNode {
+            result.append(contentsOf: lazyNode.pointee.path.toCodingKeys().reversed())
         }
 
         return result.reversed()
@@ -155,25 +161,37 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
     public init(encoderContext: Value.EncoderContext, codingPath: [any CodingKey]) {
         self.encoderContext = encoderContext
         self.rootCodingPath = codingPath
-        self.misuseSink = AdaptorEncoderMisuseSink()
+    }
+
+    internal init(encoderContext: Value.EncoderContext, lazyRootCodingPathNode: UnsafePointer<JSONDirectEncoder.CodingPathNode>) {
+        self.encoderContext = encoderContext
+        self._lazyRootCodingPathNode = lazyRootCodingPathNode
     }
 
     internal init(ownerEncoder: AdaptorEncoder<Value>?, encoderContext: Value.EncoderContext, codingKey: (any CodingKey)?) {
         self.encoderContext = encoderContext
         self.ownerEncoder = ownerEncoder
         self.codingKey = codingKey
-        self.misuseSink = ownerEncoder?.misuseSink ?? AdaptorEncoderMisuseSink()
+    }
+
+    private var _rootEncoder: AdaptorEncoder<Value> {
+        var root = self
+        while let owner = root.ownerEncoder {
+            root = owner
+        }
+        return root
     }
 
     /// Records the first `Encoder` contract violation; it is thrown by the next `encode` of an `Encodable` value.
     func recordMisuse(_ description: String, codingPath: [any CodingKey]) {
-        if misuseSink.error == nil {
-            misuseSink.error = EncodingError.invalidValue((), EncodingError.Context(codingPath: codingPath, debugDescription: description))
+        let root = _rootEncoder
+        if root._misuseError == nil {
+            root._misuseError = EncodingError.invalidValue((), EncodingError.Context(codingPath: codingPath, debugDescription: description))
         }
     }
 
     func throwRecordedMisuseIfNeeded() throws {
-        if let error = misuseSink.error {
+        if let error = _rootEncoder._misuseError {
             throw error
         }
     }
@@ -707,11 +725,6 @@ private class AdaptorReferencingEncoder<Value: AdaptorEncodableValue> : AdaptorE
             dictionaryRef.set(value, for: key)
         }
     }
-}
-
-/// Shared error slot for one `AdaptorEncoder` tree; see `AdaptorEncoder.misuseSink`.
-final class AdaptorEncoderMisuseSink {
-    var error: (any Error)?
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)

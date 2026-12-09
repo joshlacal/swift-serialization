@@ -806,6 +806,542 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         state.writer.finishObject(empty: false)
     }
     
+    @usableFromInline
+    @inline(never)
+    internal func _tooManyNestedError(_ description: StaticString) -> CodingError.Encoding {
+        JSONError.tooManyNestedArraysOrDictionaries().at(self.codingPath, encodingValueDescription: String(describing: description))
+    }
+
+    @usableFromInline
+    @inline(never)
+    @_lifetime(self: copy self)
+    internal mutating func _encodeNonConformingFloatInArray<T: BinaryFloatingPoint>(
+        at index: Int,
+        value: T,
+        enclosingFieldKey: StaticString? = nil
+    ) throws(CodingError.Encoding) {
+        let dictNode = state.currentTopCodingPathNode
+        if let enclosingFieldKey, enclosingFieldKey.hasPointerRepresentation {
+            let keyBuf = UnsafeBufferPointer(start: enclosingFieldKey.utf8Start, count: enclosingFieldKey.utf8CodeUnitCount)
+            dictNode.pointee.setBorrowedDictionaryKey(keyBuf)
+        }
+        var arrayNode: InlineArray = [
+            CodingPathNode.array(index, parent: dictNode)
+        ]
+        var nodeSpan = arrayNode.mutableSpan
+        state.currentTopCodingPathNode = nodeSpan.withUnsafeMutableBufferPointer {
+            $0.baseAddress!
+        }
+        do throws(CodingError.Encoding) {
+            try _encodeNonConformingFloat(value)
+            withExtendedLifetime(nodeSpan) {
+                state.currentTopCodingPathNode.unwindToParent()
+            }
+            if enclosingFieldKey != nil {
+                dictNode.pointee.clearDictionaryKey()
+            }
+        } catch {
+            withExtendedLifetime(nodeSpan) {
+                state.currentTopCodingPathNode.unwindToParent()
+            }
+            if enclosingFieldKey != nil {
+                dictNode.pointee.clearDictionaryKey()
+            }
+            throw error
+        }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _encodeCompactDoubleArray(_ array: [Double], enclosingFieldKey: StaticString? = nil) throws(CodingError.Encoding) {
+        guard state.depth < JSONWriter.maximumRecursionDepth else {
+            throw _tooManyNestedError("array")
+        }
+        let count = array.count
+        if count == 0 {
+            state.writer.data.reserveCapacity(state.writer.data._count &+ 2)
+            state.writer.data._appendUnchecked(._openbracket)
+            state.writer.data._appendUnchecked(._closebracket)
+            return
+        }
+        let est = count <= 1_048_576 ? (count &* 16 &+ 64) : 16_777_216
+        state.writer.data.reserveCapacity(state.writer.data._count &+ est)
+        state.writer.data._appendUnchecked(._openbracket)
+        var caught: CodingError.Encoding?
+        array.withUnsafeBufferPointer { buf in
+            let base = buf.baseAddress.unsafelyUnwrapped
+            var i = 0
+            while i < count {
+                if _slowPath(self.state.writer.data._capacity &- self.state.writer.data._count < 40) {
+                    self.state.writer.data._grow(ensuringCapacity: self.state.writer.data._count &+ 40)
+                }
+                if i > 0 {
+                    self.state.writer.data._appendUnchecked(._comma)
+                }
+                let v = base[i]
+                if _fastPath((v.bitPattern & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000) {
+                    self.state.writer.writeFiniteDoubleReserved(v)
+                } else {
+                    do throws(CodingError.Encoding) {
+                        try self._encodeNonConformingFloatInArray(at: i, value: v, enclosingFieldKey: enclosingFieldKey)
+                    } catch {
+                        caught = error
+                        return
+                    }
+                }
+                i &+= 1
+            }
+        }
+        if let caught { throw caught }
+        state.writer.data.reserveCapacity(state.writer.data._count &+ 1)
+        state.writer.data._appendUnchecked(._closebracket)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _encodeCompactFloatArray(_ array: [Float], enclosingFieldKey: StaticString? = nil) throws(CodingError.Encoding) {
+        guard state.depth < JSONWriter.maximumRecursionDepth else {
+            throw _tooManyNestedError("array")
+        }
+        let count = array.count
+        if count == 0 {
+            state.writer.data.reserveCapacity(state.writer.data._count &+ 2)
+            state.writer.data._appendUnchecked(._openbracket)
+            state.writer.data._appendUnchecked(._closebracket)
+            return
+        }
+        let est = count <= 1_048_576 ? (count &* 12 &+ 64) : 12_582_912
+        state.writer.data.reserveCapacity(state.writer.data._count &+ est)
+        state.writer.data._appendUnchecked(._openbracket)
+        var caught: CodingError.Encoding?
+        array.withUnsafeBufferPointer { buf in
+            let base = buf.baseAddress.unsafelyUnwrapped
+            var i = 0
+            while i < count {
+                if _slowPath(self.state.writer.data._capacity &- self.state.writer.data._count < 40) {
+                    self.state.writer.data._grow(ensuringCapacity: self.state.writer.data._count &+ 40)
+                }
+                if i > 0 {
+                    self.state.writer.data._appendUnchecked(._comma)
+                }
+                let v = base[i]
+                if _fastPath((v.bitPattern & 0x7F80_0000) != 0x7F80_0000) {
+                    self.state.writer.writeFiniteFloatReserved(v)
+                } else {
+                    do throws(CodingError.Encoding) {
+                        try self._encodeNonConformingFloatInArray(at: i, value: v, enclosingFieldKey: enclosingFieldKey)
+                    } catch {
+                        caught = error
+                        return
+                    }
+                }
+                i &+= 1
+            }
+        }
+        if let caught { throw caught }
+        state.writer.data.reserveCapacity(state.writer.data._count &+ 1)
+        state.writer.data._appendUnchecked(._closebracket)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _encodeCompactUInt64Array(_ array: [UInt64]) throws(CodingError.Encoding) {
+        guard state.depth < JSONWriter.maximumRecursionDepth else {
+            throw _tooManyNestedError("array")
+        }
+        let count = array.count
+        if count == 0 {
+            state.writer.data.reserveCapacity(state.writer.data._count &+ 2)
+            state.writer.data._appendUnchecked(._openbracket)
+            state.writer.data._appendUnchecked(._closebracket)
+            return
+        }
+        let est = count <= 1_048_576 ? (count &* 8 &+ 32) : 8_388_608
+        state.writer.data.reserveCapacity(state.writer.data._count &+ est)
+        state.writer.data._appendUnchecked(._openbracket)
+        array.withUnsafeBufferPointer { buf in
+            let base = buf.baseAddress.unsafelyUnwrapped
+            var i = 0
+            while i < count {
+                if _slowPath(self.state.writer.data._capacity &- self.state.writer.data._count < 24) {
+                    self.state.writer.data._grow(ensuringCapacity: self.state.writer.data._count &+ 24)
+                }
+                if i > 0 {
+                    self.state.writer.data._appendUnchecked(._comma)
+                }
+                self.state.writer._writeUInt64Reserved(base[i])
+                i &+= 1
+            }
+        }
+        state.writer.data.reserveCapacity(state.writer.data._count &+ 1)
+        state.writer.data._appendUnchecked(._closebracket)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _encodeCompactInt64Array(_ array: [Int64]) throws(CodingError.Encoding) {
+        var caught: CodingError.Encoding?
+        array.withUnsafeBufferPointer { buf in
+            do throws(CodingError.Encoding) {
+                try self._encodeCompactInt64Buffer(buf)
+            } catch { caught = error }
+        }
+        if let caught { throw caught }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _encodeCompactIntArray(_ array: [Int]) throws(CodingError.Encoding) {
+        #if _pointerBitWidth(_64)
+        var caught: CodingError.Encoding?
+        array.withUnsafeBufferPointer { buf in
+            let rebounded = UnsafeBufferPointer(
+                start: buf.baseAddress.map { UnsafeRawPointer($0).assumingMemoryBound(to: Int64.self) },
+                count: buf.count
+            )
+            do throws(CodingError.Encoding) {
+                try self._encodeCompactInt64Buffer(rebounded)
+            } catch { caught = error }
+        }
+        if let caught { throw caught }
+        #else
+        guard state.depth < JSONWriter.maximumRecursionDepth else {
+            throw _tooManyNestedError("array")
+        }
+        let count = array.count
+        if count == 0 {
+            state.writer.data.reserveCapacity(state.writer.data._count &+ 2)
+            state.writer.data._appendUnchecked(._openbracket)
+            state.writer.data._appendUnchecked(._closebracket)
+            return
+        }
+        let est = count <= 1_048_576 ? (count &* 8 &+ 32) : 8_388_608
+        state.writer.data.reserveCapacity(state.writer.data._count &+ est)
+        state.writer.data._appendUnchecked(._openbracket)
+        array.withUnsafeBufferPointer { buf in
+            let base = buf.baseAddress.unsafelyUnwrapped
+            var i = 0
+            while i < count {
+                if _slowPath(self.state.writer.data._capacity &- self.state.writer.data._count < 24) {
+                    self.state.writer.data._grow(ensuringCapacity: self.state.writer.data._count &+ 24)
+                }
+                if i > 0 {
+                    self.state.writer.data._appendUnchecked(._comma)
+                }
+                let v = Int64(base[i])
+                if _fastPath(v >= 0) {
+                    self.state.writer._writeUInt64Reserved(UInt64(bitPattern: v))
+                } else {
+                    self.state.writer.data._appendUnchecked(._minus)
+                    self.state.writer._writeUInt64Reserved(0 &- UInt64(bitPattern: v))
+                }
+                i &+= 1
+            }
+        }
+        state.writer.data.reserveCapacity(state.writer.data._count &+ 1)
+        state.writer.data._appendUnchecked(._closebracket)
+        #endif
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _encodeCompactInt64Buffer(_ buf: UnsafeBufferPointer<Int64>) throws(CodingError.Encoding) {
+        guard state.depth < JSONWriter.maximumRecursionDepth else {
+            throw _tooManyNestedError("array")
+        }
+        let count = buf.count
+        if count == 0 {
+            state.writer.data.reserveCapacity(state.writer.data._count &+ 2)
+            state.writer.data._appendUnchecked(._openbracket)
+            state.writer.data._appendUnchecked(._closebracket)
+            return
+        }
+        let est = count <= 1_048_576 ? (count &* 8 &+ 32) : 8_388_608
+        state.writer.data.reserveCapacity(state.writer.data._count &+ est)
+        state.writer.data._appendUnchecked(._openbracket)
+        let base = buf.baseAddress.unsafelyUnwrapped
+        var i = 0
+        while i < count {
+            if _slowPath(state.writer.data._capacity &- state.writer.data._count < 24) {
+                state.writer.data._grow(ensuringCapacity: state.writer.data._count &+ 24)
+            }
+            if i > 0 {
+                state.writer.data._appendUnchecked(._comma)
+            }
+            let v = base[i]
+            if _fastPath(v >= 0) {
+                state.writer._writeUInt64Reserved(UInt64(bitPattern: v))
+            } else {
+                state.writer.data._appendUnchecked(._minus)
+                state.writer._writeUInt64Reserved(0 &- UInt64(bitPattern: v))
+            }
+            i &+= 1
+        }
+        state.writer.data.reserveCapacity(state.writer.data._count &+ 1)
+        state.writer.data._appendUnchecked(._closebracket)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _encodeCompactUInt32Array(_ array: [UInt32]) throws(CodingError.Encoding) {
+        guard state.depth < JSONWriter.maximumRecursionDepth else {
+            throw _tooManyNestedError("array")
+        }
+        let count = array.count
+        if count == 0 {
+            state.writer.data.reserveCapacity(state.writer.data._count &+ 2)
+            state.writer.data._appendUnchecked(._openbracket)
+            state.writer.data._appendUnchecked(._closebracket)
+            return
+        }
+        let est = count <= 1_048_576 ? (count &* 6 &+ 32) : 6_291_456
+        state.writer.data.reserveCapacity(state.writer.data._count &+ est)
+        state.writer.data._appendUnchecked(._openbracket)
+        array.withUnsafeBufferPointer { buf in
+            let base = buf.baseAddress.unsafelyUnwrapped
+            var i = 0
+            while i < count {
+                if _slowPath(self.state.writer.data._capacity &- self.state.writer.data._count < 24) {
+                    self.state.writer.data._grow(ensuringCapacity: self.state.writer.data._count &+ 24)
+                }
+                if i > 0 {
+                    self.state.writer.data._appendUnchecked(._comma)
+                }
+                self.state.writer._writeUInt64Reserved(UInt64(base[i]))
+                i &+= 1
+            }
+        }
+        state.writer.data.reserveCapacity(state.writer.data._count &+ 1)
+        state.writer.data._appendUnchecked(._closebracket)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _encodeCompactInt32Array(_ array: [Int32]) throws(CodingError.Encoding) {
+        guard state.depth < JSONWriter.maximumRecursionDepth else {
+            throw _tooManyNestedError("array")
+        }
+        let count = array.count
+        if count == 0 {
+            state.writer.data.reserveCapacity(state.writer.data._count &+ 2)
+            state.writer.data._appendUnchecked(._openbracket)
+            state.writer.data._appendUnchecked(._closebracket)
+            return
+        }
+        let est = count <= 1_048_576 ? (count &* 6 &+ 32) : 6_291_456
+        state.writer.data.reserveCapacity(state.writer.data._count &+ est)
+        state.writer.data._appendUnchecked(._openbracket)
+        array.withUnsafeBufferPointer { buf in
+            let base = buf.baseAddress.unsafelyUnwrapped
+            var i = 0
+            while i < count {
+                if _slowPath(self.state.writer.data._capacity &- self.state.writer.data._count < 24) {
+                    self.state.writer.data._grow(ensuringCapacity: self.state.writer.data._count &+ 24)
+                }
+                if i > 0 {
+                    self.state.writer.data._appendUnchecked(._comma)
+                }
+                let v = Int64(base[i])
+                if _fastPath(v >= 0) {
+                    self.state.writer._writeUInt64Reserved(UInt64(bitPattern: v))
+                } else {
+                    self.state.writer.data._appendUnchecked(._minus)
+                    self.state.writer._writeUInt64Reserved(0 &- UInt64(bitPattern: v))
+                }
+                i &+= 1
+            }
+        }
+        state.writer.data.reserveCapacity(state.writer.data._count &+ 1)
+        state.writer.data._appendUnchecked(._closebracket)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _encodeCompactStringArray(_ array: [String]) throws(CodingError.Encoding) {
+        guard state.depth < JSONWriter.maximumRecursionDepth else {
+            throw _tooManyNestedError("array")
+        }
+        let count = array.count
+        if count == 0 {
+            state.writer.data.reserveCapacity(state.writer.data._count &+ 2)
+            state.writer.data._appendUnchecked(._openbracket)
+            state.writer.data._appendUnchecked(._closebracket)
+            return
+        }
+        let est = count <= 262_144 ? (count &* 12 &+ 16) : 3_145_728
+        state.writer.data.reserveCapacity(state.writer.data._count &+ est)
+        state.writer.data._appendUnchecked(._openbracket)
+        array.withUnsafeBufferPointer { buf in
+            let base = buf.baseAddress.unsafelyUnwrapped
+            var i = 0
+            while i < count {
+                if i > 0 {
+                    self.state.writer.write(ascii: ._comma)
+                }
+                self.state.writer.serializeString(base[i], checkForEscapes: true)
+                i &+= 1
+            }
+        }
+        state.writer.write(ascii: ._closebracket)
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _encodeCompactStringStringDictionary(_ dictionary: [String: String]) throws(CodingError.Encoding) {
+        guard state.depth < JSONWriter.maximumRecursionDepth else {
+            throw _tooManyNestedError("dictionary")
+        }
+        let count = dictionary.count
+        if count == 0 {
+            state.writer.data.reserveCapacity(state.writer.data._count &+ 2)
+            state.writer.data._appendUnchecked(._openbrace)
+            state.writer.data._appendUnchecked(._closebrace)
+            return
+        }
+        let est = count <= 131_072 ? (count &* 24 &+ 16) : 3_145_728
+        state.writer.data.reserveCapacity(state.writer.data._count &+ est)
+        state.writer.data._appendUnchecked(._openbrace)
+        var first = true
+        for (key, value) in dictionary {
+            if !first {
+                state.writer.write(ascii: ._comma)
+            }
+            first = false
+            state.writer.serializeString(key, checkForEscapes: true)
+            state.writer.write(ascii: ._colon)
+            state.writer.serializeString(value, checkForEscapes: true)
+        }
+        state.writer.write(ascii: ._closebrace)
+    }
+
+    // Concrete primitive array & [String: String] overloads (zero metatype checks, zero closures).
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ array: [Double]) throws(CodingError.Encoding) {
+        if _fastPath(!state.writer.pretty) {
+            try _encodeCompactDoubleArray(array)
+            return
+        }
+        try encodeArray { arrayEncoder throws(CodingError.Encoding) in
+            for v in array { try arrayEncoder.encode(v) }
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ array: [Float]) throws(CodingError.Encoding) {
+        if _fastPath(!state.writer.pretty) {
+            try _encodeCompactFloatArray(array)
+            return
+        }
+        try encodeArray { arrayEncoder throws(CodingError.Encoding) in
+            for v in array { try arrayEncoder.encode(v) }
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ array: [UInt64]) throws(CodingError.Encoding) {
+        if _fastPath(!state.writer.pretty) {
+            try _encodeCompactUInt64Array(array)
+            return
+        }
+        try encodeArray { arrayEncoder throws(CodingError.Encoding) in
+            for v in array { try arrayEncoder.encode(v) }
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ array: [Int64]) throws(CodingError.Encoding) {
+        if _fastPath(!state.writer.pretty) {
+            try _encodeCompactInt64Array(array)
+            return
+        }
+        try encodeArray { arrayEncoder throws(CodingError.Encoding) in
+            for v in array { try arrayEncoder.encode(v) }
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ array: [Int]) throws(CodingError.Encoding) {
+        if _fastPath(!state.writer.pretty) {
+            try _encodeCompactIntArray(array)
+            return
+        }
+        try encodeArray { arrayEncoder throws(CodingError.Encoding) in
+            for v in array { try arrayEncoder.encode(v) }
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ array: [UInt32]) throws(CodingError.Encoding) {
+        if _fastPath(!state.writer.pretty) {
+            try _encodeCompactUInt32Array(array)
+            return
+        }
+        try encodeArray { arrayEncoder throws(CodingError.Encoding) in
+            for v in array { try arrayEncoder.encode(v) }
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ array: [Int32]) throws(CodingError.Encoding) {
+        if _fastPath(!state.writer.pretty) {
+            try _encodeCompactInt32Array(array)
+            return
+        }
+        try encodeArray { arrayEncoder throws(CodingError.Encoding) in
+            for v in array { try arrayEncoder.encode(v) }
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ array: [UInt8]) throws(CodingError.Encoding) {
+        try encodeBytes(array.span.bytes)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ array: [String]) throws(CodingError.Encoding) {
+        if _fastPath(!state.writer.pretty) {
+            try _encodeCompactStringArray(array)
+            return
+        }
+        try encodeArray { arrayEncoder throws(CodingError.Encoding) in
+            for v in array { try arrayEncoder.encode(v) }
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ dictionary: [String: String]) throws(CodingError.Encoding) {
+        if _fastPath(!state.writer.pretty) {
+            try _encodeCompactStringStringDictionary(dictionary)
+            return
+        }
+        try encodeDictionary { dictEncoder throws(CodingError.Encoding) in
+            for (key, value) in dictionary {
+                try dictEncoder.encode(key: key, value: value)
+            }
+        }
+    }
+
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode<Key: CodingStringKeyRepresentable, Value: JSONEncodable>(_ dictionary: [Key:Value]) throws(CodingError.Encoding) -> Void {
@@ -905,6 +1441,7 @@ extension JSONDirectEncoder {
             try self.encode(key: key, checkForEscapes: true, valueEncoder: valueEncoder)
         }
         
+        @inline(__always)
         @inlinable
         @_lifetime(self: copy self)
         public mutating func encode(key: UTF8Span, checkForEscapes: Bool, valueEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
@@ -1278,6 +1815,202 @@ extension JSONDirectEncoder.DictionaryEncoder {
         case .some(let v):
             try encode(field: field, value: v)
         }
+    }
+
+    // Concrete primitive collection fields on JSONOptimizedEncodingField (tiny outlined fast paths).
+
+    @usableFromInline
+    @inline(never)
+    @_lifetime(self: copy self)
+    internal mutating func _encodeOptimizedFieldFallback<T: JSONEncodable>(
+        _ key: StaticString,
+        value: T
+    ) throws(CodingError.Encoding) {
+        if key.hasPointerRepresentation {
+            let keyBuffer = UnsafeBufferPointer(start: key.utf8Start, count: key.utf8CodeUnitCount)
+            innerEncoder.state.writer.writeObjectKeyBuffer(keyBuffer.baseAddress, count: keyBuffer.count, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+            innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
+            defer { innerEncoder.state.currentTopCodingPathNode.pointee.clearDictionaryKey() }
+            try value.encode(to: &innerEncoder)
+        } else {
+            try key.withUTF8SpanForCodable { span throws(CodingError.Encoding) in
+                try self.encode(key: span, checkForEscapes: false) { enc throws(CodingError.Encoding) in
+                    try value.encode(to: &enc)
+                }
+            }
+        }
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodeFieldDoubleArray(_ key: StaticString, value: [Double]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && key.hasPointerRepresentation && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactDoubleArray(value, enclosingFieldKey: key)
+            return
+        }
+        try _encodeOptimizedFieldFallback(key, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodeFieldFloatArray(_ key: StaticString, value: [Float]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && key.hasPointerRepresentation && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactFloatArray(value, enclosingFieldKey: key)
+            return
+        }
+        try _encodeOptimizedFieldFallback(key, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodeFieldUInt64Array(_ key: StaticString, value: [UInt64]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && key.hasPointerRepresentation && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactUInt64Array(value)
+            return
+        }
+        try _encodeOptimizedFieldFallback(key, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodeFieldInt64Array(_ key: StaticString, value: [Int64]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && key.hasPointerRepresentation && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactInt64Array(value)
+            return
+        }
+        try _encodeOptimizedFieldFallback(key, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodeFieldIntArray(_ key: StaticString, value: [Int]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && key.hasPointerRepresentation && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactIntArray(value)
+            return
+        }
+        try _encodeOptimizedFieldFallback(key, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodeFieldUInt32Array(_ key: StaticString, value: [UInt32]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && key.hasPointerRepresentation && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactUInt32Array(value)
+            return
+        }
+        try _encodeOptimizedFieldFallback(key, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodeFieldInt32Array(_ key: StaticString, value: [Int32]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && key.hasPointerRepresentation && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactInt32Array(value)
+            return
+        }
+        try _encodeOptimizedFieldFallback(key, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodeFieldUInt8Array(_ key: StaticString, value: [UInt8]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && key.hasPointerRepresentation && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+            try innerEncoder.encodeBytes(value.span.bytes)
+            return
+        }
+        try _encodeOptimizedFieldFallback(key, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodeFieldStringArray(_ key: StaticString, value: [String]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && key.hasPointerRepresentation && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactStringArray(value)
+            return
+        }
+        try _encodeOptimizedFieldFallback(key, value: value)
+    }
+
+    @usableFromInline @_lifetime(self: copy self)
+    internal mutating func _encodeFieldStringStringDictionary(_ key: StaticString, value: [String: String]) throws(CodingError.Encoding) {
+        if _fastPath(!innerEncoder.state.writer.pretty && key.hasPointerRepresentation && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
+            innerEncoder.state.writer.writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+            try innerEncoder._encodeCompactStringStringDictionary(value)
+            return
+        }
+        try _encodeOptimizedFieldFallback(key, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: [Double]) throws(CodingError.Encoding) {
+        try _encodeFieldDoubleArray(field.staticString, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: [Float]) throws(CodingError.Encoding) {
+        try _encodeFieldFloatArray(field.staticString, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: [UInt64]) throws(CodingError.Encoding) {
+        try _encodeFieldUInt64Array(field.staticString, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: [UInt64]?) throws(CodingError.Encoding) {
+        switch value {
+        case .none:
+            innerEncoder.state.writer.writeObjectFieldNil(field.staticString, first: !encodedFirstKey, checkForEscapes: false)
+            encodedFirstKey = true
+        case .some(let v):
+            try _encodeFieldUInt64Array(field.staticString, value: v)
+        }
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: [Int64]) throws(CodingError.Encoding) {
+        try _encodeFieldInt64Array(field.staticString, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: [Int]) throws(CodingError.Encoding) {
+        try _encodeFieldIntArray(field.staticString, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: [UInt32]) throws(CodingError.Encoding) {
+        try _encodeFieldUInt32Array(field.staticString, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: [Int32]) throws(CodingError.Encoding) {
+        try _encodeFieldInt32Array(field.staticString, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: [UInt8]) throws(CodingError.Encoding) {
+        try _encodeFieldUInt8Array(field.staticString, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: [String]) throws(CodingError.Encoding) {
+        try _encodeFieldStringArray(field.staticString, value: value)
+    }
+
+    @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
+    public mutating func encode(field: some JSONOptimizedEncodingField, value: [String: String]) throws(CodingError.Encoding) {
+        try _encodeFieldStringStringDictionary(field.staticString, value: value)
     }
 
     // Optional primitive fields on JSONOptimizedEncodingField (non-throwing, skips CodingPathNode).
@@ -1674,6 +2407,66 @@ extension JSONDirectEncoder.ArrayEncoder {
     @inline(__always)
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
+    public mutating func encode(_ value: UInt64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.prepareForArrayElement(first: !encodedFirstValue)
+        encodedFirstValue = true
+        innerEncoder.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+        innerEncoder.state.writer.writeInteger(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ value: Int64) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.prepareForArrayElement(first: !encodedFirstValue)
+        encodedFirstValue = true
+        innerEncoder.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+        innerEncoder.state.writer.writeInteger(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ value: Int) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.prepareForArrayElement(first: !encodedFirstValue)
+        encodedFirstValue = true
+        innerEncoder.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+        innerEncoder.state.writer.writeInteger(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ value: UInt8) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.prepareForArrayElement(first: !encodedFirstValue)
+        encodedFirstValue = true
+        innerEncoder.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+        innerEncoder.state.writer.writeInteger(value)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ value: Bool) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.prepareForArrayElement(first: !encodedFirstValue)
+        encodedFirstValue = true
+        innerEncoder.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+        if value { innerEncoder.state.writer.write("true") } else { innerEncoder.state.writer.write("false") }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(_ value: borrowing String) throws(CodingError.Encoding) {
+        innerEncoder.state.writer.prepareForArrayElement(first: !encodedFirstValue)
+        encodedFirstValue = true
+        innerEncoder.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
+        innerEncoder.state.writer.serializeString(value, checkForEscapes: true)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
     public mutating func encode(_ value: Double) throws(CodingError.Encoding) {
         innerEncoder.state.writer.prepareForArrayElement(first: !encodedFirstValue)
         encodedFirstValue = true
@@ -1729,6 +2522,93 @@ extension JSONDirectEncoder {
     @_lifetime(self: copy self)
     public mutating func encodeArray(elementCount _: Int?, _ closure: (inout ArrayEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
         try self.encodeArray(closure)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeArray<Element: CommonEncodable>(_ array: [Element]) throws(CodingError.Encoding) {
+        try encodeArray { arrayEncoder throws(CodingError.Encoding) in
+            for element in array {
+                try arrayEncoder.encode(element)
+            }
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeArray(_ array: [Double]) throws(CodingError.Encoding) {
+        try self.encode(array)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeArray(_ array: [Float]) throws(CodingError.Encoding) {
+        try self.encode(array)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeArray(_ array: [UInt64]) throws(CodingError.Encoding) {
+        try self.encode(array)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeArray(_ array: [Int64]) throws(CodingError.Encoding) {
+        try self.encode(array)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeArray(_ array: [Int]) throws(CodingError.Encoding) {
+        try self.encode(array)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeArray(_ array: [UInt32]) throws(CodingError.Encoding) {
+        try self.encode(array)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeArray(_ array: [Int32]) throws(CodingError.Encoding) {
+        try self.encode(array)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeArray(_ array: [String]) throws(CodingError.Encoding) {
+        try self.encode(array)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeDictionary(_ dictionary: [String: String]) throws(CodingError.Encoding) {
+        try self.encode(dictionary)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeDictionary<Key: CodingStringKeyRepresentable, Value: CommonEncodable>(_ dictionary: [Key: Value]) throws(CodingError.Encoding) {
+        try encodeDictionary(elementCount: dictionary.count) { dictEncoder throws(CodingError.Encoding) in
+            for (key, value) in dictionary {
+                try key.withCodingStringUTF8Span { keySpan throws(CodingError.Encoding) in
+                    try dictEncoder.encode(key: keySpan, value: value)
+                }
+            }
+        }
     }
     
     @_lifetime(self: copy self)
@@ -1796,6 +2676,15 @@ extension JSONDirectEncoder {
         return try asJSON(value)
     }
     
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode<T: CommonEncodable & ~Copyable>(_ value: borrowing T) throws(CodingError.Encoding) {
+        try value.encode(to: &self)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
     public mutating func encode<T: CommonEncodable>(_ value: borrowing T) throws(CodingError.Encoding) {
         try value.encode(to: &self)
@@ -1824,11 +2713,25 @@ extension JSONDirectEncoder {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
+    @inline(__always)
+    @_lifetime(self: copy self)
+    private mutating func _encodeExistentialJSONEncodable<T: JSONEncodable>(_ value: T) throws(CodingError.Encoding) {
+        try value.encode(to: &self)
+    }
+
     @_disfavoredOverload
     @_lifetime(self: copy self)
     public mutating func encode<T: Encodable>(_ value: T) throws(CodingError.Encoding) {
+        if let jsonEncodable = value as? any JSONEncodable {
+            try _encodeExistentialJSONEncodable(jsonEncodable)
+            return
+        }
         do {
-            let encoder = AdaptorEncoder<JSONPrimitive>(encoderContext: .init(userInfo: [:], options: state.options), codingPath: self.codingPath.toCodingKeys())
+            let encoder = AdaptorEncoder<JSONPrimitive>(
+                encoderContext: .init(userInfo: [:], options: state.options),
+                lazyRootCodingPathNode: UnsafePointer(state.currentTopCodingPathNode)
+            )
+            defer { encoder._lazyRootCodingPathNode = nil }
             try encoder.encode(value)
             let encodedValue = encoder.encodedValue
             try encodedValue.encode(to: &self)

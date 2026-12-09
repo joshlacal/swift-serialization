@@ -197,7 +197,8 @@ extension Optional: JSONEncodable where Wrapped: JSONEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Array: JSONEncodable where Element: JSONEncodable {
-    @inlinable
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         try encoder.encodeArray { arrayEncoder throws(CodingError.Encoding) in
             for element in self {
@@ -209,7 +210,8 @@ extension Array: JSONEncodable where Element: JSONEncodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Dictionary: JSONEncodable where Key: CodingStringKeyRepresentable, Value: JSONEncodable {
-    @inlinable
+    @inline(__always)
+    @_alwaysEmitIntoClient
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         try encoder.encode(self)
     }
