@@ -180,6 +180,27 @@ extension JSONParserDecoder {
         @_optimize(size)
         @_lifetime(self: copy self)
         mutating func _advanceArrayAfterElementDecoding() throws(CodingError.Decoding) -> UInt8? {
+            let cur = reader.readOffset
+            let end = reader.endOffset
+            if _fastPath(cur < end && reader.bytes._loadByteUnchecked(cur) == ._comma) {
+                let nextPos = cur &+ 1
+                reader.readOffset = nextPos
+                guard _fastPath(nextPos < end) else {
+                    try _throwEOF()
+                }
+                let afterComma = reader.bytes._loadByteUnchecked(nextPos)
+                let nextByte: UInt8
+                if _fastPath(afterComma > ._space) {
+                    nextByte = afterComma
+                } else {
+                    nextByte = try _consumeWhitespaceSlowDecoding(first: afterComma)
+                }
+                if nextByte == ._closebracket {
+                    reader.moveReaderIndex(forwardBy: 1)
+                    return nil
+                }
+                return nextByte
+            }
             let sep = try consumeWhitespaceAndPeekDecoding()
             if sep == ._comma {
                 reader.moveReaderIndex(forwardBy: 1)
@@ -229,6 +250,60 @@ extension JSONParserDecoder {
             }
         }
 
+        /// Cold path after decoding an object value in `DictionaryDecoder.decodeEachField` when
+        /// the next bytes are not compact `,"` or `}`. Directly handles `,\n   "` via the SWAR
+        /// space-run skipper without double-peeking `,`. Returns the next byte (`._quote`,
+        /// `._closebrace`, or another byte indicating a bad key).
+        @usableFromInline
+        @inline(never)
+        @_lifetime(self: copy self)
+        mutating func _advanceObjectAfterValueDecoding() throws(CodingError.Decoding) -> UInt8 {
+            let cur = reader.readOffset
+            let end = reader.endOffset
+            if _fastPath(cur < end && reader.bytes._loadByteUnchecked(cur) == ._comma) {
+                let nextPos = cur &+ 1
+                if _fastPath(nextPos < end) {
+                    let afterComma = reader.bytes._loadByteUnchecked(nextPos)
+                    reader.readOffset = nextPos
+                    if _fastPath(afterComma > ._space) {
+                        return afterComma
+                    }
+                    return try _consumeWhitespaceSlowDecoding(first: afterComma)
+                }
+                reader.readOffset = nextPos
+                try _throwEOF()
+            }
+            let next = try consumeWhitespaceAndPeekDecoding()
+            switch next {
+            case ._comma:
+                reader.moveReaderIndex(forwardBy: 1)
+                return try consumeWhitespaceAndPeekDecoding()
+            case ._closebrace:
+                return ._closebrace
+            default:
+                try _throwUnexpectedCharacter(context: "in object", ascii: next)
+            }
+        }
+
+        /// Cold path after decoding a value in `_decodeDictionary` when the next bytes are not
+        /// compact `,"` or `}`. Consumes `,` + whitespace + opening `"` (returning `true`), or
+        /// consumes `}` (returning `false`), or throws.
+        @usableFromInline
+        @inline(never)
+        @_lifetime(self: copy self)
+        mutating func _advanceDictKeyAfterValueDecoding() throws(CodingError.Decoding) -> Bool {
+            let next = try _advanceObjectAfterValueDecoding()
+            if _fastPath(next == ._quote) {
+                reader.moveReaderIndex(forwardBy: 1)
+                return true
+            }
+            if next == ._closebrace {
+                reader.moveReaderIndex(forwardBy: 1)
+                return false
+            }
+            try _throwUnexpectedCharacter(context: "at beginning of object key", ascii: next)
+        }
+
         @inlinable
         @inline(__always)
         @discardableResult
@@ -260,6 +335,68 @@ extension JSONParserDecoder {
         @inline(never)
         @_lifetime(self: copy self)
         mutating func _consumeWhitespaceSlowDecoding(first: UInt8) throws(CodingError.Decoding) -> UInt8 {
+            #if _endian(little)
+            if _fastPath(first == ._newline || first == ._space) {
+                let end = reader.endOffset
+                var offset = reader.readOffset &+ 1
+                let eightSpaces: UInt64 = 0x2020_2020_2020_2020
+                while (end &- offset) >= 16 {
+                    let w0 = reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self) ^ eightSpaces
+                    let w1 = reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 8, as: UInt64.self) ^ eightSpaces
+                    if (w0 | w1) == 0 {
+                        offset &+= 16
+                        continue
+                    }
+                    let idx = w0 != 0
+                        ? (offset &+ (w0.trailingZeroBitCount &>> 3))
+                        : (offset &+ 8 &+ (w1.trailingZeroBitCount &>> 3))
+                    let b = reader.bytes._loadByteUnchecked(idx)
+                    if _fastPath(b > ._space) {
+                        reader.readOffset = idx
+                        return b
+                    }
+                    reader.readOffset = idx
+                    return try _consumeWhitespaceGeneralDecoding(first: b)
+                }
+                if (end &- offset) >= 8 {
+                    let w = reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self) ^ eightSpaces
+                    if w != 0 {
+                        let idx = offset &+ (w.trailingZeroBitCount &>> 3)
+                        let b = reader.bytes._loadByteUnchecked(idx)
+                        if _fastPath(b > ._space) {
+                            reader.readOffset = idx
+                            return b
+                        }
+                        reader.readOffset = idx
+                        return try _consumeWhitespaceGeneralDecoding(first: b)
+                    }
+                    offset &+= 8
+                }
+                while offset < end {
+                    let b = reader.bytes._loadByteUnchecked(offset)
+                    if b == ._space {
+                        offset &+= 1
+                        continue
+                    }
+                    if _fastPath(b > ._space) {
+                        reader.readOffset = offset
+                        return b
+                    }
+                    reader.readOffset = offset
+                    return try _consumeWhitespaceGeneralDecoding(first: b)
+                }
+                reader.readOffset = offset
+                try _throwEOF()
+            }
+            #endif
+            return try _consumeWhitespaceGeneralDecoding(first: first)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _consumeWhitespaceGeneralDecoding(first: UInt8) throws(CodingError.Decoding) -> UInt8 {
             do throws(JSONError) {
                 return try reader._consumeWhitespaceSlow(first: first, allowingEOF: false)!
             } catch {
@@ -1617,7 +1754,30 @@ extension JSONParserDecoder {
                     }
                 }
 
-                // SIMD16 bulk skip for multi-byte indentation runs (e.g. `\n                `).
+                #if _endian(little)
+                // Fast 16-byte SWAR space-run skipper for pretty-printed indentation (`\n    ...`).
+                let eightSpaces: UInt64 = 0x2020_2020_2020_2020
+                while (end &- offset) >= 16 {
+                    let w0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self) ^ eightSpaces
+                    let w1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 8, as: UInt64.self) ^ eightSpaces
+                    if (w0 | w1) == 0 {
+                        offset &+= 16
+                        continue
+                    }
+                    let idx = w0 != 0
+                        ? (offset &+ (w0.trailingZeroBitCount &>> 3))
+                        : (offset &+ 8 &+ (w1.trailingZeroBitCount &>> 3))
+                    let b = bytes._loadByteUnchecked(idx)
+                    if _fastPath(b > ._space) {
+                        readOffset = idx
+                        return b
+                    }
+                    offset = idx
+                    break
+                }
+                #endif
+
+                // SIMD16 bulk skip for mixed whitespace runs (`\t`, `\r`, `\n`).
                 let vSpace = SIMD16<UInt8>(repeating: ._space)
                 let vNewline = SIMD16<UInt8>(repeating: ._newline)
                 let vReturn = SIMD16<UInt8>(repeating: ._return)

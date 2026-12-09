@@ -321,7 +321,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                     }
                 }
                 
-                // Fast path for compact `,"` or `}` separator.
+                // Fast path for compact `,"` or `}` separator; pretty/whitespace/error outlined.
                 let sepPos = innerParser.state.reader.readOffset
                 let end = innerParser.state.reader.endOffset
                 if _fastPath(sepPos < end) {
@@ -339,24 +339,10 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                     }
                 }
 
-                // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
-                let next = try innerParser.state.consumeWhitespaceAndPeekDecoding()
-                switch next {
-                case ._comma:
-                    innerParser.state.reader.moveReaderIndex(forwardBy: 1) // consume comma (which *could* be a trailing comma)
-                    
-                    switch try innerParser.state.consumeWhitespaceAndPeekDecoding() {
-                    case ._quote: foundQuote = true
-                    case ._closebrace: foundCloseBrace = true
-                    // Anything else after a comma is not a key; previously `foundQuote`
-                    // stayed true from the prior key and the stray byte was consumed as
-                    // an open quote (e.g. `{"a":1,x":2}` was accepted).
-                    default: foundQuote = false
-                    }
-                case ._closebrace:
-                    foundCloseBrace = true
-                default:
-                    try innerParser.state._throwUnexpectedCharacter(context: "in object", ascii: next)
+                switch try innerParser.state._advanceObjectAfterValueDecoding() {
+                case ._quote: foundQuote = true
+                case ._closebrace: foundCloseBrace = true
+                default: foundQuote = false
                 }
             }
         }
@@ -1115,7 +1101,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         result.reserveCapacity(sizeHint > 0 ? sizeHint : 4)
         
         do throws(CodingError.Decoding) {
-            repeat {
+            while true {
                 let keyStart = state.reader.readOffset
                 let parsed = try state.parsedStringContentAndTrailingQuoteDecoding()
                 let rawKeyEnd = state.reader.readOffset &- 1
@@ -1131,7 +1117,26 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 // Fork policy (vs. upstream d8815e97 last-wins `result[key] = value`):
                 // keep the first occurrence after decoding/validating duplicate values, via single-probe `_modify`.
                 _noopTouch(&result[key, default: value])
-            } while try prepareForDictKeyDecoding(first: false)
+
+                // Fast path for compact `,"` or `}` between dictionary entries; pretty/error outlined.
+                let sepPos = state.reader.readOffset
+                let end = state.reader.endOffset
+                if _fastPath(sepPos < end) {
+                    let sep = state.reader.bytes._loadByteUnchecked(sepPos)
+                    if _fastPath(sep == ._comma && sepPos &+ 1 < end) {
+                        if _fastPath(state.reader.bytes._loadByteUnchecked(sepPos &+ 1) == ._quote) {
+                            state.reader.readOffset = sepPos &+ 2
+                            continue
+                        }
+                    } else if sep == ._closebrace {
+                        state.reader.readOffset = sepPos &+ 1
+                        break
+                    }
+                }
+                if !(try state._advanceDictKeyAfterValueDecoding()) {
+                    break
+                }
+            }
         } catch {
             try state._rethrowWithCodingPath(error)
         }
