@@ -2282,12 +2282,38 @@ struct Wave2DecoderHillclimbTests {
         #expect(throws: CodingError.Decoding.self) { _ = try decode([UInt8].self, "[1,,2]") }
         #expect(throws: CodingError.Decoding.self) { _ = try decode(Wave3InlineByte2.self, #"{"buf":[1,,2]}"#) }
 
-        // 17b. JSONPrimitiveDecoder without OrderedDictionary: first-wins dedup (1..32 keys), peekField + skip parity, dict/array/bytes
+        // 17b. JSONPrimitiveDecoder without OrderedDictionary: first-wins dedup across small (0..16) and large (>16, O(N) Set) structs
+        for uniqueCount in [0, 1, 2, 16, 17, 32, 2_500] {
+            var pairs: [(key: String, value: JSONPrimitive)] = []
+            pairs.reserveCapacity(uniqueCount * 2)
+            for i in 0..<uniqueCount {
+                pairs.append((key: "k\(i)", value: .number(.init(extendedPrecisionRepresentation: "\(i)"))))
+            }
+            // Append duplicates with different values — first-occurrence MUST win and wire order MUST be preserved
+            for i in 0..<uniqueCount {
+                pairs.append((key: "k\(i)", value: .number(.init(extendedPrecisionRepresentation: "\(i + 100_000)"))))
+            }
+            var structDec = JSONPrimitiveDecoder(value: .dictionary(pairs))
+            let collected: [(String, Int)] = try structDec.decodeStruct { s throws(CodingError.Decoding) in
+                var out: [(String, Int)] = []
+                out.reserveCapacity(uniqueCount)
+                try s.decodeEachKeyAndValue { k, v throws(CodingError.Decoding) in
+                    out.append((k, try v.decode(Int.self)))
+                    return false
+                }
+                return out
+            }
+            #expect(collected.count == uniqueCount)
+            for i in 0..<uniqueCount {
+                #expect(collected[i].0 == "k\(i)" && collected[i].1 == i)
+            }
+        }
+
+        // Dictionary decode first-wins dedup on JSONPrimitiveDecoder
         var dupPairs: [(key: String, value: JSONPrimitive)] = []
         for i in 0..<20 {
             dupPairs.append((key: "k\(i)", value: .number(.init(extendedPrecisionRepresentation: "\(i)"))))
         }
-        // Append duplicates with different values — first-occurrence MUST win
         for i in 0..<20 {
             dupPairs.append((key: "k\(i)", value: .number(.init(extendedPrecisionRepresentation: "\(i + 1000)"))))
         }
@@ -2301,9 +2327,12 @@ struct Wave2DecoderHillclimbTests {
         let decodedOptDict = try primNullDec.decode([String: Int?].self)
         #expect(decodedOptDict["a"] == Optional<Int>.none)
 
-        // peekField + withWrappingDecoderSkippingPeekedField exact parity between JSONParserDecoder and JSONPrimitiveDecoder
+        // peekField + withWrappingDecoderSkippingPeekedField (Mode 2) & withWrappingDecoder (Mode 1) parity on compact AND pretty `": "` / `" : "` JSON
         let peekCases: [String] = [
             #"{"$type":"lead","a":1,"b":2}"#,
+            #"{"$type": "lead", "a": 1, "b": 2}"#,
+            #"{"a": 1, "$type" : "mid", "b": 2}"#,
+            #"{"a": 1, "$type":   "midSpaces", "b": 2}"#,
             #"{"a":1,"$type":"mid","b":2}"#,
             #"{"a":1,"b":2,"$type":"tail"}"#,
             #"{"a":1,"b":2}"#,
@@ -2316,6 +2345,38 @@ struct Wave2DecoderHillclimbTests {
             var primDec = JSONPrimitiveDecoder(value: prim)
             let primRes = try primDec.decode(Wave3PeekAndSkipPayload.self)
             #expect(primRes == parserRes, "JSONPrimitiveDecoder peekField parity mismatch on \(json)")
+
+            // Mode 1: peekField + withWrappingDecoder where decodeEachField intentionally leaves "$type" unconsumed
+            struct Mode1PeekSkip: JSONDecodable {
+                let tag: String?
+                let sum: Int
+                static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Mode1PeekSkip {
+                    try decoder.decodeStruct { s throws(CodingError.Decoding) in
+                        let tag = try s.peekField(key: "$type") { d throws(CodingError.Decoding) in
+                            try d.decode(String.self)
+                        }
+                        let sum = try s.withWrappingDecoder { wrapped throws(CodingError.Decoding) in
+                            try wrapped.decodeStruct { inner throws(CodingError.Decoding) in
+                                var total = 0
+                                var isIntField = false
+                                try inner.decodeEachField({ field throws(CodingError.Decoding) in
+                                    isIntField = field.matches("a") || field.matches("b")
+                                }, andValue: { val throws(CodingError.Decoding) in
+                                    // Leave "$type" value completely untouched (triggers Mode 1 value-skip jump!)
+                                    if isIntField {
+                                        total += try val.decode(Int.self)
+                                    }
+                                })
+                                return total
+                            }
+                        }
+                        return Mode1PeekSkip(tag: tag, sum: sum)
+                    }
+                }
+            }
+            let m1 = try decode(Mode1PeekSkip.self, json)
+            #expect(m1.tag == parserRes.tag)
+            #expect(m1.sum == parserRes.remaining.reduce(0) { $0 + $1.1 })
         }
 
         // JSONPrimitiveDecoder decodeBytes (base64 string + byte array) & decode([Int])
@@ -2324,7 +2385,7 @@ struct Wave2DecoderHillclimbTests {
         var primArrDec = JSONPrimitiveDecoder(value: .array([.number(.init(extendedPrecisionRepresentation: "10")), .number(.init(extendedPrecisionRepresentation: "20"))]))
         #expect(try primArrDec.decode([Int].self) == [10, 20])
 
-        // 17c. Non-conforming floats without FloatingPointNonConformingStringValueVisitor
+        // 17c. Non-conforming floats (including Unicode canonical equivalence NFC <-> NFD parity with JSONPrimitive)
         let ncfDecoder = NewJSONDecoder(options: .init(
             nonConformingFloatDecodingStrategy: .convertFromString(positiveInfinity: "+INF", negativeInfinity: "-INF", nan: "NaN")
         ))
@@ -2334,6 +2395,21 @@ struct Wave2DecoderHillclimbTests {
         #expect(negInf.d == -.infinity && negInf.f == -.infinity)
         let nanVal = try ncfDecoder.decode(Wave3NonConformingFloats.self, from: Data(#"{"d":"NaN","f":"NaN"}"#.utf8).bytes)
         #expect(nanVal.d.isNaN && nanVal.f.isNaN)
+
+        // Unicode canonical equivalence (NFC sentinel vs NFD wire JSON and vice versa)
+        let ncfUnicodeDecoder = NewJSONDecoder(options: .init(
+            nonConformingFloatDecodingStrategy: .convertFromString(
+                positiveInfinity: "caf\u{00E9}",
+                negativeInfinity: "-cafe\u{0301}",
+                nan: "na\u{00F1}"
+            )
+        ))
+        let nfdPos = try ncfUnicodeDecoder.decode(Wave3NonConformingFloats.self, from: Data("{\"d\":\"cafe\u{0301}\",\"f\":\"cafe\\u0301\"}".utf8).bytes)
+        #expect(nfdPos.d == .infinity && nfdPos.f == .infinity)
+        let nfcNeg = try ncfUnicodeDecoder.decode(Wave3NonConformingFloats.self, from: Data("{\"d\":\"-caf\u{00E9}\",\"f\":\"-caf\\u00E9\"}".utf8).bytes)
+        #expect(nfcNeg.d == -.infinity && nfcNeg.f == -.infinity)
+        let nfdNan = try ncfUnicodeDecoder.decode(Wave3NonConformingFloats.self, from: Data("{\"d\":\"nan\u{0303}\",\"f\":\"nan\u{0303}\"}".utf8).bytes)
+        #expect(nfdNan.d.isNaN && nfdNan.f.isNaN)
 
         // Mismatch under .convertFromString and .throw preserve codingPath
         do {

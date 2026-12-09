@@ -702,10 +702,17 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 if _slowPath(colon != ._colon) {
                     try innerParser.state._throwUnexpectedCharacter(context: "in between object key and value", ascii: colon)
                 }
-                innerParser.state.reader.moveReaderIndex(forwardBy: 1) // consume colon
+                let afterColon = innerParser.state.reader.readOffset &+ 1
+                let postColonOffset: Int
+                if afterColon < innerParser.state.reader.endOffset &&
+                   innerParser.state.reader.bytes._loadByteUnchecked(afterColon) == ._space {
+                    postColonOffset = afterColon &+ 1
+                } else {
+                    postColonOffset = afterColon
+                }
+                innerParser.state.reader.readOffset = postColonOffset
 
                 if matched {
-                    let postColonOffset = innerParser.state.reader.readOffset
                     let savedNode = innerParser.state.currentTopCodingPathNode.pointee
                     innerParser.state.currentTopCodingPathNode.pointee.setDictionaryKey(start: keyStart, end: rawKeyEnd)
                     defer { self.innerParser.state.currentTopCodingPathNode.pointee = savedNode }

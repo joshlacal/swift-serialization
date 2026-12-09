@@ -91,6 +91,20 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         public let sizeHint: Int?
         public let codingPath: CodingPath
         
+        @inline(never)
+        @_optimize(size)
+        private static func _dedupLarge(_ elements: [(key: String, value: JSONPrimitive)]) -> [(key: String, value: JSONPrimitive)] {
+            var seen = Set<String>(minimumCapacity: elements.count)
+            var deduped = [(key: String, value: JSONPrimitive)]()
+            deduped.reserveCapacity(elements.count)
+            for pair in elements {
+                if seen.insert(pair.key).inserted {
+                    deduped.append(pair)
+                }
+            }
+            return deduped
+        }
+
         @_optimize(size)
         init(elements: [(key: String, value: JSONPrimitive)], options: Options, codingPath: CodingPath, depth: Int = 0) throws(CodingError.Decoding) {
             // Check depth limit before creating container
@@ -99,17 +113,27 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             }
             
             // Collapse duplicate keys to the first occurrence while preserving wire order.
-            var deduped = [(key: String, value: JSONPrimitive)]()
-            deduped.reserveCapacity(elements.count)
-            for pair in elements {
-                var isDup = false
-                for existing in deduped where existing.key == pair.key {
-                    isDup = true
-                    break
+            // Fast paths avoid heap Set allocation for <=16-field structs while switching
+            // to O(N) Set<String> above 16 keys to prevent O(N²) DoS on large untrusted objects.
+            let deduped: [(key: String, value: JSONPrimitive)]
+            if elements.count <= 1 {
+                deduped = elements
+            } else if elements.count <= 16 {
+                var out = [(key: String, value: JSONPrimitive)]()
+                out.reserveCapacity(elements.count)
+                for pair in elements {
+                    var isDup = false
+                    for existing in out where existing.key == pair.key {
+                        isDup = true
+                        break
+                    }
+                    if !isDup {
+                        out.append(pair)
+                    }
                 }
-                if !isDup {
-                    deduped.append(pair)
-                }
+                deduped = out
+            } else {
+                deduped = Self._dedupLarge(elements)
             }
             self.elements = deduped
             self.sizeHint = deduped.count

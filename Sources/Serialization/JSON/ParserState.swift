@@ -308,7 +308,12 @@ extension JSONParserDecoder {
             if _slowPath(colon != ._colon) {
                 try _throwUnexpectedCharacter(context: "in between object key and value", ascii: colon)
             }
-            reader.moveReaderIndex(forwardBy: 1)
+            let next = reader.readOffset &+ 1
+            if next < reader.endOffset && reader.bytes._loadByteUnchecked(next) == ._space {
+                reader.readOffset = next &+ 1
+            } else {
+                reader.readOffset = next
+            }
         }
 
         /// Cold path after decoding an expected-order object field when the following bytes are not compact `,"` or `}`.
@@ -1375,52 +1380,27 @@ extension JSONParserDecoder {
             }
         }
         
-        @inline(never)
-        @_optimize(size)
-        private static func _utf8SpanEqualsString(_ lhs: borrowing UTF8Span, _ rhs: String) -> Bool {
-            let lBytes = lhs.span.bytes
-            let rBytes = rhs.utf8Span.span.bytes
-            let count = lBytes.byteCount
-            guard count == rBytes.byteCount else { return false }
-            if count == 0 { return true }
-            return lBytes.withUnsafeBytes { lb in
-                rBytes.withUnsafeBytes { rb in
-                    DecodingFieldUTF8SpanRawByteEquivalanceComparator._rawBytesEqual(
-                        lb.baseAddress!.assumingMemoryBound(to: UInt8.self),
-                        rb.baseAddress!.assumingMemoryBound(to: UInt8.self),
-                        count: count
-                    )
-                }
-            }
-        }
-
         /// Matches a non-conforming floating-point string token (caller verified opening `"`).
+        /// Uses Swift `String` canonical equivalence (matching `JSONPrimitive.swift`).
+        /// Non-generic `@usableFromInline @inline(never)` so Embedded client `.o` files call
+        /// once into `NewCodable` instead of duplicating Unicode normalizers per client.
         /// Returns `0` for `+inf`, `1` for `-inf`, `2` for `nan`, or throws `typeMismatch`.
-        @inline(never)
-        @_optimize(size)
-        @_lifetime(self: copy self)
-        private mutating func _decodeNonConformingFloatKind(expectedTypeDescription: String) throws(CodingError.Decoding) -> UInt8 {
-            reader.moveReaderIndex(forwardBy: 1) // consume opening '"'
-            let str = try decodeStringValueDecoding()
-            if case .convertFromString(let positiveInfinity, let negativeInfinity, let nan) = self.options[].nonConformingFloatDecodingStrategy {
-                let span = str.utf8Span
-                if Self._utf8SpanEqualsString(span, positiveInfinity) { return 0 }
-                if Self._utf8SpanEqualsString(span, negativeInfinity) { return 1 }
-                if Self._utf8SpanEqualsString(span, nan) { return 2 }
-            }
-            throw CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription, actualValueDescription: str, at: self.codingPath)
-        }
-
         @usableFromInline
         @inline(never)
         @_optimize(size)
         @_lifetime(self: copy self)
-        mutating func _decodeNonConformingFloat<T: BinaryFloatingPoint>(_ t: T.Type) throws(CodingError.Decoding) -> T {
-            switch try _decodeNonConformingFloatKind(expectedTypeDescription: "\(T.self)") {
-            case 0: return T.infinity
-            case 1: return -T.infinity
-            default: return T.nan
+        internal mutating func _decodeNonConformingFloatKind(expectedTypeDescription: StaticString) throws(CodingError.Decoding) -> UInt8 {
+            reader.moveReaderIndex(forwardBy: 1) // consume opening '"'
+            let str = try decodeStringValueDecoding()
+            if case .convertFromString(let positiveInfinity, let negativeInfinity, let nan) = self.options[].nonConformingFloatDecodingStrategy {
+                switch str {
+                case positiveInfinity: return 0
+                case negativeInfinity: return 1
+                case nan: return 2
+                default: break
+                }
             }
+            throw CodingError.typeMismatch(expectedTypeDescription: expectedTypeDescription.description, actualValueDescription: str, at: self.codingPath)
         }
 
         @usableFromInline
@@ -1434,7 +1414,11 @@ extension JSONParserDecoder {
                 }
             }
             if firstByte == ._quote {
-                return try _decodeNonConformingFloat(Double.self)
+                switch try _decodeNonConformingFloatKind(expectedTypeDescription: "Double") {
+                case 0: return .infinity
+                case 1: return -.infinity
+                default: return .nan
+                }
             }
             try _throwDecodingError(expectedTypeDescription: "floating point number")
         }
@@ -1450,7 +1434,11 @@ extension JSONParserDecoder {
                 }
             }
             if firstByte == ._quote {
-                return try _decodeNonConformingFloat(Float.self)
+                switch try _decodeNonConformingFloatKind(expectedTypeDescription: "Float") {
+                case 0: return .infinity
+                case 1: return -.infinity
+                default: return .nan
+                }
             }
             try _throwDecodingError(expectedTypeDescription: "floating point number")
         }
