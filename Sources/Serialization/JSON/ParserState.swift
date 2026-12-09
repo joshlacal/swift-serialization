@@ -2777,6 +2777,8 @@ extension JSONParserDecoder {
                             if d < 10 {
                                 if expVal < 10_000 {
                                     expVal = expVal &* 10 &+ Int(d)
+                                } else {
+                                    isTruncated = true
                                 }
                                 offset &+= 1
                             } else {

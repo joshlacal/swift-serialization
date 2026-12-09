@@ -479,6 +479,20 @@ struct Wave2DecoderHillclimbTests {
                 #expect(actual.bitPattern == expected.bitPattern, "Double mismatch on \(s)")
             }
         }
+        // Extreme exponents exceeding the fast-path 10_000 clamp must set `isTruncated = true`
+        // and fall back to exact C-locale strtod_l / strtof_l (no silent cancellation or false throw).
+        let hugeUnderflow = "1" + String(repeating: "0", count: 10_018) + "e-100000" // 10^-89982 -> must throw
+        let hugeOverflow = "0." + String(repeating: "0", count: 10_000) + "1e100000" // 10^89999 -> must throw
+        let hugeExactOne = "1" + String(repeating: "0", count: 100_000) + "e-100000" // exact 1.0
+        let hugeFracExactOne = "0." + String(repeating: "0", count: 99_999) + "1e100000" // exact 1.0
+        #expect(throws: CodingError.Decoding.self) { _ = try decode(Double.self, hugeUnderflow) }
+        #expect(throws: CodingError.Decoding.self) { _ = try decode(Float.self, hugeUnderflow) }
+        #expect(throws: CodingError.Decoding.self) { _ = try decode(Double.self, hugeOverflow) }
+        #expect(throws: CodingError.Decoding.self) { _ = try decode(Float.self, hugeOverflow) }
+        #expect(try decode(Double.self, hugeExactOne) == 1.0)
+        #expect(try decode(Float.self, hugeExactOne) == 1.0)
+        #expect(try decode(Double.self, hugeFracExactOne) == 1.0)
+        #expect(try decode(Float.self, hugeFracExactOne) == 1.0)
     }
 
     // MARK: 3. Unified <=64-Bit & 128-Bit Integer Edge Matrix + Int.KeyDecodingVisitor
