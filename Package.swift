@@ -45,7 +45,7 @@ let macroSwiftSettings: [SwiftSetting] = [
 ]
 
 let package = Package(
-    name: "swift-serialization",
+    name: "swift-serialization-simd",
     products: [
         .library(name: "NewCodable", targets: ["NewCodable"]),
     ],

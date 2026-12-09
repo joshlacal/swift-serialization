@@ -1,20 +1,19 @@
-# Swift Serialization
+# Swift Serialization (SIMD fork)
 
-[![Swift Versions](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fswiftlang%2Fswift-serialization%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/swiftlang/swift-serialization)
-[![Platforms](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fswiftlang%2Fswift-serialization%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/swiftlang/swift-serialization)
+`swift-serialization-simd` is a fork of [`swiftlang/swift-serialization`](https://github.com/swiftlang/swift-serialization), based on upstream commit `d8815e97`. It keeps the upstream module name (`NewCodable`) and public API, with a few additions, and adds JSON decoding and encoding performance work, input-safety fixes, and a few behavior changes that are listed under [Fork Notes](#fork-notes). It is not an official Swift project release; for the upstream package, its documentation and its issue tracker, use the link above.
 
 Swift Serialization is a cross-platform Swift package for decoding and encoding directly to and from Swift values. It's designed as an alternative to `Codable` with an emphasis on Embedded Swift support, enhanced performance, and adoption of modern Swift features like noncopyable types, spans, and typed throws.
 
 
 ## Getting Started
 
-Add Swift Serialization as a dependency of your package:
+Add this fork as a dependency of your package. It has no version tags yet, so pin a revision or follow `main`:
 
 ```swift
 dependencies: [
     .package(
-        url: "https://github.com/swiftlang/swift-serialization.git",
-        .upToNextMinor(from: "0.0.1")
+        url: "https://github.com/joshlacal/swift-serialization-simd.git",
+        branch: "main"
     )
 ]
 ```
@@ -25,10 +24,12 @@ Then add the library to the target that needs it:
 .target(
     name: "MyTarget",
     dependencies: [
-        .product(name: "NewCodable", package: "swift-serialization")
+        .product(name: "NewCodable", package: "swift-serialization-simd")
     ]
 )
 ```
+
+A package graph can hold only one package that provides the `NewCodable` module, so don't depend on this fork and on `swiftlang/swift-serialization` at the same time.
 
 ### Swift Versions
 
@@ -163,9 +164,18 @@ Swift Serialization targets the following platforms:
 
 ## Fork Notes
 
+### What This Fork Changes
+
+- **Faster container skipping.** `fastSkipValue` and `fastSkipContainer` scan 64 bytes (16 on the fallback path) at a time without branching on each byte, which speeds up skipping unknown or unwanted fields.
+- **A concrete decoder entry point.** `JSONDecodable` has a requirement that takes `JSONParserDecoder` directly, with a default implementation, so a model defined in another module can be decoded without going through the unspecialized generic `decode(from:)`.
+- **Decoder and encoder hot paths.** Integer and floating-point parsing in the decoder and number formatting in the encoder have shorter fast paths.
+- **Input safety.** Input-reachable traps in the parser, the primitive decoder and the encoder are replaced with thrown errors; recursion depth is bounded on every container path; floating-point fallback parsing no longer depends on the process locale.
+- **Raw JSON.** Raw JSON encoding is split into unchecked and validated APIs.
+- **Duplicate object keys.** Dictionary decoding keeps the first occurrence of a duplicate key; see below.
+
 ### Duplicate Object Keys
 
-This local fork (based on upstream `swiftlang/swift-serialization` commit `d8815e97`) standardizes `[Key: Value]` dictionary decoding on **first-occurrence-wins**:
+This fork (based on upstream `swiftlang/swift-serialization` commit `d8815e97`) standardizes `[Key: Value]` dictionary decoding on **first-occurrence-wins**:
 
 - **Dictionary decoding (`[Key: Value]`):** `NewJSONDecoder` / `JSONParserDecoder` fast paths, `JSONPrimitiveDecoder`, `CommonDecoder`'s default dictionary implementation, `DictionaryCodingStrategy`, and `AdaptorDecoder` bridging (`JSONPrimitive.makeDictionary` and `CommonCodablePrimitive.makeDictionary`) all keep the **first occurrence** of a duplicate key (including a leading `null` for optional values) while still validating subsequent duplicate entries (`JSONDecodable`, `CommonDecodable`, and `DictionaryCodingStrategy` decode and validate every duplicate value; `AdaptorDecoder` syntactically validates every entry before `makeDictionary` keeps the first occurrence). This matches Swift Foundation's `JSONDecoder` and preserves Petrel's iOS 18↔26 backend parity contract.
 - **Intentional deviation from upstream (`d8815e97`):** Pristine upstream `swiftlang/swift-serialization` (`d8815e97`) used last-occurrence-wins (`result[key] = value`) on `JSONParserDecoder` fast paths, `CommonDecoder`'s default dictionary decode, `DictionaryCodingStrategy`, and `CommonCodablePrimitive.makeDictionary`, whereas `JSONPrimitiveDecoder` and `JSONPrimitive.makeDictionary` kept the first occurrence.
@@ -182,7 +192,7 @@ swift package benchmark
 
 ## Documentation
 
-The API documentation is built with DocC and published on the [Swift Package Index](https://swiftpackageindex.com/swiftlang/swift-serialization). To preview it locally:
+The API documentation is built with DocC and published for the upstream package on the [Swift Package Index](https://swiftpackageindex.com/swiftlang/swift-serialization). To preview this fork's documentation locally:
 
 ```sh
 swift package --disable-sandbox preview-documentation --target NewCodable
