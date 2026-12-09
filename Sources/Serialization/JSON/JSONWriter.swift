@@ -25,6 +25,8 @@ internal struct JSONWriter: ~Copyable {
     internal let pretty: Bool
     @usableFromInline
     internal let withoutEscapingSlashes: Bool
+    @usableFromInline
+    internal var omitRootObjectBraces = false
     
     @usableFromInline
     internal var data: GrowableEncodingBytes
@@ -1922,8 +1924,12 @@ internal struct JSONWriter: ~Copyable {
     mutating func prepareForObjectKey(first: Bool) {
         if _slowPath(pretty) {
             if first {
-                self.write(ascii: ._newline)
-                incIndent()
+                if _slowPath(omitRootObjectBraces) {
+                    omitRootObjectBraces = false
+                } else {
+                    self.write(ascii: ._newline)
+                    incIndent()
+                }
             } else {
                 self.write(",\n")
             }

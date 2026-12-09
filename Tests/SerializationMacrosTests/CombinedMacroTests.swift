@@ -1375,9 +1375,9 @@ struct CombinedMacroTests {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
                     case .north:
-                        try encoder.encodeEnumCase(JSONCodingFields(.north))
+                        try encoder._encodeEnumCaseSafe("north")
                     case .south:
-                        try encoder.encodeEnumCase(JSONCodingFields(.south))
+                        try encoder._encodeEnumCaseSafe("south")
                     }
                 }
             }
@@ -1648,11 +1648,11 @@ struct CombinedMacroTests {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
                     case .circle(let radius):
-                        try encoder.encodeEnumCase(JSONCodingFields(.circle), associatedValueCount: 1) { valueEncoder throws(CodingError.Encoding) in
+                        try encoder._encodeEnumCaseSafe("circle", associatedValueCount: 1) { valueEncoder throws(CodingError.Encoding) in
                             try valueEncoder.encode(field: JSONCodingFields.CircleFields(.radius), value: radius)
                         }
                     case .point:
-                        try encoder.encodeEnumCase(JSONCodingFields(.point))
+                        try encoder._encodeEnumCaseSafe("point")
                     }
                 }
             }

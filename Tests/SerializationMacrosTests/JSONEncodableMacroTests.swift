@@ -598,13 +598,13 @@ struct JSONEncodableMacroTests {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
                     case .north:
-                        try encoder.encodeEnumCase(JSONCodingFields.north)
+                        try encoder._encodeEnumCaseSafe("north")
                     case .south:
-                        try encoder.encodeEnumCase(JSONCodingFields.south)
+                        try encoder._encodeEnumCaseSafe("south")
                     case .east:
-                        try encoder.encodeEnumCase(JSONCodingFields.east)
+                        try encoder._encodeEnumCaseSafe("east")
                     case .west:
-                        try encoder.encodeEnumCase(JSONCodingFields.west)
+                        try encoder._encodeEnumCaseSafe("west")
                     }
                 }
             }
@@ -678,11 +678,11 @@ struct JSONEncodableMacroTests {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
                     case .circle(let radius):
-                        try encoder.encodeEnumCase(JSONCodingFields.circle, associatedValueCount: 1) { valueEncoder throws(CodingError.Encoding) in
+                        try encoder._encodeEnumCaseSafe("circle", associatedValueCount: 1) { valueEncoder throws(CodingError.Encoding) in
                             try valueEncoder.encode(field: JSONCodingFields.CircleFields.radius, value: radius)
                         }
                     case .rectangle(let width, let height):
-                        try encoder.encodeEnumCase(JSONCodingFields.rectangle, associatedValueCount: 2) { valueEncoder throws(CodingError.Encoding) in
+                        try encoder._encodeEnumCaseSafe("rectangle", associatedValueCount: 2) { valueEncoder throws(CodingError.Encoding) in
                             try valueEncoder.encode(field: JSONCodingFields.RectangleFields.width, value: width)
                             try valueEncoder.encode(field: JSONCodingFields.RectangleFields.height, value: height)
                         }
@@ -744,11 +744,11 @@ struct JSONEncodableMacroTests {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
                     case .success(let value):
-                        try encoder.encodeEnumCase(JSONCodingFields.success, associatedValueCount: 1) { valueEncoder throws(CodingError.Encoding) in
+                        try encoder._encodeEnumCaseSafe("success", associatedValueCount: 1) { valueEncoder throws(CodingError.Encoding) in
                             try valueEncoder.encode(field: JSONCodingFields.SuccessFields.value, value: value)
                         }
                     case .failure:
-                        try encoder.encodeEnumCase(JSONCodingFields.failure)
+                        try encoder._encodeEnumCaseSafe("failure")
                     }
                 }
             }
@@ -822,11 +822,11 @@ struct JSONEncodableMacroTests {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
                     case .single(let _0):
-                        try encoder.encodeEnumCase(JSONCodingFields.single, associatedValueCount: 1) { valueEncoder throws(CodingError.Encoding) in
+                        try encoder._encodeEnumCaseSafe("single", associatedValueCount: 1) { valueEncoder throws(CodingError.Encoding) in
                             try valueEncoder.encode(field: JSONCodingFields.SingleFields._0, value: _0)
                         }
                     case .pair(let _0, let _1):
-                        try encoder.encodeEnumCase(JSONCodingFields.pair, associatedValueCount: 2) { valueEncoder throws(CodingError.Encoding) in
+                        try encoder._encodeEnumCaseSafe("pair", associatedValueCount: 2) { valueEncoder throws(CodingError.Encoding) in
                             try valueEncoder.encode(field: JSONCodingFields.PairFields._0, value: _0)
                             try valueEncoder.encode(field: JSONCodingFields.PairFields._1, value: _1)
                         }
@@ -876,9 +876,9 @@ struct JSONEncodableMacroTests {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
                     switch self {
                     case .inProgress:
-                        try encoder.encodeEnumCase(JSONCodingFields.inProgress)
+                        try encoder._encodeEnumCaseSafe("in_progress")
                     case .done:
-                        try encoder.encodeEnumCase(JSONCodingFields.done)
+                        try encoder._encodeEnumCaseSafe("done")
                     }
                 }
             }

@@ -2536,7 +2536,11 @@ func makeEnumEncodableExtension(
         switchCases = ""
     } else {
         switchCases = cases.map { enumCase -> String in
+            let isSafeJSONCase = expansion.isJSONFormat && isJSONSafeKey(enumCase.key)
             if enumCase.associatedValues.isEmpty {
+                if isSafeJSONCase {
+                    return "case .\(enumCase.name): try encoder._encodeEnumCaseSafe(\(swiftStringLiteral(enumCase.key)))"
+                }
                 let fieldRef = peerInfo.multiFormat
                     ? "\(expansion.fieldTypeName)(.\(enumCase.name))"
                     : "\(expansion.fieldTypeName).\(enumCase.name)"
@@ -2556,6 +2560,14 @@ func makeEnumEncodableExtension(
                     }
                 }.joined(separator: "\n        ")
 
+                if isSafeJSONCase {
+                    return """
+                    case .\(enumCase.name)(\(bindings)):
+                        try encoder._encodeEnumCaseSafe(\(swiftStringLiteral(enumCase.key)), associatedValueCount: \(enumCase.associatedValues.count)) { valueEncoder throws(CodingError.Encoding) in
+                            \(encodeStatements)
+                        }
+                    """
+                }
                 return """
                 case .\(enumCase.name)(\(bindings)):
                     try encoder.encodeEnumCase(\(fieldRef), associatedValueCount: \(enumCase.associatedValues.count)) { valueEncoder throws(CodingError.Encoding) in

@@ -10,10 +10,6 @@
 //
 //===----------------------------------------------------------------------===//
 
-// NOTE: Sorted-key output is not implemented (pretty printing is, via `Options.pretty`). Open question:
-// add a `sortedKeys` option (requires buffering each object's members before writing) or leave key
-// order to the caller's encode order?
-
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 public struct NewJSONEncoder {
@@ -78,8 +74,8 @@ public struct NewJSONEncoder {
             case base64
         }
 
-        @usableFromInline
-        var assumesTopLevelDictionary = false // NOTE: Not implemented; setting it has no effect. Open question: implement brace-less top-level objects or remove the option.
+        /// When `true`, omits the outermost `{` and `}` braces when encoding a top-level JSON object.
+        public var assumesTopLevelDictionary: Bool
         @usableFromInline
         internal var nonConformingFloatEncodingStrategy: NonConformingFloatEncodingStrategy
         @usableFromInline
@@ -89,13 +85,16 @@ public struct NewJSONEncoder {
         @usableFromInline
         internal var initialCapacity: Int
         public var bytesEncodingStrategy: BytesEncodingStrategy
+        /// When `true`, deterministically sorts object keys in lexicographical UTF-8 order recursively.
+        public var sortedKeys: Bool
         
         public init(assumesTopLevelDictionary: Bool = false,
                     nonConformingFloatEncodingStrategy: NonConformingFloatEncodingStrategy = .throw,
                     withoutEscapingSlashes: Bool = false,
                     pretty: Bool = false,
                     initialCapacity: Int = 0,
-                    bytesEncodingStrategy: BytesEncodingStrategy = .array
+                    bytesEncodingStrategy: BytesEncodingStrategy = .array,
+                    sortedKeys: Bool = false
         ) {
             self.assumesTopLevelDictionary = assumesTopLevelDictionary
             self.nonConformingFloatEncodingStrategy = nonConformingFloatEncodingStrategy
@@ -103,6 +102,7 @@ public struct NewJSONEncoder {
             self.pretty = pretty
             self.initialCapacity = initialCapacity
             self.bytesEncodingStrategy = bytesEncodingStrategy
+            self.sortedKeys = sortedKeys
         }
     }
     
@@ -121,8 +121,13 @@ public struct NewJSONEncoder {
     @inlinable
     public func encode(_ value: borrowing some JSONEncodable & ~Copyable) throws(CodingError.Encoding) -> GrowableEncodingBytes {
         var opts = self.options
+        let needsSort = opts.sortedKeys
+        if _slowPath(needsSort) {
+            opts.pretty = false
+            opts.assumesTopLevelDictionary = false
+        }
         var rootNode = JSONDirectEncoder.CodingPathNode.root
-        return try withUnsafePointer(to: &opts) { optsPtr throws(CodingError.Encoding) in
+        let encoded: GrowableEncodingBytes = try withUnsafePointer(to: &opts) { optsPtr throws(CodingError.Encoding) in
             try withUnsafeMutablePointer(to: &rootNode) { rootPtr throws(CodingError.Encoding) in
                 var state = JSONDirectEncoder.State(optionsPtr: optsPtr, topCodingPathNode: rootPtr)
                 try withUnsafeMutablePointer(to: &state) { statePtr throws(CodingError.Encoding) in
@@ -132,14 +137,27 @@ public struct NewJSONEncoder {
                 return state.takeBytes()
             }
         }
+        if _slowPath(needsSort) {
+            return Self._sortJSONKeys(
+                encoded,
+                pretty: self.options.pretty,
+                assumesTopLevelDictionary: self.options.assumesTopLevelDictionary
+            )
+        }
+        return encoded
     }
     
     @_disfavoredOverload
     @inlinable
     public func encode(_ value: borrowing some CommonEncodable & ~Copyable) throws(CodingError.Encoding) -> GrowableEncodingBytes {
         var opts = self.options
+        let needsSort = opts.sortedKeys
+        if _slowPath(needsSort) {
+            opts.pretty = false
+            opts.assumesTopLevelDictionary = false
+        }
         var rootNode = JSONDirectEncoder.CodingPathNode.root
-        return try withUnsafePointer(to: &opts) { optsPtr throws(CodingError.Encoding) in
+        let encoded: GrowableEncodingBytes = try withUnsafePointer(to: &opts) { optsPtr throws(CodingError.Encoding) in
             try withUnsafeMutablePointer(to: &rootNode) { rootPtr throws(CodingError.Encoding) in
                 var state = JSONDirectEncoder.State(optionsPtr: optsPtr, topCodingPathNode: rootPtr)
                 try withUnsafeMutablePointer(to: &state) { statePtr throws(CodingError.Encoding) in
@@ -149,13 +167,21 @@ public struct NewJSONEncoder {
                 return state.takeBytes()
             }
         }
+        if _slowPath(needsSort) {
+            return Self._sortJSONKeys(
+                encoded,
+                pretty: self.options.pretty,
+                assumesTopLevelDictionary: self.options.assumesTopLevelDictionary
+            )
+        }
+        return encoded
     }
     
     // NOTE: Open question: replace this closure-based form with a span-returning interface once lifetime
     // dependence on a returned owner is expressible.
     @inlinable
     public func encode<T: ~Copyable>(_ value: borrowing some JSONEncodable & ~Copyable, _ resultSpanClosure: (RawSpan) throws(CodingError.Encoding) -> T) throws(CodingError.Encoding) -> T {
-        if _fastPath(self.options.initialCapacity <= 512) {
+        if _fastPath(self.options.initialCapacity <= 512 && !self.options.sortedKeys) {
             return try withUnsafeTemporaryAllocation(byteCount: 512, alignment: 16) { rawBuf throws(CodingError.Encoding) in
                 var opts = self.options
                 var rootNode = JSONDirectEncoder.CodingPathNode.root
@@ -191,7 +217,7 @@ public struct NewJSONEncoder {
     
     @inlinable
     public func encode<T: ~Copyable>(_ value: borrowing some CommonEncodable & ~Copyable, _ resultSpanClosure: (RawSpan) throws(CodingError.Encoding) -> T) throws(CodingError.Encoding) -> T {
-        if _fastPath(self.options.initialCapacity <= 512) {
+        if _fastPath(self.options.initialCapacity <= 512 && !self.options.sortedKeys) {
             return try withUnsafeTemporaryAllocation(byteCount: 512, alignment: 16) { rawBuf throws(CodingError.Encoding) in
                 var opts = self.options
                 var rootNode = JSONDirectEncoder.CodingPathNode.root
@@ -215,6 +241,382 @@ public struct NewJSONEncoder {
         }
         let bytes: GrowableEncodingBytes = try self.encode(value)
         return try resultSpanClosure(bytes.span.bytes)
+    }
+}
+
+// MARK: - Cold Sorted-Keys Post-Pass (Zero Overhead When `sortedKeys == false`)
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+extension NewJSONEncoder {
+    private enum _SortNode {
+        case raw(start: Int, end: Int)
+        case array(startIdx: Int, count: Int)
+        case object(startIdx: Int, count: Int)
+    }
+
+    private struct _SortEntry {
+        let keyStart: Int     // index of opening '"'
+        let keyEnd: Int       // index after closing '"'
+        let hasEscapes: Bool
+        let valueNode: Int
+        let order: Int
+    }
+
+    private struct _JSONKeySorter {
+        let base: UnsafePointer<UInt8>
+        let count: Int
+        var pos: Int = 0
+        var nodes: [_SortNode] = []
+        var childPool: [Int] = []
+        var entryPool: [_SortEntry] = []
+        var failed: Bool = false
+
+        init(base: UnsafePointer<UInt8>, count: Int) {
+            self.base = base
+            self.count = count
+        }
+
+        mutating func skipWS() {
+            while pos < count {
+                let b = base[pos]
+                if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D {
+                    pos &+= 1
+                } else {
+                    break
+                }
+            }
+        }
+
+        mutating func scanString() -> (start: Int, end: Int, hasEscapes: Bool) {
+            let start = pos
+            guard pos < count && base[pos] == ._quote else {
+                failed = true
+                return (start, start, false)
+            }
+            pos &+= 1
+            var hasEscapes = false
+            while pos < count {
+                let b = base[pos]
+                if b == ._quote {
+                    pos &+= 1
+                    return (start, pos, hasEscapes)
+                }
+                if b == ._backslash {
+                    hasEscapes = true
+                    pos &+= 2
+                } else {
+                    pos &+= 1
+                }
+            }
+            failed = true
+            return (start, pos, hasEscapes)
+        }
+
+        static func hexNibble(_ b: UInt8) -> UInt32? {
+            if b >= 0x30 && b <= 0x39 { return UInt32(b &- 0x30) }
+            if b >= 0x41 && b <= 0x46 { return UInt32(b &- 0x37) }
+            if b >= 0x61 && b <= 0x66 { return UInt32(b &- 0x57) }
+            return nil
+        }
+
+        static func parseHex4(_ base: UnsafePointer<UInt8>, at offset: Int, limit: Int) -> UInt32? {
+            guard offset &+ 4 <= limit,
+                  let d0 = hexNibble(base[offset]),
+                  let d1 = hexNibble(base[offset &+ 1]),
+                  let d2 = hexNibble(base[offset &+ 2]),
+                  let d3 = hexNibble(base[offset &+ 3]) else {
+                return nil
+            }
+            return (d0 &<< 12) | (d1 &<< 8) | (d2 &<< 4) | d3
+        }
+
+        static func appendUTF8(_ scalar: UInt32, to out: inout [UInt8]) {
+            if scalar < 0x80 {
+                out.append(UInt8(truncatingIfNeeded: scalar))
+            } else if scalar < 0x800 {
+                out.append(UInt8(truncatingIfNeeded: 0xC0 | (scalar &>> 6)))
+                out.append(UInt8(truncatingIfNeeded: 0x80 | (scalar & 0x3F)))
+            } else if scalar < 0x10000 {
+                out.append(UInt8(truncatingIfNeeded: 0xE0 | (scalar &>> 12)))
+                out.append(UInt8(truncatingIfNeeded: 0x80 | ((scalar &>> 6) & 0x3F)))
+                out.append(UInt8(truncatingIfNeeded: 0x80 | (scalar & 0x3F)))
+            } else {
+                out.append(UInt8(truncatingIfNeeded: 0xF0 | (scalar &>> 18)))
+                out.append(UInt8(truncatingIfNeeded: 0x80 | ((scalar &>> 12) & 0x3F)))
+                out.append(UInt8(truncatingIfNeeded: 0x80 | ((scalar &>> 6) & 0x3F)))
+                out.append(UInt8(truncatingIfNeeded: 0x80 | (scalar & 0x3F)))
+            }
+        }
+
+        static func unescapeKeyBytes(_ base: UnsafePointer<UInt8>, start: Int, end: Int) -> [UInt8] {
+            var out: [UInt8] = []
+            out.reserveCapacity(end &- start)
+            var i = start
+            while i < end {
+                let b = base[i]
+                if b != ._backslash {
+                    out.append(b)
+                    i &+= 1
+                    continue
+                }
+                i &+= 1
+                guard i < end else { break }
+                let esc = base[i]
+                i &+= 1
+                switch esc {
+                case ._quote, ._backslash, ._slash:
+                    out.append(esc)
+                case 0x62: out.append(0x08) // b
+                case 0x66: out.append(0x0C) // f
+                case 0x6E: out.append(0x0A) // n
+                case 0x72: out.append(0x0D) // r
+                case 0x74: out.append(0x09) // t
+                case 0x75: // uXXXX
+                    if let u1 = parseHex4(base, at: i, limit: end) {
+                        i &+= 4
+                        if u1 >= 0xD800 && u1 <= 0xDBFF,
+                           i &+ 6 <= end,
+                           base[i] == ._backslash,
+                           base[i &+ 1] == 0x75,
+                           let u2 = parseHex4(base, at: i &+ 2, limit: end),
+                           u2 >= 0xDC00 && u2 <= 0xDFFF {
+                            i &+= 6
+                            let cp = 0x10000 &+ ((u1 &- 0xD800) &<< 10) &+ (u2 &- 0xDC00)
+                            appendUTF8(cp, to: &out)
+                        } else {
+                            appendUTF8(u1, to: &out)
+                        }
+                    }
+                default:
+                    out.append(esc)
+                }
+            }
+            return out
+        }
+
+        static func compareEntries(_ a: _SortEntry, _ b: _SortEntry, base: UnsafePointer<UInt8>) -> Bool {
+            let aStart = a.keyStart &+ 1
+            let aEnd = a.keyEnd &- 1
+            let bStart = b.keyStart &+ 1
+            let bEnd = b.keyEnd &- 1
+            if !a.hasEscapes && !b.hasEscapes {
+                let aLen = aEnd &- aStart
+                let bLen = bEnd &- bStart
+                let minLen = aLen < bLen ? aLen : bLen
+                var i = 0
+                while i < minLen {
+                    let ba = base[aStart &+ i]
+                    let bb = base[bStart &+ i]
+                    if ba != bb { return ba < bb }
+                    i &+= 1
+                }
+                if aLen != bLen { return aLen < bLen }
+                return a.order < b.order
+            }
+            let ua = a.hasEscapes
+                ? unescapeKeyBytes(base, start: aStart, end: aEnd)
+                : Array(UnsafeBufferPointer(start: base.advanced(by: aStart), count: aEnd &- aStart))
+            let ub = b.hasEscapes
+                ? unescapeKeyBytes(base, start: bStart, end: bEnd)
+                : Array(UnsafeBufferPointer(start: base.advanced(by: bStart), count: bEnd &- bStart))
+            let minLen = ua.count < ub.count ? ua.count : ub.count
+            var i = 0
+            while i < minLen {
+                if ua[i] != ub[i] { return ua[i] < ub[i] }
+                i &+= 1
+            }
+            if ua.count != ub.count { return ua.count < ub.count }
+            return a.order < b.order
+        }
+
+        mutating func parseValue(depth: Int) -> Int {
+            skipWS()
+            guard pos < count && depth <= JSONWriter.maximumRecursionDepth &+ 8 else {
+                failed = true
+                return 0
+            }
+            let b = base[pos]
+            if b == ._openbrace {
+                pos &+= 1
+                skipWS()
+                if pos < count && base[pos] == ._closebrace {
+                    pos &+= 1
+                    let idx = nodes.count
+                    nodes.append(.object(startIdx: 0, count: 0))
+                    return idx
+                }
+                var localEntries: [_SortEntry] = []
+                var order = 0
+                while pos < count && !failed {
+                    skipWS()
+                    let key = scanString()
+                    if failed { return 0 }
+                    skipWS()
+                    guard pos < count && base[pos] == ._colon else {
+                        failed = true
+                        return 0
+                    }
+                    pos &+= 1
+                    let valNode = parseValue(depth: depth &+ 1)
+                    if failed { return 0 }
+                    localEntries.append(_SortEntry(
+                        keyStart: key.start,
+                        keyEnd: key.end,
+                        hasEscapes: key.hasEscapes,
+                        valueNode: valNode,
+                        order: order
+                    ))
+                    order &+= 1
+                    skipWS()
+                    if pos < count && base[pos] == ._comma {
+                        pos &+= 1
+                        continue
+                    }
+                    if pos < count && base[pos] == ._closebrace {
+                        pos &+= 1
+                        break
+                    }
+                    failed = true
+                    return 0
+                }
+                let basePtr = self.base
+                localEntries.sort { a, b in
+                    Self.compareEntries(a, b, base: basePtr)
+                }
+                let startIdx = entryPool.count
+                entryPool.append(contentsOf: localEntries)
+                let idx = nodes.count
+                nodes.append(.object(startIdx: startIdx, count: localEntries.count))
+                return idx
+            } else if b == ._openbracket {
+                pos &+= 1
+                skipWS()
+                if pos < count && base[pos] == ._closebracket {
+                    pos &+= 1
+                    let idx = nodes.count
+                    nodes.append(.array(startIdx: 0, count: 0))
+                    return idx
+                }
+                var localElems: [Int] = []
+                while pos < count && !failed {
+                    let elemNode = parseValue(depth: depth &+ 1)
+                    if failed { return 0 }
+                    localElems.append(elemNode)
+                    skipWS()
+                    if pos < count && base[pos] == ._comma {
+                        pos &+= 1
+                        continue
+                    }
+                    if pos < count && base[pos] == ._closebracket {
+                        pos &+= 1
+                        break
+                    }
+                    failed = true
+                    return 0
+                }
+                let startIdx = childPool.count
+                childPool.append(contentsOf: localElems)
+                let idx = nodes.count
+                nodes.append(.array(startIdx: startIdx, count: localElems.count))
+                return idx
+            } else if b == ._quote {
+                let s = scanString()
+                let idx = nodes.count
+                nodes.append(.raw(start: s.start, end: s.end))
+                return idx
+            } else {
+                let start = pos
+                while pos < count {
+                    let c = base[pos]
+                    if c == ._comma || c == ._closebracket || c == ._closebrace || c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D {
+                        break
+                    }
+                    pos &+= 1
+                }
+                let idx = nodes.count
+                nodes.append(.raw(start: start, end: pos))
+                return idx
+            }
+        }
+
+        func emit(nodeIdx: Int, isRoot: Bool, assumesTopLevelDictionary: Bool, into writer: inout JSONWriter) {
+            switch nodes[nodeIdx] {
+            case .raw(let start, let end):
+                writer.write(pointer: base.advanced(by: start), count: end &- start)
+            case .array(let startIdx, let elemCount):
+                if elemCount == 0 {
+                    writer.write("[]")
+                    return
+                }
+                writer.write(ascii: ._openbracket)
+                var j = 0
+                while j < elemCount {
+                    writer.prepareForArrayElement(first: j == 0)
+                    emit(nodeIdx: childPool[startIdx &+ j], isRoot: false, assumesTopLevelDictionary: assumesTopLevelDictionary, into: &writer)
+                    j &+= 1
+                }
+                writer.finishArray(empty: false)
+            case .object(let startIdx, let entryCount):
+                let omitBraces = isRoot && assumesTopLevelDictionary
+                if entryCount == 0 {
+                    if !omitBraces {
+                        writer.write("{}")
+                    }
+                    return
+                }
+                if !omitBraces {
+                    writer.write(ascii: ._openbrace)
+                } else if writer.pretty {
+                    writer.omitRootObjectBraces = true
+                }
+                var j = 0
+                while j < entryCount {
+                    let entry = entryPool[startIdx &+ j]
+                    writer.prepareForObjectKey(first: j == 0)
+                    writer.write(pointer: base.advanced(by: entry.keyStart), count: entry.keyEnd &- entry.keyStart)
+                    writer.prepareForObjectValue()
+                    emit(nodeIdx: entry.valueNode, isRoot: false, assumesTopLevelDictionary: assumesTopLevelDictionary, into: &writer)
+                    j &+= 1
+                }
+                if !omitBraces {
+                    writer.finishObject(empty: false)
+                } else {
+                    writer.omitRootObjectBraces = false
+                }
+            }
+        }
+    }
+
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    internal static func _sortJSONKeys(
+        _ input: consuming GrowableEncodingBytes,
+        pretty: Bool,
+        assumesTopLevelDictionary: Bool
+    ) -> GrowableEncodingBytes {
+        let count = input._count
+        if count == 0 {
+            return input
+        }
+        var sortedOut: GrowableEncodingBytes? = nil
+        input.span.bytes.withUnsafeBytes { rawBuf in
+            guard let rawBase = rawBuf.baseAddress else { return }
+            let base = rawBase.assumingMemoryBound(to: UInt8.self)
+            var sorter = _JSONKeySorter(base: base, count: count)
+            let rootIdx = sorter.parseValue(depth: 0)
+            guard !sorter.failed else { return }
+            let initialCap = pretty ? (count &+ (count &>> 1) &+ 16) : count
+            var writer = JSONWriter(pretty: pretty, withoutEscapingSlashes: false, initialCapacity: initialCap)
+            sorter.emit(nodeIdx: rootIdx, isRoot: true, assumesTopLevelDictionary: assumesTopLevelDictionary, into: &writer)
+            var out = writer.data
+            out._releaseIfEmpty()
+            sortedOut = consume out
+        }
+        if let sortedOut = consume sortedOut {
+            return sortedOut
+        }
+        return input
     }
 }
 
@@ -745,7 +1147,12 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         guard _fastPath(state.depth < JSONWriter.maximumRecursionDepth) else {
             throw _tooManyNestedError("dictionary")
         }
-        state.writer.write(ascii: ._openbrace)
+        let omitBraces = state.depth == 0 && state.options.assumesTopLevelDictionary
+        if _fastPath(!omitBraces) {
+            state.writer.write(ascii: ._openbrace)
+        } else if _slowPath(state.writer.pretty) {
+            state.writer.omitRootObjectBraces = true
+        }
 
         let savedParent = state.currentTopCodingPathNode
         var dictionaryNode = CodingPathNode.emptyDictionary(parent: savedParent)
@@ -759,18 +1166,25 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             } catch {
                 let wroteAnyKey = encoder.encodedFirstKey
                 statePtr.pointee.depth &-= 1
-                if wroteAnyKey && statePtr.pointee.writer.pretty {
+                if wroteAnyKey && statePtr.pointee.writer.pretty && !omitBraces {
                     statePtr.pointee.writer.decIndent()
+                }
+                if _slowPath(omitBraces) {
+                    statePtr.pointee.writer.omitRootObjectBraces = false
                 }
                 statePtr.pointee.currentTopCodingPathNode = savedParent
                 throw error
             }
             let isEmpty = !encoder.encodedFirstKey
             statePtr.pointee.depth &-= 1
-            if _fastPath(!statePtr.pointee.writer.pretty) {
-                statePtr.pointee.writer.write(ascii: ._closebrace)
+            if _fastPath(!omitBraces) {
+                if _fastPath(!statePtr.pointee.writer.pretty) {
+                    statePtr.pointee.writer.write(ascii: ._closebrace)
+                } else {
+                    statePtr.pointee.writer.finishObject(empty: isEmpty)
+                }
             } else {
-                statePtr.pointee.writer.finishObject(empty: isEmpty)
+                statePtr.pointee.writer.omitRootObjectBraces = false
             }
             statePtr.pointee.currentTopCodingPathNode = savedParent
         }
@@ -837,30 +1251,63 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     @inline(never)
     @_optimize(size)
     @_lifetime(self: copy self)
-    internal mutating func _beginEnumCase(_ name: UTF8Span) throws(CodingError.Encoding) {
-        do {
-            try state.writer.prepareForObject(depth: state.depth)
-        } catch {
-            throw _tooManyNestedError("enum case")
+    internal mutating func _beginEnumCase(_ name: UTF8Span, checkForEscapes: Bool) throws(CodingError.Encoding) -> Bool {
+        let omitBraces = state.depth == 0 && state.options.assumesTopLevelDictionary
+        if _fastPath(!omitBraces) {
+            do {
+                try state.writer.prepareForObject(depth: state.depth)
+            } catch {
+                throw _tooManyNestedError("enum case")
+            }
+        } else {
+            guard state.depth < JSONWriter.maximumRecursionDepth else {
+                throw _tooManyNestedError("enum case")
+            }
+            if state.writer.pretty {
+                state.writer.omitRootObjectBraces = true
+            }
         }
         state.depth += 1
         state.writer.prepareForObjectKey(first: true)
-        state.writer.serializeStringSpan(name, checkForEscapes: true)
+        state.writer.serializeStringSpan(name, checkForEscapes: checkForEscapes)
         state.writer.prepareForObjectValue()
+        return omitBraces
     }
 
-    // Overload for enums with no associated values.
-    @_optimize(size)
+    @inline(never)
     @_lifetime(self: copy self)
-    public mutating func encodeEnumCase(_ name: UTF8Span) throws(CodingError.Encoding) {
+    internal mutating func _encodeEnumCase(_ name: UTF8Span, checkForEscapes: Bool) throws(CodingError.Encoding) {
+        let omitBraces = state.depth == 0 && state.options.assumesTopLevelDictionary
         if _fastPath(!state.writer.pretty && state.depth &+ 1 < JSONWriter.maximumRecursionDepth) {
             name.span.withUnsafeBufferPointer { buf in
                 let len = buf.count
                 state.writer.data.reserveCapacity(state.writer.data._count &+ len &+ 7)
-                state.writer.data._appendUnchecked(._openbrace)
+                if _fastPath(!omitBraces) {
+                    state.writer.data._appendUnchecked(._openbrace)
+                }
                 if len == 0 || buf.baseAddress == nil {
-                    let lit: StaticString = "\"\":{}}"
-                    state.writer.data._appendUnchecked(from: UnsafeRawPointer(lit.utf8Start), count: 6)
+                    if _fastPath(!omitBraces) {
+                        let lit: StaticString = "\"\":{}}"
+                        state.writer.data._appendUnchecked(from: UnsafeRawPointer(lit.utf8Start), count: 6)
+                    } else {
+                        let lit: StaticString = "\"\":{}"
+                        state.writer.data._appendUnchecked(from: UnsafeRawPointer(lit.utf8Start), count: 5)
+                    }
+                } else if !checkForEscapes {
+                    state.writer.data._appendUnchecked(._quote)
+                    JSONWriter._copySmallBytes(state.writer.data._freePointer, from: UnsafeRawPointer(buf.baseAddress.unsafelyUnwrapped), count: len)
+                    state.writer.data._count &+= len
+                    let dst = state.writer.data._freePointer
+                    dst.storeBytes(of: ._quote, toByteOffset: 0, as: UInt8.self)
+                    dst.storeBytes(of: ._colon, toByteOffset: 1, as: UInt8.self)
+                    dst.storeBytes(of: ._openbrace, toByteOffset: 2, as: UInt8.self)
+                    dst.storeBytes(of: ._closebrace, toByteOffset: 3, as: UInt8.self)
+                    if _fastPath(!omitBraces) {
+                        dst.storeBytes(of: ._closebrace, toByteOffset: 4, as: UInt8.self)
+                        state.writer.data._count &+= 5
+                    } else {
+                        state.writer.data._count &+= 4
+                    }
                 } else {
                     state.writer._writeQuotedBytesReserved(
                         buf.baseAddress.unsafelyUnwrapped,
@@ -872,45 +1319,131 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
                     let dst = state.writer.data._freePointer
                     dst.storeBytes(of: ._openbrace, toByteOffset: 0, as: UInt8.self)
                     dst.storeBytes(of: ._closebrace, toByteOffset: 1, as: UInt8.self)
-                    dst.storeBytes(of: ._closebrace, toByteOffset: 2, as: UInt8.self)
-                    state.writer.data._count &+= 3
+                    if _fastPath(!omitBraces) {
+                        dst.storeBytes(of: ._closebrace, toByteOffset: 2, as: UInt8.self)
+                        state.writer.data._count &+= 3
+                    } else {
+                        state.writer.data._count &+= 2
+                    }
                 }
             }
             return
         }
-        try _beginEnumCase(name)
+        let omitted = try _beginEnumCase(name, checkForEscapes: checkForEscapes)
         do {
             try state.writer.prepareForObject(depth: state.depth)
         } catch {
             state.depth -= 1
-            if state.writer.pretty {
+            if state.writer.pretty && !omitted {
                 state.writer.decIndent()
+            }
+            if omitted {
+                state.writer.omitRootObjectBraces = false
             }
             throw _tooManyNestedError("associated values")
         }
         state.writer.finishObject(empty: true)
         state.depth -= 1
-        state.writer.finishObject(empty: false)
+        if _fastPath(!omitted) {
+            state.writer.finishObject(empty: false)
+        } else {
+            state.writer.omitRootObjectBraces = false
+        }
     }
 
-    @_optimize(size)
+    @inline(never)
     @_lifetime(self: copy self)
-    public mutating func encodeEnumCase(_ name: UTF8Span, associatedValueCount: Int, _ associatedValueClosure: (inout StructEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
-        try _beginEnumCase(name)
+    internal mutating func _encodeEnumCase(
+        _ name: UTF8Span,
+        checkForEscapes: Bool,
+        associatedValueCount: Int,
+        _ associatedValueClosure: (inout StructEncoder) throws(CodingError.Encoding) -> Void
+    ) throws(CodingError.Encoding) {
+        let omitted = try _beginEnumCase(name, checkForEscapes: checkForEscapes)
 
         // Note: encodeStructFields will handle its own depth increment/decrement
         do {
             try self.encodeStructFields(count: associatedValueCount, associatedValueClosure)
         } catch {
             state.depth -= 1
-            if state.writer.pretty {
+            if state.writer.pretty && !omitted {
                 state.writer.decIndent()
+            }
+            if omitted {
+                state.writer.omitRootObjectBraces = false
             }
             throw error
         }
 
         state.depth -= 1
-        state.writer.finishObject(empty: false)
+        if _fastPath(!omitted) {
+            state.writer.finishObject(empty: false)
+        } else {
+            state.writer.omitRootObjectBraces = false
+        }
+    }
+
+    // Overload for enums with no associated values.
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    public mutating func encodeEnumCase(_ name: UTF8Span) throws(CodingError.Encoding) {
+        try _encodeEnumCase(name, checkForEscapes: true)
+    }
+
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    public mutating func encodeEnumCase(_ name: UTF8Span, associatedValueCount: Int, _ associatedValueClosure: (inout StructEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
+        try _encodeEnumCase(name, checkForEscapes: true, associatedValueCount: associatedValueCount, associatedValueClosure)
+    }
+
+    /// Compile-time-safe `StaticString` enum case encoder (no runtime escape scan).
+    @inline(never)
+    @_lifetime(self: copy self)
+    public mutating func _encodeEnumCaseSafe(_ key: StaticString) throws(CodingError.Encoding) {
+        if _fastPath(key.hasPointerRepresentation) {
+            let span = Span<UInt8>(_unsafeStart: key.utf8Start, count: key.utf8CodeUnitCount)
+            try _encodeEnumCase(UTF8Span(unchecked: span, isKnownASCII: key.isASCII), checkForEscapes: false)
+            return
+        }
+        try key._withUTF8SpanScalarSlow { span throws(CodingError.Encoding) in
+            try self._encodeEnumCase(span, checkForEscapes: false)
+        }
+    }
+
+    /// Compile-time-safe `StaticString` enum case encoder with associated values (no runtime escape scan).
+    @inline(never)
+    @_lifetime(self: copy self)
+    public mutating func _encodeEnumCaseSafe(
+        _ key: StaticString,
+        associatedValueCount: Int,
+        _ associatedValueClosure: (inout StructEncoder) throws(CodingError.Encoding) -> Void
+    ) throws(CodingError.Encoding) {
+        if _fastPath(key.hasPointerRepresentation) {
+            let span = Span<UInt8>(_unsafeStart: key.utf8Start, count: key.utf8CodeUnitCount)
+            try _encodeEnumCase(UTF8Span(unchecked: span, isKnownASCII: key.isASCII), checkForEscapes: false, associatedValueCount: associatedValueCount, associatedValueClosure)
+            return
+        }
+        try key._withUTF8SpanScalarSlow { span throws(CodingError.Encoding) in
+            try self._encodeEnumCase(span, checkForEscapes: false, associatedValueCount: associatedValueCount, associatedValueClosure)
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeEnumCase(_ field: some JSONOptimizedEncodingField) throws(CodingError.Encoding) {
+        try _encodeEnumCaseSafe(field.staticString)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encodeEnumCase(
+        _ field: some JSONOptimizedEncodingField,
+        associatedValueCount: Int,
+        _ associatedValueClosure: (inout StructEncoder) throws(CodingError.Encoding) -> Void
+    ) throws(CodingError.Encoding) {
+        try _encodeEnumCaseSafe(field.staticString, associatedValueCount: associatedValueCount, associatedValueClosure)
     }
     
     @usableFromInline
@@ -1385,16 +1918,21 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         guard state.depth < JSONWriter.maximumRecursionDepth else {
             throw _tooManyNestedError("dictionary")
         }
+        let omitBraces = state.depth == 0 && state.options.assumesTopLevelDictionary
         let count = dictionary.count
         if count == 0 {
-            state.writer.data.reserveCapacity(state.writer.data._count &+ 2)
-            state.writer.data._appendUnchecked(._openbrace)
-            state.writer.data._appendUnchecked(._closebrace)
+            if _fastPath(!omitBraces) {
+                state.writer.data.reserveCapacity(state.writer.data._count &+ 2)
+                state.writer.data._appendUnchecked(._openbrace)
+                state.writer.data._appendUnchecked(._closebrace)
+            }
             return
         }
         let est = count <= 131_072 ? (count &* 24 &+ 16) : 3_145_728
         state.writer.data.reserveCapacity(state.writer.data._count &+ est)
-        state.writer.data._appendUnchecked(._openbrace)
+        if _fastPath(!omitBraces) {
+            state.writer.data._appendUnchecked(._openbrace)
+        }
         var first = true
         for (key, value) in dictionary {
             if !first {
@@ -1405,7 +1943,9 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             state.writer.write(ascii: ._colon)
             state.writer.serializeString(value, checkForEscapes: true)
         }
-        state.writer.write(ascii: ._closebrace)
+        if _fastPath(!omitBraces) {
+            state.writer.write(ascii: ._closebrace)
+        }
     }
 
     // Concrete primitive array & [String: String] overloads (zero metatype checks, zero closures).
