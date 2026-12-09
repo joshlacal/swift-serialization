@@ -136,6 +136,148 @@ extension CodingError._Encoding {
     }
 }
 
+/// Compact zero-interpolation UTF-8 builder for cold `CodingError` descriptions.
+/// Avoids `DefaultStringInterpolation`, `[String].joined`, `Int.description`, and `_StringGutsSlice`
+/// appends that otherwise pull `UTF16View`, `_StringBreadcrumbs`, and `repairUTF8` into Embedded builds.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct _ErrorUTF8Builder: ~Copyable {
+    var bytes = GrowableEncodingBytes()
+
+    @inline(never)
+    @_optimize(size)
+    mutating func append(_ ptr: UnsafePointer<UInt8>, count: Int) {
+        guard count > 0 else { return }
+        bytes.reserveCapacity(bytes._count &+ count)
+        bytes._appendUnchecked(from: UnsafeRawPointer(ptr), count: count)
+    }
+
+    @inline(never)
+    @_optimize(size)
+    mutating func append(_ lit: StaticString) {
+        if _fastPath(lit.hasPointerRepresentation) {
+            append(lit.utf8Start, count: lit.utf8CodeUnitCount)
+        } else {
+            let v = lit.unicodeScalar.value
+            if v < 0x80 {
+                bytes.append(UInt8(truncatingIfNeeded: v))
+            } else if v < 0x800 {
+                bytes.append(UInt8(truncatingIfNeeded: 0xC0 | (v >> 6)))
+                bytes.append(UInt8(truncatingIfNeeded: 0x80 | (v & 0x3F)))
+            } else if v < 0x10000 {
+                bytes.append(UInt8(truncatingIfNeeded: 0xE0 | (v >> 12)))
+                bytes.append(UInt8(truncatingIfNeeded: 0x80 | ((v >> 6) & 0x3F)))
+                bytes.append(UInt8(truncatingIfNeeded: 0x80 | (v & 0x3F)))
+            } else {
+                bytes.append(UInt8(truncatingIfNeeded: 0xF0 | (v >> 18)))
+                bytes.append(UInt8(truncatingIfNeeded: 0x80 | ((v >> 12) & 0x3F)))
+                bytes.append(UInt8(truncatingIfNeeded: 0x80 | ((v >> 6) & 0x3F)))
+                bytes.append(UInt8(truncatingIfNeeded: 0x80 | (v & 0x3F)))
+            }
+        }
+    }
+
+    @inline(never)
+    @_optimize(size)
+    mutating func append(_ s: String) {
+        let utf8 = s.utf8Span
+        let span = utf8.span
+        guard span.count > 0 else { return }
+        span.withUnsafeBufferPointer { buf in
+            if let base = buf.baseAddress {
+                self.append(base, count: buf.count)
+            }
+        }
+    }
+
+    @inline(never)
+    @_optimize(size)
+    mutating func append(_ value: Int) {
+        var mag: UInt64
+        if value < 0 {
+            bytes.append(._minus)
+            mag = 0 &- UInt64(bitPattern: Int64(value))
+        } else {
+            mag = UInt64(bitPattern: Int64(value))
+        }
+        var digits: InlineArray<20, UInt8> = .init(repeating: 0)
+        var i = 20
+        repeat {
+            i &-= 1
+            let q = mag / 10
+            digits[i] = UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: mag &- q &* 10)
+            mag = q
+        } while mag != 0
+        digits.span.withUnsafeBufferPointer { buf in
+            if let base = buf.baseAddress {
+                self.append(base.advanced(by: i), count: 20 &- i)
+            }
+        }
+    }
+
+    @inline(never)
+    @_optimize(size)
+    mutating func append(_ component: CodingPath.Component) {
+        switch component {
+        case .stringKey(let s):
+            append(s)
+        case .integerKey(let n):
+            append(n)
+        case .index(let n):
+            append("Index ")
+            append(n)
+        }
+    }
+
+    @inline(never)
+    @_optimize(size)
+    mutating func append(_ path: CodingPath) {
+        let pathStart = bytes._count
+        for comp in path.components {
+            let isFirst = bytes._count == pathStart
+            switch comp {
+            case .stringKey(let s):
+                if !isFirst { bytes.append(._period) }
+                append(s)
+            case .integerKey(let n):
+                if !isFirst { bytes.append(._period) }
+                append(n)
+            case .index(let n):
+                bytes.append(._openbracket)
+                append(n)
+                bytes.append(._closebracket)
+            }
+        }
+    }
+
+    @inline(never)
+    @_optimize(size)
+    mutating func append(_ loc: CodingError._Decoding.SourceLocation) {
+        let locStart = bytes._count
+        if let line = loc.line {
+            append("Line: ")
+            append(line)
+        }
+        if let column = loc.column {
+            if bytes._count > locStart { bytes.append(._space) }
+            append("Column: ")
+            append(column)
+        }
+        if let byteOffset = loc.byteOffset {
+            if bytes._count > locStart { bytes.append(._space) }
+            append("Offset: ")
+            append(byteOffset)
+        }
+    }
+
+    @inline(never)
+    @_optimize(size)
+    consuming func finish() -> String {
+        guard bytes._count > 0, let ptr = bytes._pointer else { return "" }
+        let span = Span<UInt8>(_unsafeStart: ptr.assumingMemoryBound(to: UInt8.self), count: bytes._count)
+        return String(copying: UTF8Span(unchecked: span, isKnownASCII: false))
+    }
+}
+
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError {
     // NOTE: These embed a description of the decoded value in the error. Open question: should
@@ -161,13 +303,19 @@ extension CodingError {
         at codingPath: CodingPath? = nil,
         sourceLocation: CodingError._Decoding.SourceLocation? = nil
     ) -> _Decoding {
-        .init(
+        var b = _ErrorUTF8Builder()
+        b.append("Expected to decode ")
+        b.append(expectedTypeDescription)
+        b.append(" but found ")
+        b.append(actualValueDescription)
+        b.append(" instead")
+        return .init(
             kind: .typeMismatch(
                 expectedTypeDescription: expectedTypeDescription,
                 actualValueDescription: actualValueDescription
             ),
             codingPath: codingPath,
-            debugDescription: "Expected to decode \(expectedTypeDescription) but found \(actualValueDescription) instead",
+            debugDescription: b.finish(),
             underlyingError: nil,
             sourceLocation: sourceLocation
         )
@@ -179,8 +327,10 @@ extension CodingError {
         at codingPath: CodingPath? = nil,
         sourceLocation: CodingError._Decoding.SourceLocation? = nil
     ) -> _Decoding {
-        keyNotFound(
-            key.description,
+        var b = _ErrorUTF8Builder()
+        b.append(key)
+        return keyNotFound(
+            b.finish(),
             at: codingPath,
             sourceLocation: sourceLocation
         )
@@ -192,12 +342,16 @@ extension CodingError {
         at codingPath: CodingPath? = nil,
         sourceLocation: CodingError._Decoding.SourceLocation? = nil
     ) -> _Decoding {
-        .init(
+        var b = _ErrorUTF8Builder()
+        b.append("No value associated with key \"")
+        b.append(key)
+        b.append("\".")
+        return .init(
             kind: .keyNotFound(
                 expectedKey: .stringKey(key)
             ),
             codingPath: codingPath,
-            debugDescription: "No value associated with key \"\(key)\".",
+            debugDescription: b.finish(),
             underlyingError: nil,
             sourceLocation: sourceLocation
         )
@@ -313,7 +467,8 @@ extension CodingError {
         missingBit: Int,
         nulSeparatedNames: StaticString
     ) throws(CodingError.Decoding) -> Never {
-        let name: String
+        var b = _ErrorUTF8Builder()
+        b.append("Missing required field '")
         if _fastPath(nulSeparatedNames.hasPointerRepresentation) {
             let ptr = nulSeparatedNames.utf8Start
             let len = nulSeparatedNames.utf8CodeUnitCount
@@ -336,15 +491,13 @@ extension CodingError {
             }
             let sliceLen = i &- start
             if sliceLen > 0 {
-                let span = Span<UInt8>(_unsafeStart: ptr.advanced(by: start), count: sliceLen)
-                name = String(copying: UTF8Span(unchecked: span, isKnownASCII: false))
-            } else {
-                name = ""
+                b.append(ptr.advanced(by: start), count: sliceLen)
             }
-        } else {
-            name = missingBit <= 0 ? nulSeparatedNames.withUTF8SpanForCodable { String(copying: $0) } : ""
+        } else if missingBit <= 0 {
+            b.append(nulSeparatedNames)
         }
-        throw CodingError.dataCorrupted(debugDescription: "Missing required field '\(name)'")
+        b.append("'")
+        throw CodingError.dataCorrupted(debugDescription: b.finish())
     }
 
     /// Throws a `dataCorrupted` error for missing enum associated-value fields.
@@ -416,20 +569,9 @@ extension CodingError._Decoding.SourceLocation: CustomDebugStringConvertible {
     @inline(never)
     @_optimize(size)
     public var debugDescription: String {
-        var result = ""
-        var space: String {
-            result.isEmpty ? "" : " "
-        }
-        if let line {
-            result += "Line: \(line)"
-        }
-        if let column {
-            result += space + "Column: \(column)"
-        }
-        if let byteOffset {
-            result += space + "Offset: \(byteOffset)"
-        }
-        return result
+        var b = _ErrorUTF8Builder()
+        b.append(self)
+        return b.finish()
     }
 }
 
@@ -438,47 +580,50 @@ extension CodingError._Decoding: CustomDebugStringConvertible {
     @inline(never)
     @_optimize(size)
     public var debugDescription: String {
-        var components: [String] = []
-        
-        // Add the main error kind description
+        var b = _ErrorUTF8Builder()
+        b.append("DecodingError: ")
         switch kind {
         case .typeMismatch(let expectedTypeDescription, let actualValueDescription):
-            components.append("Type mismatch: expected \(expectedTypeDescription), found \(actualValueDescription)")
+            b.append("Type mismatch: expected ")
+            b.append(expectedTypeDescription)
+            b.append(", found ")
+            b.append(actualValueDescription)
         case .keyNotFound(let expectedKey):
-            components.append("Key not found: \(expectedKey)")
+            b.append("Key not found: ")
+            b.append(expectedKey)
         case .valueNotFound(let expectedTypeDescription):
-            components.append("Value not found for type: \(expectedTypeDescription)")
+            b.append("Value not found for type: ")
+            b.append(expectedTypeDescription)
         case .unknownKey(let key):
-            components.append("Unknown key: \(key)")
+            b.append("Unknown key: ")
+            b.append(key)
         case .dataCorrupted:
-            components.append("Data corrupted")
+            b.append("Data corrupted")
         case .unsupportedType(let expectedTypeDescription):
-            components.append("Unsupported type: \(expectedTypeDescription)")
+            b.append("Unsupported type: ")
+            b.append(expectedTypeDescription)
         case .custom(let description):
-            components.append("Custom error: \(description)")
+            b.append("Custom error: ")
+            b.append(description)
         }
-        
-        // Add coding path if available
         if let codingPath = codingPath {
-            components.append("at path: \(codingPath)")
+            b.append(", at path: ")
+            b.append(codingPath)
         }
-        
-        // Add debug description if available and different from the main description
         if let debugDesc = self.userDebugDescription, !debugDesc.isEmpty {
-            components.append("(\(debugDesc))")
+            b.append(", (")
+            b.append(debugDesc)
+            b.append(")")
         }
-        
-        // Add source location if available
         if let sourceLocation = sourceLocation {
-            components.append("at \(sourceLocation.debugDescription)")
+            b.append(", at ")
+            b.append(sourceLocation)
         }
-        
-        // Add underlying error if available
         if let underlyingError = underlyingError {
-            components.append("underlying: \(underlyingError.description)")
+            b.append(", underlying: ")
+            b.append(underlyingError.description)
         }
-        
-        return "DecodingError: \(components.joined(separator: ", "))"
+        return b.finish()
     }
 }
 
@@ -487,34 +632,33 @@ extension CodingError._Encoding: CustomDebugStringConvertible {
     @inline(never)
     @_optimize(size)
     public var debugDescription: String {
-        var components: [String] = []
-        
-        // Add the main error kind description
+        var b = _ErrorUTF8Builder()
+        b.append("EncodingError: ")
         switch kind {
         case .invalidValue(let valueDescription):
-            components.append("Invalid value: \(valueDescription)")
+            b.append("Invalid value: ")
+            b.append(valueDescription)
         case .unsupportedType(let expectedTypeDescription):
-            components.append("Unsupported type: \(expectedTypeDescription)")
+            b.append("Unsupported type: ")
+            b.append(expectedTypeDescription)
         case .custom(let description):
-            components.append("Custom error: \(description)")
+            b.append("Custom error: ")
+            b.append(description)
         }
-        
-        // Add coding path if available
         if let codingPath = codingPath {
-            components.append("at path: \(codingPath)")
+            b.append(", at path: ")
+            b.append(codingPath)
         }
-        
-        // Add debug description if available and different from the main description
         if let debugDesc = self.userDebugDescription, !debugDesc.isEmpty {
-            components.append("(\(debugDesc))")
+            b.append(", (")
+            b.append(debugDesc)
+            b.append(")")
         }
-        
-        // Add underlying error if available
         if let underlyingError = underlyingError {
-            components.append("underlying: \(underlyingError.description)")
+            b.append(", underlying: ")
+            b.append(underlyingError.description)
         }
-        
-        return "EncodingError: \(components.joined(separator: ", "))"
+        return b.finish()
     }
 }
 
