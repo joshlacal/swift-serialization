@@ -536,6 +536,9 @@ public protocol CommonStructEncoder: ~Copyable, ~Escapable {
     
     @_lifetime(self: copy self)
     mutating func encode(field: some EncodingField, valueEncoder: (inout ValueEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding)
+
+    @_lifetime(self: copy self)
+    mutating func encode(field: some StaticStringEncodingField, valueEncoder: (inout ValueEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding)
     
     @_lifetime(self: copy self)
     mutating func encode(key: String, valueEncoder: (inout ValueEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding)
@@ -567,7 +570,23 @@ public extension CommonStructEncoder where Self: ~Copyable & ~Escapable {
     @inline(__always)
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
+    mutating func encode(field: some StaticStringEncodingField, valueEncoder: (inout ValueEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
+        try field.withUTF8Span { span throws(CodingError.Encoding) in
+            try self.encode(key: span, valueEncoder: valueEncoder)
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
     mutating func encode(field: some EncodingField, value: borrowing some CommonEncodable & ~Copyable) throws(CodingError.Encoding) {
+        try self.encode(field: field) { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    mutating func encode(field: some StaticStringEncodingField, value: borrowing some CommonEncodable & ~Copyable) throws(CodingError.Encoding) {
         try self.encode(field: field) { encoder throws(CodingError.Encoding) in try encoder.encode(value) }
     }
     

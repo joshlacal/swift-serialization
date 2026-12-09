@@ -1981,6 +1981,49 @@ extension JSONDirectEncoder.DictionaryEncoder {
         }
     }
     
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _encodeStaticKeyScalarSlow(
+        _ staticKey: StaticString,
+        checkForEscapes: Bool,
+        valueEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void
+    ) throws(CodingError.Encoding) {
+        var buf: InlineArray<4, UInt8> = [0, 0, 0, 0]
+        var len = 0
+        for b in staticKey.unicodeScalar.utf8 {
+            buf[len] = b
+            len &+= 1
+        }
+        let span = buf.span.extracting(0..<len)
+        try self.encode(key: UTF8Span(unchecked: span, isKnownASCII: staticKey.isASCII), checkForEscapes: checkForEscapes, valueEncoder: valueEncoder)
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode(field: some StaticStringEncodingField, valueEncoder: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
+        let staticKey = field.staticString
+        if _fastPath(staticKey.hasPointerRepresentation) {
+            let keyBuffer = UnsafeBufferPointer(start: staticKey.utf8Start, count: staticKey.utf8CodeUnitCount)
+            innerEncoder.state.writer.writeObjectKeyBuffer(
+                keyBuffer.baseAddress,
+                count: keyBuffer.count,
+                first: !encodedFirstKey,
+                checkForEscapes: true
+            )
+            encodedFirstKey = true
+            innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
+            defer {
+                innerEncoder.state.currentTopCodingPathNode.pointee.clearBorrowedDictionaryKey()
+            }
+            try valueEncoder(&innerEncoder)
+            return
+        }
+        try _encodeStaticKeyScalarSlow(staticKey, checkForEscapes: true, valueEncoder: valueEncoder)
+    }
+
     @inline(__always)
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
@@ -2002,9 +2045,7 @@ extension JSONDirectEncoder.DictionaryEncoder {
             try valueEncoder(&innerEncoder)
             return
         }
-        try field.withUTF8Span { span throws(CodingError.Encoding) in
-            try self.encode(key: span, checkForEscapes: false, valueEncoder: valueEncoder)
-        }
+        try _encodeStaticKeyScalarSlow(staticKey, checkForEscapes: false, valueEncoder: valueEncoder)
     }
 
     // MARK: - Direct Primitive Field Overloads (Item 13: Zero CodingPathNode Churn & Zero Double UTF8Span Unwrap)

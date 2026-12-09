@@ -513,6 +513,14 @@ extension CodingError {
     public static func _throwUnknownKey(_ key: UTF8Span) throws(CodingError.Decoding) -> Never {
         throw CodingError.unknownKey(key)
     }
+
+    /// Throws an `unknownKey` error from raw validated UTF-8 bytes (used by `_JSONRawKeyDecodingField`).
+    @inline(never)
+    @_optimize(size)
+    public static func _throwUnknownKey(rawBytes base: UnsafePointer<UInt8>, count: Int) throws(CodingError.Decoding) -> Never {
+        let span = Span<UInt8>(_unsafeStart: base, count: count)
+        throw CodingError.unknownKey(UTF8Span(unchecked: span, isKnownASCII: false))
+    }
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)

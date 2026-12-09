@@ -81,10 +81,53 @@ public extension JSONOptimizedDecodingField where Self: ~Escapable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension JSONOptimizedEncodingField where Self: ~Escapable {
+#if hasFeature(Embedded)
     @inline(__always)
     @_alwaysEmitIntoClient
     func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
         try self.staticString._withUTF8SpanFast(closure)
+    }
+#else
+    @_optimize(size)
+    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+        try self.staticString._withUTF8SpanOutlined(closure)
+    }
+#endif
+}
+
+/// Internal protocol conformed to by macro-generated JSON field enums/wrappers so
+/// `JSONParserDecoder._readFieldKey` can match unescaped UTF-8 key bytes directly from the input
+/// buffer without constructing a `UTF8Span` or `ParsedString` per field.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+public protocol _JSONRawKeyDecodingField: DecodingField {
+    static func _fieldRawBytes(_ base: UnsafePointer<UInt8>, count: Int) throws(CodingError.Decoding) -> Self
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+public extension _JSONRawKeyDecodingField {
+    @inline(never)
+    @_optimize(size)
+    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> Self {
+        let cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+        let buf = cmp.buffer
+        return try _fieldRawBytes(buf.baseAddress ?? _NewCodableMacroSupport._emptyPtr, count: buf.count)
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+public extension JSONDictionaryDecoder where Self: ~Escapable {
+    /// Non-inlined `decodeEachField` entry point for enum associated-value decoders.
+    /// Prevents closure-propagating `JSONParserDecoder.DictionaryDecoder.decodeEachField` (~1.25 KB)
+    /// into every enum case with associated values.
+    @inlinable
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    mutating func _decodeEachFieldCompact(
+        _ field: (inout FieldDecoder) throws(CodingError.Decoding) -> Void,
+        andValue value: (inout ValueDecoder) throws(CodingError.Decoding) -> Void
+    ) throws(CodingError.Decoding) {
+        try self.decodeEachField(field, andValue: value)
     }
 }
 
@@ -131,6 +174,25 @@ public enum _NewCodableMacroSupport {
     /// Outlined raw-byte equality check against a compile-time `StaticString` of identical byte length (`count > 16`).
     public static func rawBytesEqual(_ ptr: UnsafePointer<UInt8>, _ literal: StaticString, count: Int) -> Bool {
         DecodingFieldUTF8SpanRawByteEquivalanceComparator._rawBytesEqual(ptr, literal.utf8Start, count: count)
+    }
+
+    /// Valid non-null pointer to an empty static C string, used when passing `count == 0` to `_fieldRawBytes`.
+    @inlinable
+    @inline(__always)
+    public static var _emptyPtr: UnsafePointer<UInt8> {
+        let s: StaticString = ""
+        return s.utf8Start
+    }
+
+    /// Outlined `withUTF8Span` helper callable from macro-generated `CommonCodingFields` to avoid
+    /// duplicating `StaticString.withUTF8SpanForCodable` (~600 B) in every protocol witness thunk.
+    @inline(never)
+    @_optimize(size)
+    public static func withUTF8Span<T: ~Copyable, E>(
+        _ staticString: StaticString,
+        _ closure: (UTF8Span) throws(E) -> T
+    ) throws(E) -> T {
+        try staticString._withUTF8SpanOutlined(closure)
     }
 }
 
@@ -372,6 +434,126 @@ extension JSONParserDecoder {
     @_lifetime(self: copy self)
     public mutating func _advanceObjectField(_ cursor: inout _JSONStructCursor) throws(CodingError.Decoding) -> Bool {
         try _advanceObjectFieldInternal(&cursor)
+    }
+
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _scanLongKeyAndColon(keyStart: Int) throws(CodingError.Decoding) -> (start: Int, count: Int) {
+        let byte: UInt8
+        let isASCII: Bool
+        do throws(JSONError) {
+            (byte, isASCII) = try state.reader._skipUTF8StringTrackingASCIIContinue(startAfterFirst16: keyStart &+ 16)
+        } catch {
+            throw error.at(state.codingPath)
+        }
+        guard _fastPath(byte == ._quote && isASCII) else {
+            state.reader.readOffset = keyStart
+            return (keyStart, -1)
+        }
+        let rawKeyEnd = state.reader.readOffset
+        let colonPos = rawKeyEnd &+ 1
+        let end = state.reader.endOffset
+        if _fastPath(colonPos < end && state.reader.bytes._loadByteUnchecked(colonPos) == ._colon) {
+            let afterColon = colonPos &+ 1
+            let skipSpace = (afterColon < end && state.reader.bytes._loadByteUnchecked(afterColon) == ._space) ? 1 : 0
+            state.reader.readOffset = afterColon &+ skipSpace
+        } else {
+            state.reader.readOffset = colonPos
+            try state._consumeColonSlowDecoding()
+        }
+        state.currentTopCodingPathNode.pointee.setDictionaryKey(start: keyStart, end: rawKeyEnd)
+        return (keyStart, rawKeyEnd &- keyStart)
+    }
+
+    /// Non-generic unescaped ASCII key + colon scanner. Returns `(keyStart, keyLen)` (`keyLen >= 0`)
+    /// on the unescaped ASCII fast path with `readOffset` past `:` and `currentTopCodingPathNode`
+    /// updated, or `(keyStart, -1)` when near EOF, non-ASCII, escaped, or control char requires
+    /// `_readFieldKeyEscapedSlow`.
+    @usableFromInline
+    @inline(never)
+    @_lifetime(self: copy self)
+    internal mutating func _scanKeyAndColon() throws(CodingError.Decoding) -> (start: Int, count: Int) {
+        let keyStart = state.reader.readOffset &+ 1
+        state.reader.readOffset = keyStart
+        let end = state.reader.endOffset
+        if _fastPath((end &- keyStart) >= 16) {
+            let vFirst = state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: keyStart, as: SIMD16<Int8>.self)
+            let mFirst = (vFirst .< SIMD16<Int8>(repeating: 0x20))
+                .| (vFirst .== SIMD16<Int8>(repeating: 0x22))
+                .| (vFirst .== SIMD16<Int8>(repeating: 0x5C))
+            let maskFirst = ParserState.DocumentReader.simd16MaskToNibbleBitmask(mFirst)
+            if _fastPath(maskFirst != 0) {
+                let lane = maskFirst.trailingZeroBitCount &>> 2
+                let stopOffset = keyStart &+ lane
+                let stopByte = state.reader.bytes._loadByteUnchecked(stopOffset)
+                if _fastPath(stopByte == ._quote) {
+                    let colonPos = stopOffset &+ 1
+                    if _fastPath(colonPos < end && state.reader.bytes._loadByteUnchecked(colonPos) == ._colon) {
+                        let afterColon = colonPos &+ 1
+                        let skipSpace = (afterColon < end && state.reader.bytes._loadByteUnchecked(afterColon) == ._space) ? 1 : 0
+                        state.reader.readOffset = afterColon &+ skipSpace
+                    } else {
+                        state.reader.readOffset = colonPos
+                        try state._consumeColonSlowDecoding()
+                    }
+                    state.currentTopCodingPathNode.pointee.setDictionaryKey(start: keyStart, end: stopOffset)
+                    return (keyStart, stopOffset &- keyStart)
+                }
+                return (keyStart, -1)
+            }
+            return try _scanLongKeyAndColon(keyStart: keyStart)
+        }
+        return (keyStart, -1)
+    }
+
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _readFieldKeyEscapedSlow<F: DecodingField>(_ fieldType: F.Type) throws(CodingError.Decoding) -> F {
+        let keyStart = state.reader.readOffset
+        let field: F
+        switch try state.parsedStringContentAndTrailingQuoteDecoding() {
+        case .span(let span):
+            field = try F.field(for: span)
+        case .string(let string, _):
+            field = try FieldDecoder._decodeEscaped(F.self, string: string)
+        }
+        let rawKeyEnd = state.reader.readOffset &- 1
+        let colonPos = state.reader.readOffset
+        let end = state.reader.endOffset
+        if _fastPath(colonPos < end && state.reader.bytes._loadByteUnchecked(colonPos) == ._colon) {
+            let afterColon = colonPos &+ 1
+            let skipSpace = (afterColon < end && state.reader.bytes._loadByteUnchecked(afterColon) == ._space) ? 1 : 0
+            state.reader.readOffset = afterColon &+ skipSpace
+        } else {
+            try state._consumeColonSlowDecoding()
+        }
+        state.currentTopCodingPathNode.pointee.setDictionaryKey(start: keyStart, end: rawKeyEnd)
+        return field
+    }
+
+    /// Zero-`UTF8Span` raw-byte field key lookup for `_JSONRawKeyDecodingField` types.
+    /// Avoids per-struct `_readFieldKey` specialization bloat (~450 B/struct) and eliminates
+    /// `UTF8Span` + `ParsedString` overhead on the unescaped key fast path.
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func _readFieldKey<F: _JSONRawKeyDecodingField>(_ fieldType: F.Type) throws(CodingError.Decoding) -> F {
+        let (start, count) = try _scanKeyAndColon()
+        if _fastPath(count >= 0) {
+            return try state.reader.bytes.withUnsafeBytes { rawBuf throws(CodingError.Decoding) in
+                guard let base = rawBuf.baseAddress else {
+                    return try F._fieldRawBytes(_NewCodableMacroSupport._emptyPtr, count: 0)
+                }
+                return try F._fieldRawBytes(
+                    base.assumingMemoryBound(to: UInt8.self).advanced(by: start),
+                    count: count
+                )
+            }
+        }
+        return try _readFieldKeyEscapedSlow(F.self)
     }
 
     /// Parses the next field key at `readOffset` (which must point to `"`), advances past `:`,
