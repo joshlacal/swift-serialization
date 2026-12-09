@@ -319,6 +319,12 @@ public struct DecodingFieldUTF8SpanCanonicalEquivalenceComparator: DecodingField
     }
 }
 
+/// Invokes `Dictionary.subscript(_:default:)._modify` without mutating an existing value,
+/// providing single-probe first-occurrence-wins insertion (even for optional values).
+@inlinable
+@inline(__always)
+internal func _noopTouch<T>(_ _: inout T) {}
+
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 public struct DecodingFieldUTF8SpanRawByteEquivalanceComparator: DecodingFieldUTF8SpanComparator, ~Escapable {
@@ -346,15 +352,23 @@ public struct DecodingFieldUTF8SpanRawByteEquivalanceComparator: DecodingFieldUT
         _ rhs: UnsafePointer<UInt8>,
         count len: Int
     ) -> Bool {
-        if len >= 8 {
-            if len <= 16 {
-                let l0 = UnsafeRawPointer(lhs).loadUnaligned(as: UInt64.self)
-                let r0 = UnsafeRawPointer(rhs).loadUnaligned(as: UInt64.self)
-                let l1 = UnsafeRawPointer(lhs).loadUnaligned(fromByteOffset: len &- 8, as: UInt64.self)
-                let r1 = UnsafeRawPointer(rhs).loadUnaligned(fromByteOffset: len &- 8, as: UInt64.self)
-                return ((l0 ^ r0) | (l1 ^ r1)) == 0
+        if len >= 16 {
+            if len <= 32 {
+                let l0 = UnsafeRawPointer(lhs).loadUnaligned(as: SIMD16<UInt8>.self)
+                let r0 = UnsafeRawPointer(rhs).loadUnaligned(as: SIMD16<UInt8>.self)
+                let l1 = UnsafeRawPointer(lhs).loadUnaligned(fromByteOffset: len &- 16, as: SIMD16<UInt8>.self)
+                let r1 = UnsafeRawPointer(rhs).loadUnaligned(fromByteOffset: len &- 16, as: SIMD16<UInt8>.self)
+                let diff = unsafeBitCast((l0 ^ r0) | (l1 ^ r1), to: SIMD2<UInt64>.self)
+                return (diff[0] | diff[1]) == 0
             }
             return memcmp(lhs, rhs, len) == 0
+        }
+        if len >= 8 {
+            let l0 = UnsafeRawPointer(lhs).loadUnaligned(as: UInt64.self)
+            let r0 = UnsafeRawPointer(rhs).loadUnaligned(as: UInt64.self)
+            let l1 = UnsafeRawPointer(lhs).loadUnaligned(fromByteOffset: len &- 8, as: UInt64.self)
+            let r1 = UnsafeRawPointer(rhs).loadUnaligned(fromByteOffset: len &- 8, as: UInt64.self)
+            return ((l0 ^ r0) | (l1 ^ r1)) == 0
         }
         if len >= 4 {
             let l0 = UnsafeRawPointer(lhs).loadUnaligned(as: UInt32.self)
@@ -363,11 +377,12 @@ public struct DecodingFieldUTF8SpanRawByteEquivalanceComparator: DecodingFieldUT
             let r1 = UnsafeRawPointer(rhs).loadUnaligned(fromByteOffset: len &- 4, as: UInt32.self)
             return ((l0 ^ r0) | (l1 ^ r1)) == 0
         }
-        if len == 3 {
-            return lhs[0] == rhs[0] && lhs[1] == rhs[1] && lhs[2] == rhs[2]
-        }
-        if len == 2 {
-            return lhs[0] == rhs[0] && lhs[1] == rhs[1]
+        if len >= 2 {
+            let l0 = UnsafeRawPointer(lhs).loadUnaligned(as: UInt16.self)
+            let r0 = UnsafeRawPointer(rhs).loadUnaligned(as: UInt16.self)
+            let l1 = UnsafeRawPointer(lhs).loadUnaligned(fromByteOffset: len &- 2, as: UInt16.self)
+            let r1 = UnsafeRawPointer(rhs).loadUnaligned(fromByteOffset: len &- 2, as: UInt16.self)
+            return ((l0 ^ r0) | (l1 ^ r1)) == 0
         }
         if len == 1 {
             return lhs[0] == rhs[0]

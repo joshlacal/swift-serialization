@@ -391,9 +391,7 @@ public extension CommonDecoder where Self: ~Escapable {
                 key = try keyDecoder.decodeString(Key.codingStringKeyVisitor)
             } andValue: { valueDecoder throws(CodingError.Decoding) in
                 let value = try valueDecoder.decode(Value.self)
-                if accumulatedDictionary.index(forKey: key!) == nil {
-                    accumulatedDictionary[key!] = value
-                }
+                _noopTouch(&accumulatedDictionary[key!, default: value])
             }
             
             return accumulatedDictionary

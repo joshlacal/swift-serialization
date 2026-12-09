@@ -387,27 +387,24 @@ extension JSONParserDecoder {
             let startIndex = reader.readOffset
             let end = reader.endOffset
             if _fastPath((end &- startIndex) >= 16) {
-                let vFirst = reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: startIndex, as: SIMD16<UInt8>.self)
-                let mFirst = (vFirst .< SIMD16<UInt8>(repeating: ._space))
-                    .| (vFirst .== SIMD16<UInt8>(repeating: ._quote))
-                    .| (vFirst .== SIMD16<UInt8>(repeating: ._backslash))
+                let vFirst = reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: startIndex, as: SIMD16<Int8>.self)
+                // Signed Int8 < 0x20 catches BOTH control chars (0x00...0x1F) AND non-ASCII bytes (0x80...0xFF -> -128...-1).
+                let mFirst = (vFirst .< SIMD16<Int8>(repeating: 0x20))
+                    .| (vFirst .== SIMD16<Int8>(repeating: 0x22))
+                    .| (vFirst .== SIMD16<Int8>(repeating: 0x5C))
                 let maskFirst = DocumentReader.simd16MaskToNibbleBitmask(mFirst)
                 if _fastPath(maskFirst != 0) {
                     let lane = maskFirst.trailingZeroBitCount &>> 2
                     let stopOffset = startIndex &+ lane
                     let stopByte = reader.bytes._loadByteUnchecked(stopOffset)
                     if _fastPath(stopByte == ._quote) {
-                        let highMask = DocumentReader.simd16MaskToNibbleBitmask(vFirst .>= SIMD16<UInt8>(repeating: 0x80))
-                        let beforeMask = (UInt64(1) &<< (lane &<< 2)) &- 1
-                        if _fastPath((highMask & beforeMask) == 0) {
-                            reader.readOffset = stopOffset &+ 1
-                            let subspan = reader.bytes.extracting(unchecked: startIndex..<stopOffset)
-                            return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
-                        }
+                        reader.readOffset = stopOffset &+ 1
+                        let subspan = reader.bytes.extracting(unchecked: startIndex..<stopOffset)
+                        return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
                     }
-                    return try _parsedStringContentAfterFirst16StopDecoding(startIndex: startIndex, stopOffset: stopOffset, stopByte: stopByte, first16: vFirst, lane: lane)
+                    return try _parsedStringContentAfterFirst16StopDecoding(startIndex: startIndex, stopOffset: stopOffset, stopByte: stopByte)
                 }
-                return try _parsedStringContentContinueDecoding(startIndex: startIndex, first16: vFirst)
+                return try _parsedStringContentContinueDecoding(startIndex: startIndex)
             }
             return try _parsedStringContentTailDecoding(startIndex: startIndex)
         }
@@ -415,9 +412,9 @@ extension JSONParserDecoder {
         @usableFromInline
         @inline(never)
         @_lifetime(copy self)
-        mutating func _parsedStringContentContinueDecoding(startIndex: Int, first16: SIMD16<UInt8>) throws(CodingError.Decoding) -> DocumentReader.ParsedString {
+        mutating func _parsedStringContentContinueDecoding(startIndex: Int) throws(CodingError.Decoding) -> DocumentReader.ParsedString {
             do throws(_JSONDecodingError) {
-                let (byte, isASCII) = try reader._skipUTF8StringTrackingASCIIContinue(startAfterFirst16: startIndex &+ 16, first16: first16) ^^ .jsonError
+                let (byte, isASCII) = try reader._skipUTF8StringTrackingASCIIContinue(startAfterFirst16: startIndex &+ 16) ^^ .jsonError
                 if _fastPath(byte == ._quote) {
                     let contentEnd = reader.readOffset
                     reader.moveReaderIndex(forwardBy: 1)
@@ -447,25 +444,27 @@ extension JSONParserDecoder {
         @inline(never)
         @_optimize(size)
         @_lifetime(copy self)
-        mutating func _parsedStringContentAfterFirst16StopDecoding(startIndex: Int, stopOffset: Int, stopByte: UInt8, first16: SIMD16<UInt8>, lane: Int) throws(CodingError.Decoding) -> DocumentReader.ParsedString {
+        mutating func _parsedStringContentAfterFirst16StopDecoding(startIndex: Int, stopOffset: Int, stopByte: UInt8) throws(CodingError.Decoding) -> DocumentReader.ParsedString {
             do throws(_JSONDecodingError) {
-                reader.readOffset = stopOffset
-                let highMask = DocumentReader.simd16MaskToNibbleBitmask(first16 .>= SIMD16<UInt8>(repeating: 0x80))
-                let beforeMask = (UInt64(1) &<< (lane &<< 2)) &- 1
-                let isASCII = (highMask & beforeMask) == 0
-                if stopByte == ._quote {
-                    reader.moveReaderIndex(forwardBy: 1)
-                    let subspan = reader.bytes.extracting(unchecked: startIndex..<stopOffset)
-                    if reader.utf8Validated {
-                        return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                if stopByte >= 0x80 {
+                    let (finalStop, _) = try reader._skipUTF8StringNonASCIIContinue(from: stopOffset &+ 1) ^^ .jsonError
+                    if _fastPath(finalStop == ._quote) {
+                        let contentEnd = reader.readOffset
+                        reader.moveReaderIndex(forwardBy: 1)
+                        let subspan = reader.bytes.extracting(unchecked: startIndex..<contentEnd)
+                        if reader.utf8Validated {
+                            return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                        }
+                        do {
+                            return .span(try UTF8Span(validating: .init(_bytes: subspan)))
+                        } catch {
+                            throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes)))
+                        }
                     }
-                    do {
-                        return .span(try UTF8Span(validating: .init(_bytes: subspan)))
-                    } catch {
-                        throw .json(.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes)))
-                    }
+                    return try reader._slowpath_parsedStringAfterFirstStop(startIndex: startIndex, stopByte: finalStop, firstChunkIsASCII: false)
                 }
-                return try reader._slowpath_parsedStringAfterFirstStop(startIndex: startIndex, stopByte: stopByte, firstChunkIsASCII: isASCII)
+                reader.readOffset = stopOffset
+                return try reader._slowpath_parsedStringAfterFirstStop(startIndex: startIndex, stopByte: stopByte, firstChunkIsASCII: true)
             } catch {
                 switch error {
                 case .json(let err): throw err.at(self.codingPath)
@@ -496,27 +495,24 @@ extension JSONParserDecoder {
             let startIndex = reader.readOffset
             let end = reader.endOffset
             if _fastPath((end &- startIndex) >= 16) {
-                let vFirst = reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: startIndex, as: SIMD16<UInt8>.self)
-                let mFirst = (vFirst .< SIMD16<UInt8>(repeating: ._space))
-                    .| (vFirst .== SIMD16<UInt8>(repeating: ._quote))
-                    .| (vFirst .== SIMD16<UInt8>(repeating: ._backslash))
+                let vFirst = reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: startIndex, as: SIMD16<Int8>.self)
+                // Signed Int8 < 0x20 catches BOTH control chars (0x00...0x1F) AND non-ASCII bytes (0x80...0xFF -> -128...-1).
+                let mFirst = (vFirst .< SIMD16<Int8>(repeating: 0x20))
+                    .| (vFirst .== SIMD16<Int8>(repeating: 0x22))
+                    .| (vFirst .== SIMD16<Int8>(repeating: 0x5C))
                 let maskFirst = DocumentReader.simd16MaskToNibbleBitmask(mFirst)
                 if _fastPath(maskFirst != 0) {
                     let lane = maskFirst.trailingZeroBitCount &>> 2
                     let stopOffset = startIndex &+ lane
                     let stopByte = reader.bytes._loadByteUnchecked(stopOffset)
                     if _fastPath(stopByte == ._quote) {
-                        let highMask = DocumentReader.simd16MaskToNibbleBitmask(vFirst .>= SIMD16<UInt8>(repeating: 0x80))
-                        let beforeMask = (UInt64(1) &<< (lane &<< 2)) &- 1
-                        if _fastPath((highMask & beforeMask) == 0) {
-                            reader.readOffset = stopOffset &+ 1
-                            let subspan = reader.bytes.extracting(unchecked: startIndex..<stopOffset)
-                            return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
-                        }
+                        reader.readOffset = stopOffset &+ 1
+                        let subspan = reader.bytes.extracting(unchecked: startIndex..<stopOffset)
+                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
                     }
-                    return try _decodeStringValueAfterFirst16StopDecoding(startIndex: startIndex, stopOffset: stopOffset, stopByte: stopByte, first16: vFirst, lane: lane)
+                    return try _decodeStringValueAfterFirst16StopDecoding(startIndex: startIndex, stopOffset: stopOffset, stopByte: stopByte)
                 }
-                return try _decodeStringValueContinueDecoding(startIndex: startIndex, first16: vFirst)
+                return try _decodeStringValueContinueDecoding(startIndex: startIndex)
             }
             return try _decodeStringValueTailDecoding(startIndex: startIndex)
         }
@@ -524,9 +520,9 @@ extension JSONParserDecoder {
         @usableFromInline
         @inline(never)
         @_lifetime(self: copy self)
-        mutating func _decodeStringValueContinueDecoding(startIndex: Int, first16: SIMD16<UInt8>) throws(CodingError.Decoding) -> String {
+        mutating func _decodeStringValueContinueDecoding(startIndex: Int) throws(CodingError.Decoding) -> String {
             do throws(JSONError) {
-                let (stopByte, isASCII) = try reader._skipUTF8StringTrackingASCIIContinue(startAfterFirst16: startIndex &+ 16, first16: first16)
+                let (stopByte, isASCII) = try reader._skipUTF8StringTrackingASCIIContinue(startAfterFirst16: startIndex &+ 16)
                 if _fastPath(stopByte == ._quote) {
                     let contentEnd = reader.readOffset
                     reader.moveReaderIndex(forwardBy: 1)
@@ -556,27 +552,33 @@ extension JSONParserDecoder {
         @inline(never)
         @_optimize(size)
         @_lifetime(self: copy self)
-        mutating func _decodeStringValueAfterFirst16StopDecoding(startIndex: Int, stopOffset: Int, stopByte: UInt8, first16: SIMD16<UInt8>, lane: Int) throws(CodingError.Decoding) -> String {
+        mutating func _decodeStringValueAfterFirst16StopDecoding(startIndex: Int, stopOffset: Int, stopByte: UInt8) throws(CodingError.Decoding) -> String {
             do throws(JSONError) {
-                reader.readOffset = stopOffset
-                let highMask = DocumentReader.simd16MaskToNibbleBitmask(first16 .>= SIMD16<UInt8>(repeating: 0x80))
-                let beforeMask = (UInt64(1) &<< (lane &<< 2)) &- 1
-                let isASCII = (highMask & beforeMask) == 0
-                if stopByte == ._quote {
-                    reader.moveReaderIndex(forwardBy: 1)
-                    let subspan = reader.bytes.extracting(unchecked: startIndex..<stopOffset)
-                    if reader.utf8Validated {
-                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                if stopByte >= 0x80 {
+                    let (finalStop, _) = try reader._skipUTF8StringNonASCIIContinue(from: stopOffset &+ 1)
+                    if _fastPath(finalStop == ._quote) {
+                        let contentEnd = reader.readOffset
+                        reader.moveReaderIndex(forwardBy: 1)
+                        let subspan = reader.bytes.extracting(unchecked: startIndex..<contentEnd)
+                        if reader.utf8Validated {
+                            return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                        }
+                        guard let str = String._tryFromUTF8(subspan) else {
+                            throw .cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes))
+                        }
+                        return str
                     }
-                    guard let str = String._tryFromUTF8(subspan) else {
-                        throw .cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: startIndex, in: reader.bytes))
-                    }
-                    return str
+                    return try reader._decodeEscapedString(
+                        startIndex: startIndex,
+                        stopByte: finalStop,
+                        firstChunkIsASCII: false
+                    )
                 }
+                reader.readOffset = stopOffset
                 return try reader._decodeEscapedString(
                     startIndex: startIndex,
                     stopByte: stopByte,
-                    firstChunkIsASCII: isASCII
+                    firstChunkIsASCII: true
                 )
             } catch {
                 throw error.at(self.codingPath)
@@ -1436,11 +1438,22 @@ extension JSONParserDecoder {
             /// with 4 bits per lane (`0x0` or `0xF`). On ARM64 NEON this lowers to a single
             /// `shrn` + `fmov`; the first matching lane is `mask.trailingZeroBitCount >> 2`.
             @inlinable
-            @inline(__always)
+            @_transparent
             internal static func simd16MaskToNibbleBitmask(_ mask: SIMDMask<SIMD16<Int8>>) -> UInt64 {
                 #if _endian(little)
-                let words = unsafeBitCast(mask, to: SIMD8<UInt16>.self)
-                let nibbles = SIMD8<UInt8>(truncatingIfNeeded: words &>> 4)
+                let s = unsafeBitCast(mask, to: SIMD8<UInt16>.self) &>> 4
+                // Explicit 8-lane narrowing constructor lowers reliably to a single ARM64 `shrn.8b`
+                // with zero `bl` calls and zero NEON stack spills (unlike `SIMD8(truncatingIfNeeded:)`).
+                let nibbles = SIMD8<UInt8>(
+                    UInt8(truncatingIfNeeded: s[0]),
+                    UInt8(truncatingIfNeeded: s[1]),
+                    UInt8(truncatingIfNeeded: s[2]),
+                    UInt8(truncatingIfNeeded: s[3]),
+                    UInt8(truncatingIfNeeded: s[4]),
+                    UInt8(truncatingIfNeeded: s[5]),
+                    UInt8(truncatingIfNeeded: s[6]),
+                    UInt8(truncatingIfNeeded: s[7])
+                )
                 return unsafeBitCast(nibbles, to: UInt64.self)
                 #else
                 var result: UInt64 = 0
@@ -1679,57 +1692,71 @@ extension JSONParserDecoder {
 
             // MARK: - String Parsing
 
-            @inlinable
+            /// 256-entry branchless hex decode LUT in read-only __TEXT,__const (`0...15` valid, `0xFF` invalid).
+            @usableFromInline
+            internal static let _hexDecodeLUT: InlineArray<256, UInt8> = [
+                // 0x00..0x2F (48)
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                // '0'..'9' (0x30..0x39), 0x3A..0x3F
+                0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                // 0x40, 'A'..'F' (0x41..0x46), 0x47..0x4F
+                0xFF, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                // 0x50..0x5F
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                // 0x60, 'a'..'f' (0x61..0x66), 0x67..0x6F
+                0xFF, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                // 0x70..0xFF (144)
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            ]
+
+            @usableFromInline
+            @inline(never)
+            @_optimize(size)
             @_lifetime(self: copy self)
-            internal mutating func _parseHexIntegerDigits<Result: FixedWidthInteger>(totalDigits: Int, isNegative: Bool) throws(JSONError) -> Result {
-                let startOffset = self.readOffset
-
-                let _0 = 48 as UInt8, _A = 65 as UInt8, _a = 97 as UInt8
-                let numericalUpperBound = _0 &+ 10
-                let uppercaseUpperBound = _A &+ 6
-                let lowercaseUpperBound = _a &+ 6
-                let multiplicand: Result = 16
-
-                var remainingDigits = totalDigits
-                var result = 0 as Result
-                while remainingDigits > 0, let digit = read() {
-                    remainingDigits -= 1
-
-                    let digitValue: Result
-                    if _fastPath(digit >= _0 && digit < numericalUpperBound) {
-                        digitValue = Result(truncatingIfNeeded: digit &- _0)
-                    } else if _fastPath(digit >= _A && digit < uppercaseUpperBound) {
-                        digitValue = Result(truncatingIfNeeded: digit &- _A &+ 10)
-                    } else if _fastPath(digit >= _a && digit < lowercaseUpperBound) {
-                        digitValue = Result(truncatingIfNeeded: digit &- _a &+ 10)
-                    } else {
-                        let hexString = String._tryFromUTF8(self.bytes.extracting(unchecked: startOffset ..< self.readOffset)) ?? ""
-                        throw .invalidHexDigitSequence(hexString, location: .countingLinesAndColumns(upTo: startOffset, in: self.bytes))
-                    }
-
-                    let overflow1: Bool
-                    (result, overflow1) = result.multipliedReportingOverflow(by: multiplicand)
-                    let overflow2: Bool
-                    (result, overflow2) = isNegative
-                    ? result.subtractingReportingOverflow(digitValue)
-                    : result.addingReportingOverflow(digitValue)
-                    guard _fastPath(!overflow1 && !overflow2) else {
-                        let hexString = String._tryFromUTF8(self.bytes.extracting(unchecked: startOffset ..< self.readOffset)) ?? ""
+            internal mutating func _throwInvalidOrShortHexSequence(from startOffset: Int) throws(JSONError) -> Never {
+                let end = endOffset
+                var i = startOffset
+                let limit = min(end, startOffset &+ 4)
+                while i < limit {
+                    let b = bytes._loadByteUnchecked(i)
+                    i &+= 1
+                    if Self._hexDecodeLUT[Int(b)] == 0xFF {
+                        self.readOffset = i
+                        let hexString = String._tryFromUTF8(self.bytes.extracting(unchecked: startOffset ..< i)) ?? ""
                         throw .invalidHexDigitSequence(hexString, location: .countingLinesAndColumns(upTo: startOffset, in: self.bytes))
                     }
                 }
-                if remainingDigits > 0 {
-                    throw .unexpectedEndOfFile
-                }
-                return result
+                self.readOffset = i
+                throw .unexpectedEndOfFile
             }
 
-            @inlinable
+            @usableFromInline
             @_lifetime(self: copy self)
             internal mutating func _parseUnicodeHexSequence(allowNulls: Bool = true) throws(JSONError) -> UInt16 {
                 let startIndex = self.readOffset
-                let result: UInt16 = try _parseHexIntegerDigits(totalDigits: 4, isNegative: false)
-                guard allowNulls || result != 0 else {
+                guard _fastPath((endOffset &- startIndex) >= 4) else {
+                    try _throwInvalidOrShortHexSequence(from: startIndex)
+                }
+                let h0 = Self._hexDecodeLUT[Int(bytes._loadByteUnchecked(startIndex))]
+                let h1 = Self._hexDecodeLUT[Int(bytes._loadByteUnchecked(startIndex &+ 1))]
+                let h2 = Self._hexDecodeLUT[Int(bytes._loadByteUnchecked(startIndex &+ 2))]
+                let h3 = Self._hexDecodeLUT[Int(bytes._loadByteUnchecked(startIndex &+ 3))]
+                if _slowPath(((h0 | h1 | h2 | h3) & 0xF0) != 0) {
+                    try _throwInvalidOrShortHexSequence(from: startIndex)
+                }
+                self.readOffset = startIndex &+ 4
+                let result = (UInt16(h0) &<< 12) | (UInt16(h1) &<< 8) | (UInt16(h2) &<< 4) | UInt16(h3)
+                if _slowPath(!allowNulls && result == 0) {
                     throw .invalidEscapedNullValue(location: .countingLinesAndColumns(upTo: startIndex, in: bytes))
                 }
                 return result
@@ -1779,6 +1806,35 @@ extension JSONParserDecoder {
                 @inline(__always)
                 mutating func appendUnicodeScalar(_ scalar: Unicode.Scalar) {
                     let v = scalar.value
+                    if _fastPath(!usingHeap && stackCount &+ 4 <= stackCapacity) {
+                        let dst = stackBase + stackCount
+                        if v < 0x80 {
+                            dst[0] = UInt8(truncatingIfNeeded: v)
+                            stackCount &+= 1
+                        } else if v < 0x800 {
+                            dst[0] = UInt8(truncatingIfNeeded: 0xC0 | (v &>> 6))
+                            dst[1] = UInt8(truncatingIfNeeded: 0x80 | (v & 0x3F))
+                            stackCount &+= 2
+                        } else if v < 0x10000 {
+                            dst[0] = UInt8(truncatingIfNeeded: 0xE0 | (v &>> 12))
+                            dst[1] = UInt8(truncatingIfNeeded: 0x80 | ((v &>> 6) & 0x3F))
+                            dst[2] = UInt8(truncatingIfNeeded: 0x80 | (v & 0x3F))
+                            stackCount &+= 3
+                        } else {
+                            dst[0] = UInt8(truncatingIfNeeded: 0xF0 | (v &>> 18))
+                            dst[1] = UInt8(truncatingIfNeeded: 0x80 | ((v &>> 12) & 0x3F))
+                            dst[2] = UInt8(truncatingIfNeeded: 0x80 | ((v &>> 6) & 0x3F))
+                            dst[3] = UInt8(truncatingIfNeeded: 0x80 | (v & 0x3F))
+                            stackCount &+= 4
+                        }
+                        return
+                    }
+                    _appendUnicodeScalarSlow(v)
+                }
+
+                @inline(never)
+                @_optimize(size)
+                mutating func _appendUnicodeScalarSlow(_ v: UInt32) {
                     if v < 0x80 {
                         append(UInt8(truncatingIfNeeded: v))
                     } else if v < 0x800 {
@@ -3092,20 +3148,22 @@ extension JSONParserDecoder {
                 }
 
                 if _fastPath((end &- offset) >= 16) {
-                    let vFirst = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
-                    let mFirst = (vFirst .< SIMD16<UInt8>(repeating: ._space))
-                        .| (vFirst .== SIMD16<UInt8>(repeating: ._quote))
-                        .| (vFirst .== SIMD16<UInt8>(repeating: ._backslash))
+                    let vFirst = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<Int8>.self)
+                    let mFirst = (vFirst .< SIMD16<Int8>(repeating: 0x20))
+                        .| (vFirst .== SIMD16<Int8>(repeating: 0x22))
+                        .| (vFirst .== SIMD16<Int8>(repeating: 0x5C))
                     let maskFirst = Self.simd16MaskToNibbleBitmask(mFirst)
                     if _fastPath(maskFirst != 0) {
                         let lane = maskFirst.trailingZeroBitCount &>> 2
-                        let highMask = Self.simd16MaskToNibbleBitmask(vFirst .>= SIMD16<UInt8>(repeating: 0x80))
-                        let beforeMask = (UInt64(1) &<< (lane &<< 2)) &- 1
                         let stopOffset = offset &+ lane
-                        readOffset = stopOffset
-                        return (bytes._loadByteUnchecked(stopOffset), (highMask & beforeMask) == 0)
+                        let stopByte = bytes._loadByteUnchecked(stopOffset)
+                        if _fastPath(stopByte < 0x80) {
+                            readOffset = stopOffset
+                            return (stopByte, true)
+                        }
+                        return try _skipUTF8StringNonASCIIContinue(from: stopOffset &+ 1)
                     }
-                    return try _skipUTF8StringTrackingASCIIContinue(startAfterFirst16: offset &+ 16, first16: vFirst)
+                    return try _skipUTF8StringTrackingASCIIContinue(startAfterFirst16: offset &+ 16)
                 }
 
                 return try _skipUTF8StringTrackingASCIITail(from: offset)
@@ -3114,79 +3172,256 @@ extension JSONParserDecoder {
             @usableFromInline
             @_lifetime(self: copy self)
             internal mutating func _skipUTF8StringTrackingASCIIContinue(
-                startAfterFirst16: Int,
-                first16: SIMD16<UInt8>
+                startAfterFirst16: Int
             ) throws(JSONError) -> (byte: UInt8, isASCII: Bool) {
                 let end = endOffset
                 var offset = startAfterFirst16
-                var highAccum = first16
+                let spaces = SIMD16<Int8>(repeating: 0x20)
+                let quotes = SIMD16<Int8>(repeating: 0x22)
+                let backslashes = SIMD16<Int8>(repeating: 0x5C)
+
+                // 32-byte unrolled signed-Int8 SIMD loop: 1 compare catches both controls (<0x20) and non-ASCII (>=0x80).
+                while (end &- offset) >= 32 {
+                    let v0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<Int8>.self)
+                    let v1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 16, as: SIMD16<Int8>.self)
+                    let m0 = (v0 .< spaces) .| (v0 .== quotes) .| (v0 .== backslashes)
+                    let m1 = (v1 .< spaces) .| (v1 .== quotes) .| (v1 .== backslashes)
+                    let combined = Self.simd16MaskToNibbleBitmask(m0 .| m1)
+                    if combined == 0 {
+                        offset &+= 32
+                        continue
+                    }
+                    let mask0 = Self.simd16MaskToNibbleBitmask(m0)
+                    let stopOffset: Int
+                    if mask0 != 0 {
+                        stopOffset = offset &+ (mask0.trailingZeroBitCount &>> 2)
+                    } else {
+                        let mask1 = Self.simd16MaskToNibbleBitmask(m1)
+                        stopOffset = offset &+ 16 &+ (mask1.trailingZeroBitCount &>> 2)
+                    }
+                    let stopByte = bytes._loadByteUnchecked(stopOffset)
+                    if _fastPath(stopByte < 0x80) {
+                        readOffset = stopOffset
+                        return (stopByte, true)
+                    }
+                    return try _skipUTF8StringNonASCIIContinue(from: stopOffset &+ 1)
+                }
+
+                if (end &- offset) >= 16 {
+                    let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<Int8>.self)
+                    let m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
+                    let mask = Self.simd16MaskToNibbleBitmask(m)
+                    if mask != 0 {
+                        let stopOffset = offset &+ (mask.trailingZeroBitCount &>> 2)
+                        let stopByte = bytes._loadByteUnchecked(stopOffset)
+                        if _fastPath(stopByte < 0x80) {
+                            readOffset = stopOffset
+                            return (stopByte, true)
+                        }
+                        return try _skipUTF8StringNonASCIIContinue(from: stopOffset &+ 1)
+                    }
+                    offset &+= 16
+                }
+
+                while offset < end {
+                    let b = bytes._loadByteUnchecked(offset)
+                    if b == ._quote || b == ._backslash || b < ._space {
+                        readOffset = offset
+                        return (b, true)
+                    }
+                    if _slowPath(b >= 0x80) {
+                        return try _skipUTF8StringNonASCIIContinue(from: offset &+ 1)
+                    }
+                    offset &+= 1
+                }
+                readOffset = offset
+                throw .unexpectedEndOfFile
+            }
+
+            /// Unsigned 32-byte SIMD continuation after a non-ASCII byte (>= 0x80) was seen.
+            @usableFromInline
+            @inline(never)
+            @_lifetime(self: copy self)
+            internal mutating func _skipUTF8StringNonASCIIContinue(from start: Int) throws(JSONError) -> (byte: UInt8, isASCII: Bool) {
+                let end = endOffset
+                var offset = start
                 let spaces = SIMD16<UInt8>(repeating: ._space)
                 let quotes = SIMD16<UInt8>(repeating: ._quote)
                 let backslashes = SIMD16<UInt8>(repeating: ._backslash)
-                let highBit = SIMD16<UInt8>(repeating: 0x80)
 
-                // 32-byte unrolled SIMD loop for longer strings (DIDs, CIDs, AT-URIs, URLs, post text).
                 while (end &- offset) >= 32 {
                     let v0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
                     let v1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 16, as: SIMD16<UInt8>.self)
                     let m0 = (v0 .< spaces) .| (v0 .== quotes) .| (v0 .== backslashes)
                     let m1 = (v1 .< spaces) .| (v1 .== quotes) .| (v1 .== backslashes)
-                    let combined = Self.simd16MaskToNibbleBitmask(m0 .| m1)
-                    if combined == 0 {
-                        highAccum |= v0 | v1
+                    if Self.simd16MaskToNibbleBitmask(m0 .| m1) == 0 {
                         offset &+= 32
                         continue
                     }
                     let mask0 = Self.simd16MaskToNibbleBitmask(m0)
+                    let stopOffset: Int
                     if mask0 != 0 {
-                        let lane = mask0.trailingZeroBitCount &>> 2
-                        let prevNonASCII = Self.simd16MaskToNibbleBitmask(highAccum .>= highBit)
-                        let curNonASCII = Self.simd16MaskToNibbleBitmask(v0 .>= highBit) & ((UInt64(1) &<< (lane &<< 2)) &- 1)
-                        let stopOffset = offset &+ lane
-                        readOffset = stopOffset
-                        return (bytes._loadByteUnchecked(stopOffset), (prevNonASCII | curNonASCII) == 0)
+                        stopOffset = offset &+ (mask0.trailingZeroBitCount &>> 2)
+                    } else {
+                        let mask1 = Self.simd16MaskToNibbleBitmask(m1)
+                        stopOffset = offset &+ 16 &+ (mask1.trailingZeroBitCount &>> 2)
                     }
-                    highAccum |= v0
-                    let mask1 = Self.simd16MaskToNibbleBitmask(m1)
-                    let lane = mask1.trailingZeroBitCount &>> 2
-                    let prevNonASCII = Self.simd16MaskToNibbleBitmask(highAccum .>= highBit)
-                    let curNonASCII = Self.simd16MaskToNibbleBitmask(v1 .>= highBit) & ((UInt64(1) &<< (lane &<< 2)) &- 1)
-                    let stopOffset = offset &+ 16 &+ lane
                     readOffset = stopOffset
-                    return (bytes._loadByteUnchecked(stopOffset), (prevNonASCII | curNonASCII) == 0)
+                    return (bytes._loadByteUnchecked(stopOffset), false)
                 }
 
-                // Optional final 16-byte vector.
                 if (end &- offset) >= 16 {
                     let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
                     let m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
                     let mask = Self.simd16MaskToNibbleBitmask(m)
                     if mask != 0 {
-                        let lane = mask.trailingZeroBitCount &>> 2
-                        let prevNonASCII = Self.simd16MaskToNibbleBitmask(highAccum .>= highBit)
-                        let curNonASCII = Self.simd16MaskToNibbleBitmask(v .>= highBit) & ((UInt64(1) &<< (lane &<< 2)) &- 1)
-                        let stopOffset = offset &+ lane
+                        let stopOffset = offset &+ (mask.trailingZeroBitCount &>> 2)
                         readOffset = stopOffset
-                        return (bytes._loadByteUnchecked(stopOffset), (prevNonASCII | curNonASCII) == 0)
+                        return (bytes._loadByteUnchecked(stopOffset), false)
                     }
-                    highAccum |= v
                     offset &+= 16
                 }
 
-                // Scalar tail (< 16 bytes remaining).
-                var tailHigh: UInt8 = 0
                 while offset < end {
                     let b = bytes._loadByteUnchecked(offset)
                     if b == ._quote || b == ._backslash || b < ._space {
-                        let prevNonASCII = Self.simd16MaskToNibbleBitmask(highAccum .>= highBit)
                         readOffset = offset
-                        return (b, prevNonASCII == 0 && (tailHigh & 0x80) == 0)
+                        return (b, false)
                     }
-                    tailHigh |= b
                     offset &+= 1
                 }
                 readOffset = offset
                 throw .unexpectedEndOfFile
+            }
+
+            /// Strict RFC 4648 Base64 SIMD16 decoder (matching `JSONBase64ByteIterator` semantics:
+            /// `A-Za-z0-9+/`, `=` padding only at end <= 2, length % 4 == 0, no whitespace).
+            /// Returns decoded byte count on success, or `-1` on invalid input (caller falls back to
+            /// `JSONBase64ByteIterator` for exact diagnostic messages).
+            @usableFromInline
+            internal static func _decodeBase64SIMD16(
+                src: UnsafePointer<UInt8>,
+                count: Int,
+                dst: UnsafeMutablePointer<UInt8>
+            ) -> Int {
+                guard (count & 3) == 0 else { return -1 }
+                if count == 0 { return 0 }
+
+                var padCount = 0
+                if src[count &- 1] == UInt8(ascii: "=") {
+                    padCount = 1
+                    if src[count &- 2] == UInt8(ascii: "=") {
+                        padCount = 2
+                    }
+                }
+
+                let fullEnd = padCount == 0 ? count : (count &- 4)
+                var inIdx = 0
+                var outIdx = 0
+
+                let c65 = SIMD16<UInt8>(repeating: 65)
+                let c97 = SIMD16<UInt8>(repeating: 97)
+                let c48 = SIMD16<UInt8>(repeating: 48)
+                let c26 = SIMD16<UInt8>(repeating: 26)
+                let c10 = SIMD16<UInt8>(repeating: 10)
+                let c43 = SIMD16<UInt8>(repeating: 43)
+                let c47 = SIMD16<UInt8>(repeating: 47)
+                let dU = SIMD16<UInt8>(repeating: 0xBF)
+                let dL = SIMD16<UInt8>(repeating: 0xB9)
+                let dD = SIMD16<UInt8>(repeating: 0x04)
+                let dP = SIMD16<UInt8>(repeating: 0x13)
+                let dS = SIMD16<UInt8>(repeating: 0x10)
+                let sh2 = SIMD4<UInt8>(repeating: 2)
+                let sh4 = SIMD4<UInt8>(repeating: 4)
+                let sh6 = SIMD4<UInt8>(repeating: 6)
+
+                while (fullEnd &- inIdx) >= 16 {
+                    let v = UnsafeRawPointer(src + inIdx).loadUnaligned(as: SIMD16<UInt8>.self)
+                    let u = unsafeBitCast((v &- c65) .< c26, to: SIMD16<UInt8>.self)
+                    let l = unsafeBitCast((v &- c97) .< c26, to: SIMD16<UInt8>.self)
+                    let d = unsafeBitCast((v &- c48) .< c10, to: SIMD16<UInt8>.self)
+                    let p = unsafeBitCast(v .== c43, to: SIMD16<UInt8>.self)
+                    let sl = unsafeBitCast(v .== c47, to: SIMD16<UInt8>.self)
+                    let valid = unsafeBitCast(u | l | d | p | sl, to: SIMD2<UInt64>.self)
+                    if _slowPath((valid[0] & valid[1]) != ~UInt64(0)) {
+                        return -1
+                    }
+                    let delta = (u & dU) | (l & dL) | (d & dD) | (p & dP) | (sl & dS)
+                    let s = v &+ delta
+
+                    let ac = s.evenHalf
+                    let bd = s.oddHalf
+                    let a = ac.evenHalf
+                    let c = ac.oddHalf
+                    let b = bd.evenHalf
+                    let d4 = bd.oddHalf
+
+                    let o0 = (a &<< sh2) | (b &>> sh4)
+                    let o1 = (b &<< sh4) | (c &>> sh2)
+                    let o2 = (c &<< sh6) | d4
+
+                    #if _endian(little)
+                    let lo8 = SIMD8<UInt8>(o0[0], o1[0], o2[0], o0[1], o1[1], o2[1], o0[2], o1[2])
+                    let hi4 = SIMD4<UInt8>(o2[2], o0[3], o1[3], o2[3])
+                    UnsafeMutableRawPointer(dst + outIdx).storeBytes(of: unsafeBitCast(lo8, to: UInt64.self), as: UInt64.self)
+                    UnsafeMutableRawPointer(dst + outIdx + 8).storeBytes(of: unsafeBitCast(hi4, to: UInt32.self), as: UInt32.self)
+                    #else
+                    dst[outIdx &+ 0] = o0[0]; dst[outIdx &+ 1] = o1[0]; dst[outIdx &+ 2] = o2[0]
+                    dst[outIdx &+ 3] = o0[1]; dst[outIdx &+ 4] = o1[1]; dst[outIdx &+ 5] = o2[1]
+                    dst[outIdx &+ 6] = o0[2]; dst[outIdx &+ 7] = o1[2]; dst[outIdx &+ 8] = o2[2]
+                    dst[outIdx &+ 9] = o0[3]; dst[outIdx &+ 10] = o1[3]; dst[outIdx &+ 11] = o2[3]
+                    #endif
+
+                    inIdx &+= 16
+                    outIdx &+= 12
+                }
+
+                @inline(__always)
+                func decodeChar(_ ch: UInt8) -> UInt8 {
+                    if ch &- 65 < 26 { return ch &- 65 }
+                    if ch &- 97 < 26 { return ch &- 71 }
+                    if ch &- 48 < 10 { return ch &+ 4 }
+                    if ch == 43 { return 62 }
+                    if ch == 47 { return 63 }
+                    return 0xFF
+                }
+
+                while inIdx < fullEnd {
+                    let v0 = decodeChar(src[inIdx])
+                    let v1 = decodeChar(src[inIdx &+ 1])
+                    let v2 = decodeChar(src[inIdx &+ 2])
+                    let v3 = decodeChar(src[inIdx &+ 3])
+                    if _slowPath(((v0 | v1 | v2 | v3) & 0xC0) != 0) {
+                        return -1
+                    }
+                    dst[outIdx] = (v0 &<< 2) | (v1 &>> 4)
+                    dst[outIdx &+ 1] = (v1 &<< 4) | (v2 &>> 2)
+                    dst[outIdx &+ 2] = (v2 &<< 6) | v3
+                    inIdx &+= 4
+                    outIdx &+= 3
+                }
+
+                if padCount == 1 {
+                    let v0 = decodeChar(src[inIdx])
+                    let v1 = decodeChar(src[inIdx &+ 1])
+                    let v2 = decodeChar(src[inIdx &+ 2])
+                    if _slowPath(((v0 | v1 | v2) & 0xC0) != 0) {
+                        return -1
+                    }
+                    dst[outIdx] = (v0 &<< 2) | (v1 &>> 4)
+                    dst[outIdx &+ 1] = (v1 &<< 4) | (v2 &>> 2)
+                    outIdx &+= 2
+                } else if padCount == 2 {
+                    let v0 = decodeChar(src[inIdx])
+                    let v1 = decodeChar(src[inIdx &+ 1])
+                    if _slowPath(((v0 | v1) & 0xC0) != 0) {
+                        return -1
+                    }
+                    dst[outIdx] = (v0 &<< 2) | (v1 &>> 4)
+                    outIdx &+= 1
+                }
+
+                return outIdx
             }
 
             @usableFromInline

@@ -750,6 +750,42 @@ extension JSONPrimitiveDecoder: CommonDecoder {
         do throws(_JSONDecodingError) {
             switch self.value {
             case .string(let string):
+                let rawSpan = string.utf8Span.span.bytes
+                let srcCount = rawSpan.byteCount
+                let maxDecoded = (srcCount &>> 2) &* 3
+                if maxDecoded <= 256 {
+                    let maybeValue: V.DecodedValue? = try rawSpan.withUnsafeBytes { srcBuf throws(CodingError.Decoding) in
+                        try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { dstBuf throws(CodingError.Decoding) in
+                            let decodedLen: Int
+                            if srcCount == 0 {
+                                decodedLen = 0
+                            } else if let srcBase = srcBuf.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                                      let dstBase = dstBuf.baseAddress {
+                                decodedLen = JSONParserDecoder.ParserState.DocumentReader._decodeBase64SIMD16(src: srcBase, count: srcCount, dst: dstBase)
+                            } else {
+                                decodedLen = -1
+                            }
+                            guard decodedLen >= 0 else { return nil }
+                            let outSpan = RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: dstBuf.baseAddress, count: decodedLen))
+                            return try visitor.visitBytes(outSpan)
+                        }
+                    } ^^ .decodingError
+                    if let value = maybeValue {
+                        return value
+                    }
+                } else {
+                    let dstBuf = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: maxDecoded)
+                    defer { dstBuf.deallocate() }
+                    let decodedLen: Int = rawSpan.withUnsafeBytes { srcBuf in
+                        guard let srcBase = srcBuf.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                              let dstBase = dstBuf.baseAddress else { return -1 }
+                        return JSONParserDecoder.ParserState.DocumentReader._decodeBase64SIMD16(src: srcBase, count: srcCount, dst: dstBase)
+                    }
+                    if decodedLen >= 0 {
+                        let outSpan = RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: dstBuf.baseAddress, count: decodedLen))
+                        return try visitor.visitBytes(outSpan) ^^ .decodingError
+                    }
+                }
                 var iterator = JSONBase64ByteIterator(iterator: JSONPrimitiveStringByteIterator(string: string))
                 let result = try visitor.visitBytes(&iterator) ^^ .decodingError
                 try iterator.finish()

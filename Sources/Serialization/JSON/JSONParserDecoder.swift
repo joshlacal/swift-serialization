@@ -1060,10 +1060,8 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 try prepareForDictValueDecoding()
                 let value = try decodeValue(&self)
                 // Fork policy (vs. upstream d8815e97 last-wins `result[key] = value`):
-                // keep the first occurrence after decoding/validating duplicate values.
-                if result.index(forKey: key) == nil {
-                    result[key] = value
-                }
+                // keep the first occurrence after decoding/validating duplicate values, via single-probe `_modify`.
+                _noopTouch(&result[key, default: value])
             } while try prepareForDictKeyDecoding(first: false)
         } catch {
             try state._rethrowWithCodingPath(error)
@@ -1890,50 +1888,105 @@ extension JSONParserDecoder: CommonDecoder {
         mutating func finish() throws(JSONError) {}
     }
 
-    @_lifetime(self: copy self)
-    public mutating func decodeBytes<V: DecodingBytesVisitor>(visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
+    @inline(never)
+    @_optimize(size)
+    private mutating func _decodeBase64SpanFallback<V: DecodingBytesVisitor>(_ span: RawSpan, visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
         do throws(_JSONDecodingError) {
-            // NOTE: NewJSONDecoder.Options has no data-decoding strategy; strings are always base64 and arrays are byte
-            // lists. Open question: add a configurable strategy?
-            let byte = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-            switch byte {
-            case ._quote:
-                state.reader.moveReaderIndex(forwardBy: 1) // consume quote
-                let parsed = try state.reader.parsedStringContentAndTrailingQuote()
-                switch parsed {
-                case .span(let span):
-                    var b64Iterator = JSONBase64ByteIterator(iterator: JSONSpanByteIterator(bytes: span.span.bytes))
-                    let result = try visitor.visitBytes(&b64Iterator) ^^ .decodingError
-                    try b64Iterator.finish()
-                    return result
-                case .string(let string, _):
-                    var b64Iterator = JSONBase64ByteIterator(iterator: JSONStringByteIterator(string: string))
-                    let result = try visitor.visitBytes(&b64Iterator) ^^ .decodingError
-                    try b64Iterator.finish()
-                    return result
-                }
-            case ._openbracket:
-                guard state.depth < Self.maximumRecursionDepth else {
-                    throw .json(JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation))
-                }
-                state.depth += 1
-                defer { state.depth -= 1 }
-                state.reader.moveReaderIndex(forwardBy: 1) // consume open bracket
-                var iterator = JSONBytesArrayIterator(state: state)
-                let result = try visitor.visitBytes(&iterator) ^^ .decodingError
-                try iterator.finish() ^^ .decodingError
-                self.state.copyRelevantState(from: iterator.state)
-                return result
-            default:
-                throw .decoding(state.decodingError(expectedTypeDescription: "base64 string or integer array"))
-            }
+            var b64Iterator = JSONBase64ByteIterator(iterator: JSONSpanByteIterator(bytes: span))
+            let result = try visitor.visitBytes(&b64Iterator) ^^ .decodingError
+            try b64Iterator.finish()
+            return result
         } catch {
             switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error.addingIfNecessary(codingPath: self.codingPath)
+            case .json(let err): throw err.at(self.codingPath)
+            case .decoding(let err): throw err.addingIfNecessary(codingPath: self.codingPath)
             }
+        }
+    }
+
+    @inline(__always)
+    private mutating func _decodeBase64Fast<V: DecodingBytesVisitor>(_ rawSpan: RawSpan, visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
+        let srcCount = rawSpan.byteCount
+        let maxDecoded = (srcCount &>> 2) &* 3
+        if maxDecoded <= 256 {
+            let maybeValue: V.DecodedValue? = try rawSpan.withUnsafeBytes { srcBuf throws(CodingError.Decoding) in
+                try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { dstBuf throws(CodingError.Decoding) in
+                    let decodedLen: Int
+                    if srcCount == 0 {
+                        decodedLen = 0
+                    } else if let srcBase = srcBuf.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                              let dstBase = dstBuf.baseAddress {
+                        decodedLen = ParserState.DocumentReader._decodeBase64SIMD16(src: srcBase, count: srcCount, dst: dstBase)
+                    } else {
+                        decodedLen = -1
+                    }
+                    guard _fastPath(decodedLen >= 0) else {
+                        return nil
+                    }
+                    let outSpan = RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: dstBuf.baseAddress, count: decodedLen))
+                    return try visitor.visitBytes(outSpan)
+                }
+            }
+            if let value = maybeValue {
+                return value
+            }
+        } else {
+            let dstBuf = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: maxDecoded)
+            defer { dstBuf.deallocate() }
+            let decodedLen: Int = rawSpan.withUnsafeBytes { srcBuf in
+                guard let srcBase = srcBuf.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                      let dstBase = dstBuf.baseAddress else { return -1 }
+                return ParserState.DocumentReader._decodeBase64SIMD16(src: srcBase, count: srcCount, dst: dstBase)
+            }
+            if _fastPath(decodedLen >= 0) {
+                let outSpan = RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: dstBuf.baseAddress, count: decodedLen))
+                do throws(CodingError.Decoding) {
+                    return try visitor.visitBytes(outSpan)
+                } catch {
+                    try state._rethrowWithCodingPath(error)
+                }
+            }
+        }
+        return try _decodeBase64SpanFallback(rawSpan, visitor: visitor)
+    }
+
+    @_lifetime(self: copy self)
+    public mutating func decodeBytes<V: DecodingBytesVisitor>(visitor: V) throws(CodingError.Decoding) -> V.DecodedValue {
+        // NOTE: NewJSONDecoder.Options has no data-decoding strategy; strings are always base64 and arrays are byte
+        // lists. Open question: add a configurable strategy?
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        switch byte {
+        case ._quote:
+            state.reader.moveReaderIndex(forwardBy: 1) // consume quote
+            let parsed = try state.parsedStringContentAndTrailingQuoteDecoding()
+            do throws(CodingError.Decoding) {
+                switch parsed {
+                case .span(let span):
+                    return try _decodeBase64Fast(span.span.bytes, visitor: visitor)
+                case .string(let string, _):
+                    return try _decodeBase64Fast(string.utf8Span.span.bytes, visitor: visitor)
+                }
+            } catch {
+                try state._rethrowWithCodingPath(error)
+            }
+        case ._openbracket:
+            if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+                try state._throwTooManyNestedContainersAtLocation()
+            }
+            state.depth += 1
+            defer { state.depth -= 1 }
+            state.reader.moveReaderIndex(forwardBy: 1) // consume open bracket
+            var iterator = JSONBytesArrayIterator(state: state)
+            do throws(CodingError.Decoding) {
+                let result = try visitor.visitBytes(&iterator)
+                try iterator.finish()
+                self.state.copyRelevantState(from: iterator.state)
+                return result
+            } catch {
+                try state._rethrowWithCodingPath(error)
+            }
+        default:
+            try state._throwDecodingError(expectedTypeDescription: "base64 string or integer array")
         }
     }
     
