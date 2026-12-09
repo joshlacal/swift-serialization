@@ -680,6 +680,7 @@ internal struct JSONWriter: ~Copyable {
         var i = 0
 
         if !escapeSlash {
+            #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
             let spaces = SIMD16<UInt8>(repeating: ._space)
             let quotes = SIMD16<UInt8>(repeating: ._quote)
             let backslashes = SIMD16<UInt8>(repeating: ._backslash)
@@ -688,6 +689,16 @@ internal struct JSONWriter: ~Copyable {
                 let v = rawSrc.loadUnaligned(fromByteOffset: i, as: SIMD16<UInt8>.self)
                 let m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
                 dst.storeBytes(of: v, toByteOffset: i, as: SIMD16<UInt8>.self)
+                #if arch(x86_64)
+                let p = unsafeBitCast(m, to: SIMD2<UInt64>.self)
+                if _slowPath((p[0] | p[1]) != 0) {
+                    let mask = Self.simd16MaskToNibbleBitmask(m)
+                    let escOff = i &+ (mask.trailingZeroBitCount &>> 2)
+                    data._count = startCount &+ 1 &+ escOff
+                    _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: false, appendColon: appendColon)
+                    return
+                }
+                #else
                 let mask = Self.simd16MaskToNibbleBitmask(m)
                 if _slowPath(mask != 0) {
                     let escOff = i &+ (mask.trailingZeroBitCount &>> 2)
@@ -695,8 +706,23 @@ internal struct JSONWriter: ~Copyable {
                     _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: false, appendColon: appendColon)
                     return
                 }
+                #endif
                 i &+= 16
             }
+            #elseif _endian(little)
+            while (count &- i) >= 8 {
+                let w = rawSrc.loadUnaligned(fromByteOffset: i, as: UInt64.self)
+                let bits = Self._swarWordNeedsEscape(w, escapeSlash: false)
+                dst.storeBytes(of: w, toByteOffset: i, as: UInt64.self)
+                if _slowPath(bits != 0) {
+                    let escOff = i &+ (bits.trailingZeroBitCount &>> 3)
+                    data._count = startCount &+ 1 &+ escOff
+                    _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: false, appendColon: appendColon)
+                    return
+                }
+                i &+= 8
+            }
+            #endif
 
             #if _endian(little)
             let rem = count &- i
@@ -744,6 +770,7 @@ internal struct JSONWriter: ~Copyable {
                 i &+= 1
             }
         } else {
+            #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
             let spaces = SIMD16<UInt8>(repeating: ._space)
             let quotes = SIMD16<UInt8>(repeating: ._quote)
             let slashes = SIMD16<UInt8>(repeating: ._slash)
@@ -753,6 +780,16 @@ internal struct JSONWriter: ~Copyable {
                 let v = rawSrc.loadUnaligned(fromByteOffset: i, as: SIMD16<UInt8>.self)
                 let m = (v .< spaces) .| (v .== quotes) .| (v .== slashes) .| (v .== backslashes)
                 dst.storeBytes(of: v, toByteOffset: i, as: SIMD16<UInt8>.self)
+                #if arch(x86_64)
+                let p = unsafeBitCast(m, to: SIMD2<UInt64>.self)
+                if _slowPath((p[0] | p[1]) != 0) {
+                    let mask = Self.simd16MaskToNibbleBitmask(m)
+                    let escOff = i &+ (mask.trailingZeroBitCount &>> 2)
+                    data._count = startCount &+ 1 &+ escOff
+                    _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: true, appendColon: appendColon)
+                    return
+                }
+                #else
                 let mask = Self.simd16MaskToNibbleBitmask(m)
                 if _slowPath(mask != 0) {
                     let escOff = i &+ (mask.trailingZeroBitCount &>> 2)
@@ -760,8 +797,23 @@ internal struct JSONWriter: ~Copyable {
                     _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: true, appendColon: appendColon)
                     return
                 }
+                #endif
                 i &+= 16
             }
+            #elseif _endian(little)
+            while (count &- i) >= 8 {
+                let w = rawSrc.loadUnaligned(fromByteOffset: i, as: UInt64.self)
+                let bits = Self._swarWordNeedsEscape(w, escapeSlash: true)
+                dst.storeBytes(of: w, toByteOffset: i, as: UInt64.self)
+                if _slowPath(bits != 0) {
+                    let escOff = i &+ (bits.trailingZeroBitCount &>> 3)
+                    data._count = startCount &+ 1 &+ escOff
+                    _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: true, appendColon: appendColon)
+                    return
+                }
+                i &+= 8
+            }
+            #endif
 
             #if _endian(little)
             let rem = count &- i
@@ -833,10 +885,12 @@ internal struct JSONWriter: ~Copyable {
     ) {
         let rawSrc = UnsafeRawPointer(ptr)
         var i = firstEscape
+        #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
         let spaces = SIMD16<UInt8>(repeating: ._space)
         let quotes = SIMD16<UInt8>(repeating: ._quote)
         let slashes = SIMD16<UInt8>(repeating: ._slash)
         let backslashes = SIMD16<UInt8>(repeating: ._backslash)
+        #endif
 
         while i < count {
             let remaining = count &- i
@@ -852,6 +906,7 @@ internal struct JSONWriter: ~Copyable {
                 i &+= 1
             }
 
+            #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
             while (chunkEnd &- i) >= 16 {
                 let v = rawSrc.loadUnaligned(fromByteOffset: i, as: SIMD16<UInt8>.self)
                 let m: SIMDMask<SIMD16<Int8>>
@@ -860,6 +915,16 @@ internal struct JSONWriter: ~Copyable {
                 } else {
                     m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
                 }
+                #if arch(x86_64)
+                let p = unsafeBitCast(m, to: SIMD2<UInt64>.self)
+                if _fastPath((p[0] | p[1]) == 0) {
+                    dst.storeBytes(of: v, as: SIMD16<UInt8>.self)
+                    dst = dst.advanced(by: 16)
+                    i &+= 16
+                    continue
+                }
+                var mask = Self.simd16MaskToNibbleBitmask(m)
+                #else
                 var mask = Self.simd16MaskToNibbleBitmask(m)
                 if _fastPath(mask == 0) {
                     dst.storeBytes(of: v, as: SIMD16<UInt8>.self)
@@ -867,6 +932,7 @@ internal struct JSONWriter: ~Copyable {
                     i &+= 16
                     continue
                 }
+                #endif
                 var lane = 0
                 while mask != 0 {
                     let escLane = mask.trailingZeroBitCount &>> 2
@@ -886,6 +952,7 @@ internal struct JSONWriter: ~Copyable {
                 }
                 i &+= 16
             }
+            #endif
 
             while i < chunkEnd {
                 let b = ptr[i]
@@ -922,6 +989,7 @@ internal struct JSONWriter: ~Copyable {
     ) -> Int {
         var cursor = start
         let rawBase = UnsafeRawPointer(base)
+        #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
         let spaces = SIMD16<UInt8>(repeating: ._space)
         let quotes = SIMD16<UInt8>(repeating: ._quote)
         let slashes = SIMD16<UInt8>(repeating: ._slash)
@@ -932,12 +1000,30 @@ internal struct JSONWriter: ~Copyable {
             let m = escapeSlash
                 ? ((v .< spaces) .| (v .== quotes) .| (v .== slashes) .| (v .== backslashes))
                 : ((v .< spaces) .| (v .== quotes) .| (v .== backslashes))
+            #if arch(x86_64)
+            let p = unsafeBitCast(m, to: SIMD2<UInt64>.self)
+            if _slowPath((p[0] | p[1]) != 0) {
+                let mask = simd16MaskToNibbleBitmask(m)
+                return cursor &+ (mask.trailingZeroBitCount &>> 2)
+            }
+            #else
             let mask = simd16MaskToNibbleBitmask(m)
             if mask != 0 {
                 return cursor &+ (mask.trailingZeroBitCount &>> 2)
             }
+            #endif
             cursor &+= 16
         }
+        #elseif _endian(little)
+        while (count &- cursor) >= 8 {
+            let w = rawBase.loadUnaligned(fromByteOffset: cursor, as: UInt64.self)
+            let bits = Self._swarWordNeedsEscape(w, escapeSlash: escapeSlash)
+            if _slowPath(bits != 0) {
+                return cursor &+ (bits.trailingZeroBitCount &>> 3)
+            }
+            cursor &+= 8
+        }
+        #endif
 
         while cursor < count {
             let b = base[cursor]

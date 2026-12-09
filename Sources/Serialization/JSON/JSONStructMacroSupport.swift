@@ -544,6 +544,7 @@ extension JSONParserDecoder {
         let keyStart = state.reader.readOffset &+ 1
         state.reader.readOffset = keyStart
         let end = state.reader.endOffset
+        #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
         if _fastPath((end &- keyStart) >= 16) {
             let vFirst = state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: keyStart, as: SIMD16<Int8>.self)
             let mFirst = (vFirst .< SIMD16<Int8>(repeating: 0x20))
@@ -571,6 +572,29 @@ extension JSONParserDecoder {
             }
             return try _scanLongKeyAndColon(keyStart: keyStart)
         }
+        #else
+        var p = keyStart
+        while p < end {
+            let b = state.reader.bytes._loadByteUnchecked(p)
+            if b == ._quote {
+                let colonPos = p &+ 1
+                if _fastPath(colonPos < end && state.reader.bytes._loadByteUnchecked(colonPos) == ._colon) {
+                    let afterColon = colonPos &+ 1
+                    let skipSpace = (afterColon < end && state.reader.bytes._loadByteUnchecked(afterColon) == ._space) ? 1 : 0
+                    state.reader.readOffset = afterColon &+ skipSpace
+                } else {
+                    state.reader.readOffset = colonPos
+                    try state._consumeColonSlowDecoding()
+                }
+                state.currentTopCodingPathNode.pointee.setDictionaryKey(start: keyStart, end: p)
+                return (keyStart, p &- keyStart)
+            }
+            if _slowPath(b < 0x20 || b == ._backslash || b >= 0x80) {
+                return (keyStart, -1)
+            }
+            p &+= 1
+        }
+        #endif
         return (keyStart, -1)
     }
 
@@ -664,6 +688,7 @@ extension JSONParserDecoder {
     internal func _rawSpanEqualsOther(at pos: Int, _ ptr: UnsafePointer<UInt8>, count len: Int) -> Bool {
         let bytes = state.reader.bytes
         if len >= 16 {
+            #if !SERIALIZATION_SCALAR_EMBEDDED && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
             if len <= 32 {
                 let l0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: pos, as: SIMD16<UInt8>.self)
                 let r0 = UnsafeRawPointer(ptr).loadUnaligned(as: SIMD16<UInt8>.self)
@@ -683,6 +708,19 @@ extension JSONParserDecoder {
             let lt = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: pos &+ tail, as: SIMD16<UInt8>.self)
             let rt = UnsafeRawPointer(ptr).loadUnaligned(fromByteOffset: tail, as: SIMD16<UInt8>.self)
             return lt == rt
+            #else
+            var i = 0
+            while i &+ 8 <= len {
+                let l = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: pos &+ i, as: UInt64.self)
+                let r = UnsafeRawPointer(ptr).loadUnaligned(fromByteOffset: i, as: UInt64.self)
+                if l != r { return false }
+                i &+= 8
+            }
+            let tail = len &- 8
+            let lt = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: pos &+ tail, as: UInt64.self)
+            let rt = UnsafeRawPointer(ptr).loadUnaligned(fromByteOffset: tail, as: UInt64.self)
+            return lt == rt
+            #endif
         }
         // len == 3 (`"":`)
         let l0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: pos, as: UInt16.self)
