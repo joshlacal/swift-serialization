@@ -76,8 +76,13 @@ public struct NewJSONDecoder {
             case convertFromString(positiveInfinity: String, negativeInfinity: String, nan: String)
         }
         
+        /// When `true`, top-level JSON inputs whose first non-whitespace byte is not `{`
+        /// (including empty or whitespace-only inputs) are decoded as the interior of a top-level
+        /// JSON object (for example, `"x" : 42` decodes as `{"x" : 42}` and `""` as `{}`).
+        /// Inputs that begin with `{` still require a matching closing `}`, and nested objects
+        /// always require explicit braces.
         @usableFromInline
-        var assumesTopLevelDictionary = false // NOTE: Not implemented; setting it has no effect. Open question: implement brace-less top-level objects or remove the option.
+        var assumesTopLevelDictionary = false
         @usableFromInline
         internal var nonConformingFloatDecodingStrategy: NonConformingFloatDecodingStrategy
         
@@ -92,13 +97,120 @@ public struct NewJSONDecoder {
         self.options = options
     }
     
+    /// Returns `true` when `bytes` is empty/whitespace-only or its first non-whitespace byte is
+    /// not `{`, indicating `assumesTopLevelDictionary` should synthesize enclosing `{ ... }`.
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    internal static func _needsTopLevelDictionaryWrap(_ bytes: RawSpan) -> Bool {
+        let count = bytes.byteCount
+        var i = 0
+        while i < count {
+            let b = bytes._loadByteUnchecked(i)
+            if b == ._space || b == ._newline || b == ._return || b == ._tab {
+                i &+= 1
+                continue
+            }
+            return b != ._openbrace
+        }
+        return true
+    }
+
+    /// Invokes `body` on a temporary buffer containing `{` + `bytes` + `}` (stack-allocated for
+    /// inputs <= 510 bytes, single contiguous heap buffer otherwise).
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    internal static func _withWrappedTopLevelDictionaryBytes<R: ~Copyable>(
+        from bytes: RawSpan,
+        _ body: (RawSpan) throws(CodingError.Decoding) -> R
+    ) throws(CodingError.Decoding) -> R {
+        let count = bytes.byteCount
+        let total = count &+ 2
+        if count <= 510 {
+            return try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: total) { buf throws(CodingError.Decoding) -> R in
+                let dst = buf.baseAddress!
+                dst[0] = ._openbrace
+                if count > 0 {
+                    bytes.withUnsafeBytes { raw in
+                        if let src = raw.baseAddress {
+                            UnsafeMutableRawPointer(dst + 1).copyMemory(from: src, byteCount: count)
+                        }
+                    }
+                }
+                dst[count &+ 1] = ._closebrace
+                let wrapped = Span<UInt8>(_unsafeStart: dst, count: total).bytes
+                return try body(wrapped)
+            }
+        }
+        let storage = [UInt8](unsafeUninitializedCapacity: total) { buf, initializedCount in
+            let dst = buf.baseAddress!
+            dst[0] = ._openbrace
+            bytes.withUnsafeBytes { raw in
+                if let src = raw.baseAddress {
+                    UnsafeMutableRawPointer(dst + 1).copyMemory(from: src, byteCount: count)
+                }
+            }
+            dst[count &+ 1] = ._closebrace
+            initializedCount = total
+        }
+        return try body(storage.span.bytes)
+    }
+
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    internal static func _decodeWrappedBytes<T: ~Copyable>(
+        from bytes: RawSpan,
+        options: Options,
+        closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T
+    ) throws(CodingError.Decoding) -> T {
+        let localOptions = options
+        return try _withWrappedTopLevelDictionaryBytes(from: bytes) { wrapped throws(CodingError.Decoding) -> T in
+            var node = JSONParserDecoder.CodingPathNode.root
+            return try withUnsafeMutablePointer(to: &node) { ptr throws(CodingError.Decoding) in
+                let parserState = JSONParserDecoder.ParserState(unvalidatedUTF8Span: wrapped, options: localOptions&, topCodingPathNode: ptr)
+                var inner = JSONParserDecoder(state: parserState)
+                let result = try closure(&inner)
+                try inner._finishDecode()
+                return result
+            }
+        }
+    }
+
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    internal static func _decodeWrappedUTF8<T: ~Copyable>(
+        from utf8: UTF8Span,
+        options: Options,
+        closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T
+    ) throws(CodingError.Decoding) -> T {
+        let localOptions = options
+        let isKnownASCII = utf8.isKnownASCII
+        return try _withWrappedTopLevelDictionaryBytes(from: utf8.span.bytes) { wrapped throws(CodingError.Decoding) -> T in
+            let wrappedUTF8 = UTF8Span(unchecked: Span<UInt8>(_bytes: wrapped), isKnownASCII: isKnownASCII)
+            var node = JSONParserDecoder.CodingPathNode.root
+            return try withUnsafeMutablePointer(to: &node) { ptr throws(CodingError.Decoding) in
+                let parserState = JSONParserDecoder.ParserState(utf8: wrappedUTF8, options: localOptions&, topCodingPathNode: ptr)
+                var inner = JSONParserDecoder(state: parserState)
+                let result = try closure(&inner)
+                try inner._finishDecode()
+                return result
+            }
+        }
+    }
+
     // NOTE: RawSpan input is assumed to be UTF-8 (invalid UTF-8 is rejected). UTF-16/32 and BOM detection are not
     // implemented. Open question: transcode non-UTF-8 input or keep rejecting it?
     @inlinable
     internal func _decode<T: JSONDecodable & ~Copyable>(_ type: T.Type, from bytes: RawSpan, closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
+        let localOptions = self.options
+        if _slowPath(localOptions.assumesTopLevelDictionary && Self._needsTopLevelDictionaryWrap(bytes)) {
+            return try Self._decodeWrappedBytes(from: bytes, options: localOptions, closure: closure)
+        }
         var node = JSONParserDecoder.CodingPathNode.root
         return try withUnsafeMutablePointer(to: &node) { ptr throws(CodingError.Decoding) in
-            let localOptions = self.options
             let parserState = JSONParserDecoder.ParserState(unvalidatedUTF8Span: bytes, options: localOptions&, topCodingPathNode: ptr)
             var inner = JSONParserDecoder(state: parserState)
             let result = try closure(&inner)
@@ -116,9 +228,12 @@ public struct NewJSONDecoder {
 
     @inlinable
     internal func _decode<T: CommonDecodable>(_ type: T.Type, from bytes: RawSpan, closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
+        let localOptions = self.options
+        if _slowPath(localOptions.assumesTopLevelDictionary && Self._needsTopLevelDictionaryWrap(bytes)) {
+            return try Self._decodeWrappedBytes(from: bytes, options: localOptions, closure: closure)
+        }
         var node = JSONParserDecoder.CodingPathNode.root
         return try withUnsafeMutablePointer(to: &node) { ptr throws(CodingError.Decoding) in
-            let localOptions = self.options
             let parserState = JSONParserDecoder.ParserState(unvalidatedUTF8Span: bytes, options: localOptions&, topCodingPathNode: ptr)
             var inner = JSONParserDecoder(state: parserState)
             let result = try closure(&inner)
@@ -137,9 +252,12 @@ public struct NewJSONDecoder {
     
     @inlinable
     internal func _decode<T: JSONDecodable & ~Copyable>(_ type: T.Type, from utf8: UTF8Span, closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
+        let localOptions = self.options
+        if _slowPath(localOptions.assumesTopLevelDictionary && Self._needsTopLevelDictionaryWrap(utf8.span.bytes)) {
+            return try Self._decodeWrappedUTF8(from: utf8, options: localOptions, closure: closure)
+        }
         var node = JSONParserDecoder.CodingPathNode.root
         return try withUnsafeMutablePointer(to: &node) { ptr throws(CodingError.Decoding) in
-            let localOptions = self.options
             let parserState = JSONParserDecoder.ParserState(utf8: utf8, options: localOptions&, topCodingPathNode: ptr)
             var inner = JSONParserDecoder(state: parserState)
             let result = try closure(&inner)
@@ -157,9 +275,12 @@ public struct NewJSONDecoder {
 
     @inlinable
     internal func _decode<T: CommonDecodable>(_ type: T.Type, from utf8: UTF8Span, closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T {
+        let localOptions = self.options
+        if _slowPath(localOptions.assumesTopLevelDictionary && Self._needsTopLevelDictionaryWrap(utf8.span.bytes)) {
+            return try Self._decodeWrappedUTF8(from: utf8, options: localOptions, closure: closure)
+        }
         var node = JSONParserDecoder.CodingPathNode.root
         return try withUnsafeMutablePointer(to: &node) { ptr throws(CodingError.Decoding) in
-            let localOptions = self.options
             let parserState = JSONParserDecoder.ParserState(utf8: utf8, options: localOptions&, topCodingPathNode: ptr)
             var inner = JSONParserDecoder(state: parserState)
             let result = try closure(&inner)

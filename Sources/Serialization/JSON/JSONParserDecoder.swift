@@ -476,7 +476,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                     try innerParser.state.skipValue()
                 }
                 
-                // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
+                // `assumesTopLevelDictionary` wraps brace-less top-level inputs at `NewJSONDecoder` entry, so EOF here is always an error.
                 let next = try innerParser.state.consumeWhitespaceAndPeekDecoding()
                 switch next {
                 case ._comma:
@@ -3471,7 +3471,7 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
                     try innerParser.state.skipValue()
                 }
                 
-                // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
+                // `assumesTopLevelDictionary` wraps brace-less top-level inputs at `NewJSONDecoder` entry, so EOF here is always an error.
                 let next = try innerParser.state.consumeWhitespaceAndPeekDecoding()
                 switch next {
                 case ._comma:
@@ -3531,7 +3531,7 @@ extension JSONParserDecoder.DictionaryDecoder: CommonDictionaryDecoder {
                 try innerParser.state.skipValue()
             }
             
-            // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
+            // `assumesTopLevelDictionary` wraps brace-less top-level inputs at `NewJSONDecoder` entry, so EOF here is always an error.
             let next = try innerParser.state.consumeWhitespaceAndPeekDecoding()
             switch next {
             case ._comma:

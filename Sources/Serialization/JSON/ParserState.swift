@@ -321,7 +321,7 @@ extension JSONParserDecoder {
         @inline(never)
         @_lifetime(self: copy self)
         mutating func _consumeObjectSeparatorAfterExpectedFieldDecoding() throws(CodingError.Decoding) {
-            // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
+            // `assumesTopLevelDictionary` wraps brace-less top-level inputs at `NewJSONDecoder` entry, so EOF here is always an error.
             let cur = reader.readOffset
             let end = reader.endOffset
             if _fastPath(cur < end) {
