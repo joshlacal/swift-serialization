@@ -105,6 +105,7 @@ internal enum JSONFloatFormatter {
     /// Reconstructs the exact 128-bit Schubfach multiplier `g = ceil(10^e * 2^(126 - floor_log2_pow10(e)))`
     /// for `e ∈ -292...324` outside the `[0, 26]` fast path.
     @inline(never)
+    @_optimize(size)
     private static func lookupMultiplierSlow(_ e: Int) -> (hi: UInt64, lo: UInt64) {
         let idx = e &- eMin
         let grp = idx / stride

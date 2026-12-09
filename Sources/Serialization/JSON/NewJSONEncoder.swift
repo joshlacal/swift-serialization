@@ -322,6 +322,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             arrayIndexOrCount = index
         }
 
+        @_optimize(size)
         func printCodingPathAddrs() {
             switch kind {
             case 0:
@@ -562,6 +563,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     /// and any non-whitespace bytes after the value are rejected. Leading and trailing JSON whitespace is
     /// accepted and trimmed from the output. Validation runs in-place over `bytes` with zero heap allocations.
     /// - Throws: `CodingError.Encoding` (`invalidValue`) if `bytes` is not a single well-formed JSON value.
+    @_optimize(size)
     @_lifetime(self: copy self)
     public mutating func encodeValidatedRawJSON(_ bytes: RawSpan) throws(CodingError.Encoding) {
         var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: bytes)
@@ -812,6 +814,21 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         try encodeDictionary(closure)
     }
     
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _beginEnumCase(_ name: UTF8Span) throws(CodingError.Encoding) {
+        do {
+            try state.writer.prepareForObject(depth: state.depth)
+        } catch {
+            throw _tooManyNestedError("enum case")
+        }
+        state.depth += 1
+        state.writer.prepareForObjectKey(first: true)
+        state.writer.serializeStringSpan(name, checkForEscapes: true)
+        state.writer.prepareForObjectValue()
+    }
+
     // Overload for enums with no associated values.
     @_optimize(size)
     @_lifetime(self: copy self)
@@ -841,17 +858,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             }
             return
         }
-        do {
-            try state.writer.prepareForObject(depth: state.depth)
-        } catch {
-            throw error.at(self.codingPath, encodingValueDescription: "enum case named \(String(copying: name))")
-        }
-        state.depth += 1
-        state.writer.prepareForObjectKey(first: true)
-        // NOTE: Case names are always escape-checked. Open question: add a `checkForEscapes:` parameter (as
-        // `encode(key:checkForEscapes:)` has) so macro-generated ASCII case names can skip the scan?
-        state.writer.serializeStringSpan(name, checkForEscapes: true)
-        state.writer.prepareForObjectValue()
+        try _beginEnumCase(name)
         do {
             try state.writer.prepareForObject(depth: state.depth)
         } catch {
@@ -859,28 +866,18 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             if state.writer.pretty {
                 state.writer.decIndent()
             }
-            throw error.at(self.codingPath, encodingValueDescription: "associated values for enum case named \(String(copying: name))")
+            throw _tooManyNestedError("associated values")
         }
         state.writer.finishObject(empty: true)
         state.depth -= 1
         state.writer.finishObject(empty: false)
     }
-    
+
+    @_optimize(size)
     @_lifetime(self: copy self)
     public mutating func encodeEnumCase(_ name: UTF8Span, associatedValueCount: Int, _ associatedValueClosure: (inout StructEncoder) throws(CodingError.Encoding) -> Void) throws(CodingError.Encoding) {
-        do {
-            try state.writer.prepareForObject(depth: state.depth)
-        } catch {
-            throw error.at(self.codingPath, encodingValueDescription: "enum case named \(String(copying: name))")
-        }
-        state.depth += 1
-        state.writer.prepareForObjectKey(first: true)
-        // NOTE: Case names are always escape-checked. Open question: add a `checkForEscapes:` parameter (as
-        // `encode(key:checkForEscapes:)` has) so macro-generated ASCII case names can skip the scan?
-        state.writer.serializeStringSpan(name, checkForEscapes: true)
-        
-        state.writer.prepareForObjectValue()
-        
+        try _beginEnumCase(name)
+
         // Note: encodeStructFields will handle its own depth increment/decrement
         do {
             try self.encodeStructFields(count: associatedValueCount, associatedValueClosure)
@@ -891,7 +888,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             }
             throw error
         }
-        
+
         state.depth -= 1
         state.writer.finishObject(empty: false)
     }
@@ -1311,6 +1308,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     }
 
     @usableFromInline
+    @_optimize(size)
     @_lifetime(self: copy self)
     internal mutating func _encodeCompactUInt32Array(_ array: [UInt32]) throws(CodingError.Encoding) {
         guard state.depth < JSONWriter.maximumRecursionDepth else {
@@ -2237,7 +2235,13 @@ extension JSONDirectEncoder.DictionaryEncoder {
         _ encodeBody: (inout JSONDirectEncoder) throws(CodingError.Encoding) -> Void
     ) throws(CodingError.Encoding) {
         if isPreformatted {
-            try _encodePreformatted(key, valueEncoder: encodeBody)
+            innerEncoder.state.writer.writePreformattedKey(key)
+            encodedFirstKey = true
+            let slice = JSONWriter._rawKeySlice(fromPreformattedPrefix: key)
+            let keyBuffer = UnsafeBufferPointer(start: slice.ptr, count: slice.count)
+            innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
+            defer { innerEncoder.state.currentTopCodingPathNode.pointee.clearBorrowedDictionaryKey() }
+            try encodeBody(&innerEncoder)
         } else if key.hasPointerRepresentation {
             let keyBuffer = UnsafeBufferPointer(start: key.utf8Start, count: key.utf8CodeUnitCount)
             innerEncoder.state.writer.writeObjectKeyBuffer(keyBuffer.baseAddress, count: keyBuffer.count, first: !encodedFirstKey, checkForEscapes: false)
@@ -2312,7 +2316,7 @@ extension JSONDirectEncoder.DictionaryEncoder {
         }
     }
 
-    @usableFromInline @_lifetime(self: copy self)
+    @usableFromInline @_optimize(size) @_lifetime(self: copy self)
     internal mutating func _encodeFieldUInt32Array(_ key: StaticString, isPreformatted: Bool = false, value: [UInt32]) throws(CodingError.Encoding) {
         if _fastPath(!innerEncoder.state.writer.pretty && (isPreformatted || key.hasPointerRepresentation) && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
             _encodeFieldCollectionKey(key, isPreformatted: isPreformatted)
@@ -3739,6 +3743,7 @@ extension JSONDirectEncoder {
     }
 
     @_disfavoredOverload
+    @_optimize(size)
     @_lifetime(self: copy self)
     public mutating func encode<T: Encodable>(_ value: T) throws(CodingError.Encoding) {
         if let jsonEncodable = value as? any JSONEncodable {

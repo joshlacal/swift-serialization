@@ -61,6 +61,7 @@ internal struct JSONWriter: ~Copyable {
     
     @usableFromInline
     @inline(never)
+    @_optimize(size)
     mutating func write(slowpathContentsOf sequence: some Sequence<UInt8>) {
         for byte in sequence {
             self.write(ascii: byte)
@@ -367,6 +368,7 @@ internal struct JSONWriter: ~Copyable {
 
     /// Writes `value` (`0 <= value < 10^19`) as exactly 19 zero-padded ASCII digits, assuming >= 19 bytes reserved.
     @usableFromInline
+    @_optimize(size)
     mutating func _writeZeroPadded19DigitsReserved(_ value: UInt64) {
         let currentCount = data._count
         let start = data._freePointer
@@ -387,6 +389,7 @@ internal struct JSONWriter: ~Copyable {
 
     /// Writes a `UInt128` directly into `data`, assuming at least 39 bytes of free capacity are reserved.
     @usableFromInline
+    @_optimize(size)
     mutating func _writeUInt128Reserved(_ value: UInt128) {
         if value <= UInt128(UInt64.max) {
             _writeUInt64Reserved(UInt64(truncatingIfNeeded: value))
@@ -772,6 +775,7 @@ internal struct JSONWriter: ~Copyable {
     /// in each 16-byte vector via a single register cursor with zero inner `reserveCapacity` calls.
     @usableFromInline
     @inline(never)
+    @_optimize(size)
     mutating func _finishQuotedSlowPath(
         _ ptr: UnsafePointer<UInt8>,
         count: Int,
@@ -862,6 +866,7 @@ internal struct JSONWriter: ~Copyable {
     /// Scans `buf` starting at `start` for the first byte requiring JSON escaping.
     /// Returns `buf.count` if no remaining bytes need escaping.
     @usableFromInline
+    @_optimize(size)
     internal static func findFirstEscapedByte(
         in base: UnsafePointer<UInt8>,
         count: Int,
@@ -921,6 +926,7 @@ internal struct JSONWriter: ~Copyable {
     }
     
     @usableFromInline
+    @_optimize(size)
     mutating func serializeStringContentsSpan(_ span: UTF8Span) {
         let byteSpan = span.span
         let count = byteSpan.count
@@ -999,6 +1005,7 @@ internal struct JSONWriter: ~Copyable {
 
     @usableFromInline
     @inline(never)
+    @_optimize(size)
     mutating func _writeObjectKeySlowPath(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool, checkForEscapes: Bool) {
         if _fastPath(!pretty) {
             let extra = first ? 3 : 4
@@ -1076,6 +1083,7 @@ internal struct JSONWriter: ~Copyable {
     /// Direct `StaticString` key emitter avoiding `UTF8Span` construction when `hasPointerRepresentation`.
     @usableFromInline
     @inline(never)
+    @_optimize(size)
     mutating func writeObjectKey(_ key: StaticString, first: Bool, checkForEscapes: Bool) {
         if _fastPath(key.hasPointerRepresentation) {
             writeObjectKeyBuffer(key.utf8Start, count: key.utf8CodeUnitCount, first: first, checkForEscapes: checkForEscapes)
@@ -1164,14 +1172,6 @@ internal struct JSONWriter: ~Copyable {
     @usableFromInline
     @_optimize(size)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, uint128Value value: UInt128) {
-        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
-            let keyLen = key.utf8CodeUnitCount
-            let extra = first ? 3 : 4
-            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 40)
-            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
-            _writeUInt128Reserved(value)
-            return
-        }
         writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
         writeInteger(value)
     }
@@ -1179,19 +1179,6 @@ internal struct JSONWriter: ~Copyable {
     @usableFromInline
     @_optimize(size)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, int128Value value: Int128) {
-        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
-            let keyLen = key.utf8CodeUnitCount
-            let extra = first ? 3 : 4
-            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 40)
-            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
-            if _fastPath(value >= 0) {
-                _writeUInt128Reserved(UInt128(bitPattern: value))
-            } else {
-                data._appendUnchecked(._minus)
-                _writeUInt128Reserved(0 &- UInt128(bitPattern: value))
-            }
-            return
-        }
         writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
         writeInteger(value)
     }
@@ -1244,14 +1231,6 @@ internal struct JSONWriter: ~Copyable {
     @usableFromInline
     @_optimize(size)
     mutating func writeObjectField(_ key: StaticString, first: Bool, checkForEscapes: Bool, finiteFloatValue value: Float) {
-        if _fastPath(!pretty && !checkForEscapes && key.hasPointerRepresentation) {
-            let keyLen = key.utf8CodeUnitCount
-            let extra = first ? 3 : 4
-            data.reserveCapacity(data._count &+ keyLen &+ extra &+ 36)
-            _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
-            writeFiniteFloatReserved(value)
-            return
-        }
         writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
         writeFiniteFloat(value)
     }
@@ -1397,31 +1376,14 @@ internal struct JSONWriter: ~Copyable {
     @usableFromInline
     @_optimize(size)
     mutating func writePreformattedField(_ prefix: StaticString, int128Value value: Int128) {
-        if _fastPath(!pretty) {
-            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 40)
-            _writePreformattedPrefixReserved(prefix)
-            if _fastPath(value >= 0) {
-                _writeUInt128Reserved(UInt128(bitPattern: value))
-            } else {
-                data._appendUnchecked(._minus)
-                _writeUInt128Reserved(0 &- UInt128(bitPattern: value))
-            }
-            return
-        }
-        _writePreformattedKeyPretty(prefix)
+        writePreformattedKey(prefix)
         writeInteger(value)
     }
 
     @usableFromInline
     @_optimize(size)
     mutating func writePreformattedField(_ prefix: StaticString, uint128Value value: UInt128) {
-        if _fastPath(!pretty) {
-            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 40)
-            _writePreformattedPrefixReserved(prefix)
-            _writeUInt128Reserved(value)
-            return
-        }
-        _writePreformattedKeyPretty(prefix)
+        writePreformattedKey(prefix)
         writeInteger(value)
     }
 
@@ -1438,14 +1400,9 @@ internal struct JSONWriter: ~Copyable {
     }
 
     @usableFromInline
+    @_optimize(size)
     mutating func writePreformattedField(_ prefix: StaticString, finiteFloatValue value: Float) {
-        if _fastPath(!pretty) {
-            data.reserveCapacity(data._count &+ prefix.utf8CodeUnitCount &+ 36)
-            _writePreformattedPrefixReserved(prefix)
-            writeFiniteFloatReserved(value)
-            return
-        }
-        _writePreformattedKeyPretty(prefix)
+        writePreformattedKey(prefix)
         writeFiniteFloat(value)
     }
 
@@ -1566,22 +1523,10 @@ internal struct JSONWriter: ~Copyable {
     @inline(never)
     @_optimize(size)
     mutating func writeIndent() {
-        switch indent {
-        case ...0: break
-        case 1:  self.write("  ")
-        case 2:  self.write("    ")
-        case 3:  self.write("      ")
-        case 4:  self.write("        ")
-        case 5:  self.write("          ")
-        case 6:  self.write("            ")
-        case 7:  self.write("              ")
-        case 8:  self.write("                ")
-        case 9:  self.write("                  ")
-        case 10: self.write("                    ")
-        default:
-            for _ in 0..<indent {
-                self.write("  ")
-            }
-        }
+        let spaces = indent &* 2
+        guard spaces > 0 else { return }
+        data.reserveCapacity(data._count &+ spaces)
+        data._freePointer.initializeMemory(as: UInt8.self, repeating: ._space, count: spaces)
+        data._count &+= spaces
     }
 }
