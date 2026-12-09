@@ -701,14 +701,7 @@ extension JSONParserDecoder {
                     let contentEnd = reader.readOffset
                     reader.moveReaderIndex(forwardBy: 1)
                     let subspan = reader.bytes.extracting(unchecked: startIndex..<contentEnd)
-                    if _fastPath(isASCII) {
-                        return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
-                    }
-                    if reader.utf8Validated {
-                        return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
-                    }
-                    try reader.validateUTF8(from: startIndex, to: contentEnd) ^^ .jsonError
-                    return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: isASCII))
                 }
                 return try reader._slowpath_parsedStringAfterFirstStop(startIndex: startIndex, stopByte: byte, firstChunkIsASCII: isASCII)
             } catch {
@@ -726,15 +719,11 @@ extension JSONParserDecoder {
         mutating func _parsedStringContentAfterFirst16StopDecoding(startIndex: Int, stopOffset: Int, stopByte: UInt8) throws(CodingError.Decoding) -> DocumentReader.ParsedString {
             do throws(_JSONDecodingError) {
                 if stopByte >= 0x80 {
-                    let (finalStop, _) = try reader._skipUTF8StringNonASCIIContinue(from: stopOffset &+ 1) ^^ .jsonError
+                    let (finalStop, _) = try reader._skipAndValidateNonASCIIString(from: stopOffset) ^^ .jsonError
                     if _fastPath(finalStop == ._quote) {
                         let contentEnd = reader.readOffset
                         reader.moveReaderIndex(forwardBy: 1)
                         let subspan = reader.bytes.extracting(unchecked: startIndex..<contentEnd)
-                        if reader.utf8Validated {
-                            return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
-                        }
-                        try reader.validateUTF8(from: startIndex, to: contentEnd) ^^ .jsonError
                         return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
                     }
                     return try reader._slowpath_parsedStringAfterFirstStop(startIndex: startIndex, stopByte: finalStop, firstChunkIsASCII: false)
@@ -803,13 +792,7 @@ extension JSONParserDecoder {
                     let contentEnd = reader.readOffset
                     reader.moveReaderIndex(forwardBy: 1)
                     let subspan = reader.bytes.extracting(unchecked: startIndex..<contentEnd)
-                    if _fastPath(isASCII) {
-                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
-                    }
-                    if !reader.utf8Validated {
-                        try reader.validateUTF8(from: startIndex, to: contentEnd)
-                    }
-                    return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: isASCII))
                 }
                 return try reader._decodeEscapedString(
                     startIndex: startIndex,
@@ -828,14 +811,11 @@ extension JSONParserDecoder {
         mutating func _decodeStringValueAfterFirst16StopDecoding(startIndex: Int, stopOffset: Int, stopByte: UInt8) throws(CodingError.Decoding) -> String {
             do throws(JSONError) {
                 if stopByte >= 0x80 {
-                    let (finalStop, _) = try reader._skipUTF8StringNonASCIIContinue(from: stopOffset &+ 1)
+                    let (finalStop, _) = try reader._skipAndValidateNonASCIIString(from: stopOffset)
                     if _fastPath(finalStop == ._quote) {
                         let contentEnd = reader.readOffset
                         reader.moveReaderIndex(forwardBy: 1)
                         let subspan = reader.bytes.extracting(unchecked: startIndex..<contentEnd)
-                        if !reader.utf8Validated {
-                            try reader.validateUTF8(from: startIndex, to: contentEnd)
-                        }
                         return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
                     }
                     return try reader._decodeEscapedString(
@@ -866,13 +846,7 @@ extension JSONParserDecoder {
                     let contentEnd = reader.readOffset
                     reader.moveReaderIndex(forwardBy: 1)
                     let subspan = reader.bytes.extracting(unchecked: startIndex..<contentEnd)
-                    if _fastPath(isASCII) {
-                        return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
-                    }
-                    if !reader.utf8Validated {
-                        try reader.validateUTF8(from: startIndex, to: contentEnd)
-                    }
-                    return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    return String(copying: UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: isASCII))
                 }
                 return try reader._decodeEscapedString(
                     startIndex: startIndex,
@@ -2276,8 +2250,8 @@ extension JSONParserDecoder {
 
             /// Decodes an escaped JSON string into a single `String` using a 512-byte stack fast-path
             /// buffer (0 intermediate heap allocations for <= 512 B strings) that spills once to a
-            /// pre-sized `UniqueArray<UInt8>` for longer strings. Validates UTF-8 only on non-ASCII
-            /// literal chunks when `utf8Validated == false`.
+            /// pre-sized `UniqueArray<UInt8>` for longer strings. Non-ASCII chunks are already validated
+            /// in-pass by `_skipAndValidateNonASCIIString`.
             @usableFromInline
             @inline(never)
             @_lifetime(self: copy self)
@@ -2291,9 +2265,6 @@ extension JSONParserDecoder {
                 }
 
                 let firstEnd = readOffset
-                if !firstChunkIsASCII && !utf8Validated {
-                    try validateUTF8(from: startIndex, to: firstEnd)
-                }
 
                 return try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 512) { tempBuf throws(JSONError) -> String in
                     var output = _EscapedStringBuffer(stackBase: tempBuf.baseAddress!, stackCapacity: 512)
@@ -2311,9 +2282,6 @@ extension JSONParserDecoder {
                         let (byte, chunkASCII) = try skipUTF8StringTillQuoteOrBackslashOrInvalidCharacterTrackingASCII()
                         if !chunkASCII {
                             allASCII = false
-                            if !utf8Validated {
-                                try validateUTF8(from: chunkStart, to: readOffset)
-                            }
                         }
                         switch byte {
                         case ._quote:
@@ -2364,13 +2332,7 @@ extension JSONParserDecoder {
                     let contentEnd = self.readOffset
                     moveReaderIndex(forwardBy: 1)
                     let subspan = bytes.extracting(unchecked: startIndex..<contentEnd)
-                    if _fastPath(isASCII) {
-                        return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: true))
-                    }
-                    if !utf8Validated {
-                        try validateUTF8(from: startIndex, to: contentEnd) ^^ .jsonError
-                    }
-                    return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: false))
+                    return .span(UTF8Span(unchecked: .init(_bytes: subspan), isKnownASCII: isASCII))
                 }
 
                 return try _slowpath_parsedStringAfterFirstStop(startIndex: startIndex, stopByte: byte, firstChunkIsASCII: isASCII)
@@ -3463,7 +3425,7 @@ extension JSONParserDecoder {
                             readOffset = stopOffset
                             return (stopByte, true)
                         }
-                        return try _skipUTF8StringNonASCIIContinue(from: stopOffset &+ 1)
+                        return try _skipAndValidateNonASCIIString(from: stopOffset)
                     }
                     return try _skipUTF8StringTrackingASCIIContinue(startAfterFirst16: offset &+ 16)
                 }
@@ -3506,7 +3468,7 @@ extension JSONParserDecoder {
                         readOffset = stopOffset
                         return (stopByte, true)
                     }
-                    return try _skipUTF8StringNonASCIIContinue(from: stopOffset &+ 1)
+                    return try _skipAndValidateNonASCIIString(from: stopOffset)
                 }
 
                 if (end &- offset) >= 16 {
@@ -3520,7 +3482,7 @@ extension JSONParserDecoder {
                             readOffset = stopOffset
                             return (stopByte, true)
                         }
-                        return try _skipUTF8StringNonASCIIContinue(from: stopOffset &+ 1)
+                        return try _skipAndValidateNonASCIIString(from: stopOffset)
                     }
                     offset &+= 16
                 }
@@ -3532,7 +3494,7 @@ extension JSONParserDecoder {
                         return (b, true)
                     }
                     if _slowPath(b >= 0x80) {
-                        return try _skipUTF8StringNonASCIIContinue(from: offset &+ 1)
+                        return try _skipAndValidateNonASCIIString(from: offset)
                     }
                     offset &+= 1
                 }
@@ -3540,7 +3502,183 @@ extension JSONParserDecoder {
                 throw .unexpectedEndOfFile
             }
 
-            /// Unsigned 32-byte SIMD continuation after a non-ASCII byte (>= 0x80) was seen.
+            @inline(never)
+            @_optimize(size)
+            private func _throwInvalidUTF8(at offset: Int) throws(JSONError) -> Never {
+                throw JSONError.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: offset, in: bytes))
+            }
+
+            @inline(never)
+            @_optimize(size)
+            @_lifetime(self: copy self)
+            private mutating func _throwTruncatedUTF8(at offset: Int) throws(JSONError) -> Never {
+                let end = endOffset
+                var j = offset &+ 1
+                while j < end {
+                    if bytes._loadByteUnchecked(j) == ._quote {
+                        throw JSONError.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: offset, in: bytes))
+                    }
+                    j &+= 1
+                }
+                readOffset = end
+                throw JSONError.unexpectedEndOfFile
+            }
+
+            /// Fused single-pass non-ASCII string scanner and RFC 3629 UTF-8 validator:
+            /// - When `utf8Validated == true`, runs the 32B unsigned SIMD skip without re-validating.
+            /// - When `utf8Validated == false`, scans and strictly validates UTF-8 in one pass using
+            ///   a 2x-unrolled 24-byte NEON CJK (`E1..EC`) burst, 12-byte NEON CJK burst, SIMD16
+            ///   signed-Int8 ASCII-gap skip, and RFC 3629 scalar transitions — eliminating the
+            ///   second `validateUTF8` pass over every non-ASCII string.
+            @usableFromInline
+            @inline(never)
+            @_lifetime(self: copy self)
+            internal mutating func _skipAndValidateNonASCIIString(from nonASCIIOffset: Int) throws(JSONError) -> (byte: UInt8, isASCII: Bool) {
+                if _slowPath(utf8Validated) {
+                    return try _skipUTF8StringNonASCIIContinue(from: nonASCIIOffset &+ 1)
+                }
+
+                let end = endOffset
+                var offset = nonASCIIOffset
+                let cjkLo = SIMD16<UInt8>(
+                    0xE1, 0x80, 0x80, 0xE1, 0x80, 0x80, 0xE1, 0x80,
+                    0x80, 0xE1, 0x80, 0x80, 0x00, 0x00, 0x00, 0x00
+                )
+                let cjkHi = SIMD16<UInt8>(
+                    11, 63, 63, 11, 63, 63, 11, 63,
+                    63, 11, 63, 63, 255, 255, 255, 255
+                )
+                let spaces = SIMD16<Int8>(repeating: 0x20)
+                let quotes = SIMD16<Int8>(repeating: 0x22)
+                let backslashes = SIMD16<Int8>(repeating: 0x5C)
+
+                while offset < end {
+                    let b0 = bytes._loadByteUnchecked(offset)
+                    if b0 < 0x80 {
+                        if b0 == ._quote || b0 == ._backslash || b0 < ._space {
+                            readOffset = offset
+                            return (b0, false)
+                        }
+                        offset &+= 1
+                        // Fast scalar check for 1–2 byte ASCII gaps (spaces/punctuation between CJK runs)
+                        // before paying SIMD16 load/shrn/ctz setup.
+                        if offset < end {
+                            let b1 = bytes._loadByteUnchecked(offset)
+                            if b1 >= 0x80 { continue }
+                            if b1 == ._quote || b1 == ._backslash || b1 < ._space {
+                                readOffset = offset
+                                return (b1, false)
+                            }
+                            offset &+= 1
+                        }
+                        while (end &- offset) >= 16 {
+                            let v = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<Int8>.self)
+                            let m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
+                            let mask = Self.simd16MaskToNibbleBitmask(m)
+                            if mask == 0 {
+                                offset &+= 16
+                                continue
+                            }
+                            offset &+= mask.trailingZeroBitCount &>> 2
+                            let stop = bytes._loadByteUnchecked(offset)
+                            if stop < 0x80 {
+                                readOffset = offset
+                                return (stop, false)
+                            }
+                            break
+                        }
+                        continue
+                    }
+
+                    // Fast 3-byte BMP/CJK burst (0xE1...0xEC — no overlong/surrogate edge cases).
+                    if _fastPath((b0 &- 0xE1) < 12) {
+                        while (end &- offset) >= 28 {
+                            let v0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
+                            let v1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset &+ 12, as: SIMD16<UInt8>.self)
+                            let m0 = (v0 &- cjkLo) .> cjkHi
+                            let m1 = (v1 &- cjkLo) .> cjkHi
+                            let bad = unsafeBitCast(m0 .| m1, to: SIMD2<UInt64>.self)
+                            if _fastPath((bad[0] | bad[1]) == 0) {
+                                offset &+= 24
+                                continue
+                            }
+                            let bad0 = unsafeBitCast(m0, to: SIMD2<UInt64>.self)
+                            if (bad0[0] | bad0[1]) == 0 {
+                                offset &+= 12
+                            }
+                            break
+                        }
+                        if (end &- offset) >= 16 {
+                            let v0 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: SIMD16<UInt8>.self)
+                            let bad0 = unsafeBitCast((v0 &- cjkLo) .> cjkHi, to: SIMD2<UInt64>.self)
+                            if (bad0[0] | bad0[1]) == 0 {
+                                offset &+= 12
+                            }
+                        }
+                        while offset < end {
+                            let c0 = bytes._loadByteUnchecked(offset)
+                            if _fastPath((c0 &- 0xE1) < 12) {
+                                guard _fastPath(offset &+ 3 <= end) else {
+                                    try _throwTruncatedUTF8(at: offset)
+                                }
+                                guard _fastPath((bytes._loadByteUnchecked(offset &+ 1) & 0xC0) == 0x80 &&
+                                                (bytes._loadByteUnchecked(offset &+ 2) & 0xC0) == 0x80) else {
+                                    try _throwInvalidUTF8(at: offset)
+                                }
+                                offset &+= 3
+                                continue
+                            }
+                            if _fastPath(c0 == ._quote) {
+                                readOffset = offset
+                                return (._quote, false)
+                            }
+                            break
+                        }
+                        continue
+                    }
+
+                    if b0 >= 0xC2 && b0 <= 0xDF {
+                        guard offset &+ 2 <= end else { try _throwTruncatedUTF8(at: offset) }
+                        guard (bytes._loadByteUnchecked(offset &+ 1) & 0xC0) == 0x80 else { try _throwInvalidUTF8(at: offset) }
+                        offset &+= 2
+                    } else if b0 == 0xE0 {
+                        guard offset &+ 3 <= end else { try _throwTruncatedUTF8(at: offset) }
+                        let b1 = bytes._loadByteUnchecked(offset &+ 1)
+                        guard b1 >= 0xA0 && b1 <= 0xBF && (bytes._loadByteUnchecked(offset &+ 2) & 0xC0) == 0x80 else { try _throwInvalidUTF8(at: offset) }
+                        offset &+= 3
+                    } else if b0 == 0xED {
+                        guard offset &+ 3 <= end else { try _throwTruncatedUTF8(at: offset) }
+                        let b1 = bytes._loadByteUnchecked(offset &+ 1)
+                        guard b1 >= 0x80 && b1 <= 0x9F && (bytes._loadByteUnchecked(offset &+ 2) & 0xC0) == 0x80 else { try _throwInvalidUTF8(at: offset) }
+                        offset &+= 3
+                    } else if b0 == 0xEE || b0 == 0xEF {
+                        guard offset &+ 3 <= end else { try _throwTruncatedUTF8(at: offset) }
+                        guard (bytes._loadByteUnchecked(offset &+ 1) & 0xC0) == 0x80 && (bytes._loadByteUnchecked(offset &+ 2) & 0xC0) == 0x80 else { try _throwInvalidUTF8(at: offset) }
+                        offset &+= 3
+                    } else if b0 == 0xF0 {
+                        guard offset &+ 4 <= end else { try _throwTruncatedUTF8(at: offset) }
+                        let b1 = bytes._loadByteUnchecked(offset &+ 1)
+                        guard b1 >= 0x90 && b1 <= 0xBF && (bytes._loadByteUnchecked(offset &+ 2) & 0xC0) == 0x80 && (bytes._loadByteUnchecked(offset &+ 3) & 0xC0) == 0x80 else { try _throwInvalidUTF8(at: offset) }
+                        offset &+= 4
+                    } else if b0 >= 0xF1 && b0 <= 0xF3 {
+                        guard offset &+ 4 <= end else { try _throwTruncatedUTF8(at: offset) }
+                        guard (bytes._loadByteUnchecked(offset &+ 1) & 0xC0) == 0x80 && (bytes._loadByteUnchecked(offset &+ 2) & 0xC0) == 0x80 && (bytes._loadByteUnchecked(offset &+ 3) & 0xC0) == 0x80 else { try _throwInvalidUTF8(at: offset) }
+                        offset &+= 4
+                    } else if b0 == 0xF4 {
+                        guard offset &+ 4 <= end else { try _throwTruncatedUTF8(at: offset) }
+                        let b1 = bytes._loadByteUnchecked(offset &+ 1)
+                        guard b1 >= 0x80 && b1 <= 0x8F && (bytes._loadByteUnchecked(offset &+ 2) & 0xC0) == 0x80 && (bytes._loadByteUnchecked(offset &+ 3) & 0xC0) == 0x80 else { try _throwInvalidUTF8(at: offset) }
+                        offset &+= 4
+                    } else {
+                        try _throwInvalidUTF8(at: offset)
+                    }
+                }
+                readOffset = offset
+                try Self._throwEOF()
+            }
+
+            /// Unsigned 32-byte SIMD continuation after a non-ASCII byte (>= 0x80) was seen
+            /// on pre-validated UTF-8 input (`utf8Validated == true`).
             @usableFromInline
             @inline(never)
             @_lifetime(self: copy self)
@@ -3732,14 +3870,15 @@ extension JSONParserDecoder {
             internal mutating func _skipUTF8StringTrackingASCIITail(from start: Int) throws(JSONError) -> (byte: UInt8, isASCII: Bool) {
                 let end = endOffset
                 var offset = start
-                var tailHigh: UInt8 = 0
                 while offset < end {
                     let b = bytes._loadByteUnchecked(offset)
                     if b == ._quote || b == ._backslash || b < ._space {
                         readOffset = offset
-                        return (b, (tailHigh & 0x80) == 0)
+                        return (b, true)
                     }
-                    tailHigh |= b
+                    if _slowPath(b >= 0x80) {
+                        return try _skipAndValidateNonASCIIString(from: offset)
+                    }
                     offset &+= 1
                 }
                 readOffset = offset
@@ -3855,17 +3994,13 @@ extension JSONParserDecoder {
             }
 
             /// Strictly skips string contents after opening quote through closing quote,
-            /// validating control characters (< 0x20), escape sequences, and UTF-8 on non-ASCII
-            /// string chunks (when input is not already UTF-8-validated) without heap allocations.
+            /// validating control characters (< 0x20), escape sequences, and UTF-8 (in-pass via
+            /// `_skipAndValidateNonASCIIString`) without heap allocations.
             @inlinable
             @_lifetime(self: copy self)
             mutating func skipStringStrict() throws(JSONError) {
                 while true {
-                    let chunkStart = readOffset
-                    let (byte, chunkASCII) = try skipUTF8StringTillQuoteOrBackslashOrInvalidCharacterTrackingASCII()
-                    if _slowPath(!chunkASCII && !utf8Validated) {
-                        try validateUTF8(from: chunkStart, to: readOffset)
-                    }
+                    let (byte, _) = try skipUTF8StringTillQuoteOrBackslashOrInvalidCharacterTrackingASCII()
                     if _fastPath(byte == ._quote) {
                         moveReaderIndex(forwardBy: 1) // consume closing quote
                         return
@@ -4425,109 +4560,6 @@ extension JSONParserDecoder {
                     prevInString: inString ? ~UInt64(0) : 0,
                     prevEscaped: escaped ? 1 : 0
                 )
-            }
-
-            /// Pure-Swift RFC 3629 UTF-8 validator: SIMD16 ASCII-skip + 6-byte SWAR CJK (`E1..EC`)
-            /// burst + strict RFC 3629 scalar transitions. Zero external calls, zero allocations,
-            /// Embedded Swift native. Returns `-1` if valid, or the exact byte offset of the first
-            /// invalid byte.
-            @usableFromInline
-            internal static func _validateUTF8FastOffset(_ base: UnsafePointer<UInt8>, count: Int) -> Int {
-                var i = 0
-                while i < count {
-                    if i &+ 16 <= count {
-                        let v = UnsafeRawPointer(base.advanced(by: i)).loadUnaligned(as: SIMD16<UInt8>.self)
-                        let p = unsafeBitCast(v, to: SIMD2<UInt64>.self)
-                        if ((p[0] | p[1]) & 0x8080_8080_8080_8080) == 0 {
-                            i &+= 16
-                            continue
-                        }
-                    }
-                    let b0 = base[i]
-                    if b0 < 0x80 {
-                        i &+= 1
-                        continue
-                    }
-                    // Fast 3-byte BMP/CJK burst (0xE1...0xEC — no overlong/surrogate edge cases).
-                    if _fastPath((b0 &- 0xE1) < 12) {
-                        #if _endian(little)
-                        while i &+ 8 <= count {
-                            let w = UnsafeRawPointer(base.advanced(by: i)).loadUnaligned(as: UInt64.self)
-                            if (w & 0x0000_C0C0_F0C0_C0F0) == 0x0000_8080_E080_80E0 {
-                                let l0 = UInt8(truncatingIfNeeded: w)
-                                let l1 = UInt8(truncatingIfNeeded: w &>> 24)
-                                if (l0 &- 0xE1) < 12 && (l1 &- 0xE1) < 12 {
-                                    i &+= 6
-                                    continue
-                                }
-                            }
-                            break
-                        }
-                        #endif
-                        if i &+ 3 <= count {
-                            let c0 = base[i]
-                            if (c0 &- 0xE1) < 12 {
-                                if ((base[i &+ 1] & 0xC0) == 0x80) && ((base[i &+ 2] & 0xC0) == 0x80) {
-                                    i &+= 3
-                                    continue
-                                }
-                                return i
-                            }
-                            continue
-                        }
-                        if i < count && (base[i] &- 0xE1) < 12 { return i }
-                        continue
-                    }
-                    if b0 >= 0xC2 && b0 <= 0xDF {
-                        guard i &+ 2 <= count && (base[i &+ 1] & 0xC0) == 0x80 else { return i }
-                        i &+= 2
-                    } else if b0 == 0xE0 {
-                        guard i &+ 3 <= count else { return i }
-                        let b1 = base[i &+ 1]
-                        guard b1 >= 0xA0 && b1 <= 0xBF && (base[i &+ 2] & 0xC0) == 0x80 else { return i }
-                        i &+= 3
-                    } else if b0 == 0xED {
-                        guard i &+ 3 <= count else { return i }
-                        let b1 = base[i &+ 1]
-                        guard b1 >= 0x80 && b1 <= 0x9F && (base[i &+ 2] & 0xC0) == 0x80 else { return i }
-                        i &+= 3
-                    } else if b0 == 0xEE || b0 == 0xEF {
-                        guard i &+ 3 <= count && (base[i &+ 1] & 0xC0) == 0x80 && (base[i &+ 2] & 0xC0) == 0x80 else { return i }
-                        i &+= 3
-                    } else if b0 == 0xF0 {
-                        guard i &+ 4 <= count else { return i }
-                        let b1 = base[i &+ 1]
-                        guard b1 >= 0x90 && b1 <= 0xBF && (base[i &+ 2] & 0xC0) == 0x80 && (base[i &+ 3] & 0xC0) == 0x80 else { return i }
-                        i &+= 4
-                    } else if b0 >= 0xF1 && b0 <= 0xF3 {
-                        guard i &+ 4 <= count && (base[i &+ 1] & 0xC0) == 0x80 && (base[i &+ 2] & 0xC0) == 0x80 && (base[i &+ 3] & 0xC0) == 0x80 else { return i }
-                        i &+= 4
-                    } else if b0 == 0xF4 {
-                        guard i &+ 4 <= count else { return i }
-                        let b1 = base[i &+ 1]
-                        guard b1 >= 0x80 && b1 <= 0x8F && (base[i &+ 2] & 0xC0) == 0x80 && (base[i &+ 3] & 0xC0) == 0x80 else { return i }
-                        i &+= 4
-                    } else {
-                        return i
-                    }
-                }
-                return -1
-            }
-
-            /// Outlined fast path: validates that `bytes[start..<end]` is well-formed UTF-8 using
-            /// SIMD16 ASCII-skip + 6-byte SWAR CJK burst (avoiding resilient `libswiftCore` calls).
-            @usableFromInline
-            @inline(never)
-            func validateUTF8(from start: Int, to end: Int) throws(JSONError) {
-                let count = end &- start
-                guard count > 0 else { return }
-                let badOffset = bytes.withUnsafeBytes { raw -> Int in
-                    let ptr = raw.baseAddress!.assumingMemoryBound(to: UInt8.self).advanced(by: start)
-                    return Self._validateUTF8FastOffset(ptr, count: count)
-                }
-                if _slowPath(badOffset >= 0) {
-                    throw JSONError.cannotConvertInputStringDataToUTF8(location: .countingLinesAndColumns(upTo: start &+ badOffset, in: bytes))
-                }
             }
 
             /// Strictly validates and skips a single JSON value with zero heap allocations and no recursion,
