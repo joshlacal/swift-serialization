@@ -1122,52 +1122,71 @@ func makeCodingFieldsExtension(
     return results
 }
 
-/// Generates a compact `~Copyable` state struct nested inside `JSONCodingFields` for JSON struct
-/// decoding. Packing all decoded locals into one struct shares `_finish()` between the concrete
-/// `JSONParserDecoder` fast path and the cold generic `JSONDecoderProtocol` path, reduces cold
-/// generic closure captures from N+1 to 1 pointer, and compiles the cold generic witness switch
-/// under `@_optimize(size) @inline(never)` through `_decodeEachFieldCompact`.
+/// Replaces standalone `Self` type references with `typeName` so stored properties in nested
+/// `JSONCodingFields._DecodeState` still refer to the enclosing struct when a property uses `Self`.
+private func replacingSelfType(in typeString: String, with typeName: String) -> String {
+    guard typeString.count >= 4 else { return typeString }
+    var out = ""
+    out.reserveCapacity(typeString.count)
+    let chars = Array(typeString)
+    var i = 0
+    func isIdent(_ c: Character) -> Bool {
+        c.isLetter || c.isNumber || c == "_"
+    }
+    while i < chars.count {
+        if i + 4 <= chars.count,
+           chars[i] == "S", chars[i + 1] == "e", chars[i + 2] == "l", chars[i + 3] == "f",
+           (i == 0 || (!isIdent(chars[i - 1]) && chars[i - 1] != "." && chars[i - 1] != "`")),
+           (i + 4 == chars.count || (!isIdent(chars[i + 4]) && chars[i + 4] != "`")) {
+            out += typeName
+            i += 4
+        } else {
+            out.append(chars[i])
+            i += 1
+        }
+    }
+    return out
+}
+
+/// Returns `true` when `_DecodeState` can safely host a shared `consuming func _finish()` method
+/// (no user default expressions that may reference `Self` or unqualified static members of the
+/// enclosing type).
+private func canShareDecodeStateFinish(_ properties: [DetailedStoredProperty]) -> Bool {
+    properties.allSatisfy { $0.defaultExpr == nil }
+}
+
+/// Generates a plain `~Copyable` state bag nested inside `JSONCodingFields` (zero protocol
+/// conformances, zero associated types) so no nested type (`Field`, `Output`, `V`, etc.) or
+/// property name (`field`, `valueDecoder`, etc.) is ever shadowed. When no property has a default
+/// expression, also hosts the shared `@_optimize(size) @inline(never) consuming func _finish()`
+/// helper so the concrete and cold generic `decode` methods don't duplicate missing-field checks.
 private func makeJSONDecodeStateDecl(
     for typeName: TokenSyntax,
-    properties: [DetailedStoredProperty],
-    fieldTypeName: String,
-    multiFormat: Bool
+    properties: [DetailedStoredProperty]
 ) -> String {
     let stateVarDeclarations = properties.map {
-        "var \($0.name): \($0.typeName)? = nil"
+        let resolvedType = replacingSelfType(in: $0.typeName, with: typeName.trimmedDescription)
+        return "var \($0.name): \(resolvedType)? = nil"
     }.joined(separator: "\n")
-    let switchCases = properties.map { prop -> String in
-        let valueProducer: String
-        if let strat = prop.decodingStrategy {
-            valueProducer = "valueDecoder.decode(using: \(strat.strategy))"
-        } else if prop.isOptional {
-            valueProducer = "valueDecoder.decode(\(prop.typeName)?.self)"
-        } else {
-            valueProducer = "valueDecoder.decode(\(prop.typeName).self)"
-        }
-        return "case .\(prop.name): \(prop.name) = try \(valueProducer)"
-    }.joined(separator: "\n")
-    let switchExpr = multiFormat ? "field.base" : "field"
-    let stateGuardAndReturn = generateStructGuardAndReturn(for: typeName, properties: properties, onSelf: true)
-    return """
-    struct _DecodeState: _JSONStructDecodeState, ~Copyable {
-        \(stateVarDeclarations)
-        init() {}
+    if canShareDecodeStateFinish(properties) {
+        let finishBody = generateStructGuardAndReturn(for: typeName, properties: properties, stateVar: "self")
+        return """
+        struct _DecodeState: ~Copyable {
+            \(stateVarDeclarations)
+            init() {}
 
-        @_optimize(size)
-        @inline(never)
-        mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: \(fieldTypeName), from valueDecoder: inout V) throws(CodingError.Decoding) {
-            switch \(switchExpr) {
-            \(switchCases)
-            case .unknown: break
+            @_optimize(size)
+            @inline(never)
+            consuming func _finish() throws(CodingError.Decoding) -> \(typeName) {
+                \(finishBody)
             }
         }
-
-        @_optimize(size)
-        @inline(never)
-        consuming func _finish() throws(CodingError.Decoding) -> \(typeName) {
-            \(stateGuardAndReturn)
-        }
+        """
+    }
+    return """
+    struct _DecodeState: ~Copyable {
+        \(stateVarDeclarations)
+        init() {}
     }
     """
 }
@@ -1237,9 +1256,7 @@ private func makeSingleFormatCodingFieldsEnum(
         if expansion.isJSONFormat {
             decodeStateSection = "\n\n" + makeJSONDecodeStateDecl(
                 for: typeName,
-                properties: properties,
-                fieldTypeName: expansion.fieldTypeName,
-                multiFormat: false
+                properties: properties
             )
         } else {
             decodeStateSection = ""
@@ -1369,9 +1386,7 @@ private func makeWrapperFieldsStruct(
         if expansion.isJSONFormat {
             let decodeStateSection = "\n\n" + makeJSONDecodeStateDecl(
                 for: typeName,
-                properties: properties,
-                fieldTypeName: expansion.fieldTypeName,
-                multiFormat: true
+                properties: properties
             )
             decl = """
             extension \(typeName) {
@@ -1597,11 +1612,25 @@ func makeEncodableExtension(
 private func generateStructGuardAndReturn(
     for typeName: TokenSyntax,
     properties: [DetailedStoredProperty],
-    onSelf: Bool = false
+    stateVar: String? = nil
 ) -> String {
     let requiredProperties = properties.filter { $0.isRequired }
+    var reqIndexByName: [String: Int] = [:]
+    for (idx, prop) in requiredProperties.enumerated() {
+        reqIndexByName[prop.name] = idx
+    }
+
     let args = properties.map { prop -> String in
-        let ref = (onSelf && !prop.isRequired) ? "self.\(prop.name)" : prop.name
+        let ref: String
+        if let stateVar {
+            if let rIdx = reqIndexByName[prop.name] {
+                ref = "_p\(rIdx)"
+            } else {
+                ref = "\(stateVar).\(prop.name)"
+            }
+        } else {
+            ref = prop.name
+        }
         if let defaultExpr = prop.defaultExpr {
             return "\(prop.name): \(ref) ?? \(defaultExpr)"
         }
@@ -1612,15 +1641,17 @@ private func generateStructGuardAndReturn(
         return "return \(typeName)(\(args))"
     }
 
-    let bindPrefix = onSelf ? " = self." : ""
-    func guardBinding(_ prop: DetailedStoredProperty) -> String {
-        onSelf ? "guard let \(prop.name)\(bindPrefix)\(prop.name)" : "guard let \(prop.name)"
+    func guardBinding(_ prop: DetailedStoredProperty, _ idx: Int) -> String {
+        if let stateVar {
+            return "guard let _p\(idx) = \(stateVar).\(prop.name)"
+        }
+        return "guard let \(prop.name)"
     }
 
     if requiredProperties.count == 1 {
         let prop = requiredProperties[0]
         return """
-        \(guardBinding(prop)) else {
+        \(guardBinding(prop, 0)) else {
             try CodingError._throwMissingRequiredField(\(swiftStringLiteral(prop.key)))
         }
         return \(typeName)(\(args))
@@ -1630,8 +1661,8 @@ private func generateStructGuardAndReturn(
     // If any required key contains a literal NUL byte, emit per-field outlined throws so the
     // NUL-delimited name table stays unambiguous.
     if requiredProperties.contains(where: { $0.key.utf8.contains(0) }) {
-        let guards = requiredProperties.map { prop in
-            "\(guardBinding(prop)) else { try CodingError._throwMissingRequiredField(\(swiftStringLiteral(prop.key))) }"
+        let guards = requiredProperties.enumerated().map { idx, prop in
+            "\(guardBinding(prop, idx)) else { try CodingError._throwMissingRequiredField(\(swiftStringLiteral(prop.key))) }"
         }.joined(separator: "\n")
         return "\(guards)\nreturn \(typeName)(\(args))"
     }
@@ -1643,7 +1674,7 @@ private func generateStructGuardAndReturn(
     let nulTable = swiftStringLiteral(requiredProperties.map { $0.key }.joined(separator: "\0"))
     let guardLines = requiredProperties.enumerated().map { idx, prop in
         """
-        \(guardBinding(prop)) else {
+        \(guardBinding(prop, idx)) else {
             _missingIdx = \(idx)
             break _check
         }
@@ -1755,6 +1786,22 @@ func makeDecodableExtension(
 
         let stateInit = "var _s = \(expansion.fieldTypeName)._DecodeState()"
         let concreteBodyPrefix = specBlock.isEmpty ? stateInit : "\(stateInit)\n\(specBlock)"
+        let finishReturn = canShareDecodeStateFinish(properties)
+            ? "return try _s._finish()"
+            : generateStructGuardAndReturn(for: typeName, properties: properties, stateVar: "_s")
+
+        let coldSwitchCases = properties.map { prop -> String in
+            let valueProducer: String
+            if let strat = prop.decodingStrategy {
+                valueProducer = "_valueDecoder.decode(using: \(strat.strategy))"
+            } else if prop.isOptional {
+                valueProducer = "_valueDecoder.decode(\(prop.typeName)?.self)"
+            } else {
+                valueProducer = "_valueDecoder.decode(\(prop.typeName).self)"
+            }
+            return "case .\(prop.name): _s.\(prop.name) = try \(valueProducer)"
+        }.joined(separator: "\n")
+        let coldSwitchExpr = peerInfo.multiFormat ? "_field.base" : "_field"
 
         decl = """
         extension \(typeName): \(raw: expansion.decodableProtocolName) {
@@ -1769,13 +1816,29 @@ func makeDecodableExtension(
                         }
                         _c.hasMore = try _d._advanceObjectField(&_c)
                     }
-                    return try _s._finish()
+                    \(raw: finishReturn)
                 }
             }
 
             @_optimize(size)
             \(raw: accessLevelPrefix)static func decode(from decoder: inout \(raw: expansion.decoderType)) throws(CodingError.Decoding) -> \(typeName) {
-                try decoder._decodeStructCold(\(raw: expansion.fieldTypeName)._DecodeState.self)
+                @_optimize(size)
+                @inline(never)
+                func _decodeValue(
+                    _ _s: inout \(raw: expansion.fieldTypeName)._DecodeState,
+                    _ _field: \(raw: expansion.fieldTypeName),
+                    _ _valueDecoder: inout \(raw: expansion.decoderType)
+                ) throws(CodingError.Decoding) {
+                    switch \(raw: coldSwitchExpr) {
+                    \(raw: coldSwitchCases)
+                    case .unknown: break
+                    }
+                }
+                var _s = \(raw: expansion.fieldTypeName)._DecodeState()
+                try decoder._decodeStructCold(into: &_s, fieldType: \(raw: expansion.fieldTypeName).self) { _s, _field, _d throws(CodingError.Decoding) in
+                    try _decodeValue(&_s, _field, &_d)
+                }
+                \(raw: finishReturn)
             }
         }
         """

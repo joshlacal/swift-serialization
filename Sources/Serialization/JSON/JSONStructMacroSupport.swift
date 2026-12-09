@@ -131,54 +131,48 @@ public extension JSONDictionaryDecoder where Self: ~Escapable {
     }
 }
 
-/// Internal protocol conformed to by macro-generated `JSONCodingFields._DecodeState` structs so
-/// cold generic `JSONDecodable.decode(from: inout some JSONDecoderProtocol)` dispatches through a
-/// single shared `_decodeStructCold` driver in `NewCodable` with zero per-struct closures.
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-public protocol _JSONStructDecodeState: ~Copyable {
-    associatedtype Field: DecodingField
-    associatedtype Output: ~Copyable
-    init()
-    mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(
-        field: Field,
-        from valueDecoder: inout V
-    ) throws(CodingError.Decoding)
-    consuming func _finish() throws(CodingError.Decoding) -> Output
-}
-
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension JSONDecoderProtocol where Self: ~Escapable {
+    /// Shared cold generic struct decode driver used by macro-generated
+    /// `JSONDecodable.decode(from: inout some JSONDecoderProtocol & ~Escapable)`.
+    /// Keeps all user expressions (`Self`, unqualified static defaults, strategies) in the
+    /// enclosing type's extension scope while avoiding per-struct `decodeStruct`/`decodeEachField`
+    /// closure bloat and protocol witness tables.
 #if hasFeature(Embedded)
     @inlinable
     @inline(never)
     @_optimize(size)
     @_lifetime(self: copy self)
-    mutating func _decodeStructCold<S: _JSONStructDecodeState & ~Copyable>(_: S.Type) throws(CodingError.Decoding) -> S.Output {
+    mutating func _decodeStructCold<S: ~Copyable, F: DecodingField>(
+        into state: inout S,
+        fieldType: F.Type,
+        decodeValue: (inout S, F, inout StructDecoder.ValueDecoder) throws(CodingError.Decoding) -> Void
+    ) throws(CodingError.Decoding) {
         try self.decodeStruct { structDecoder throws(CodingError.Decoding) in
-            var state = S()
-            var field: S.Field?
+            var field: F?
             try structDecoder._decodeEachFieldCompact { fieldDecoder throws(CodingError.Decoding) in
-                field = try fieldDecoder.decode(S.Field.self)
+                field = try fieldDecoder.decode(F.self)
             } andValue: { valueDecoder throws(CodingError.Decoding) in
-                try state._decodeValue(field: field!, from: &valueDecoder)
+                try decodeValue(&state, field!, &valueDecoder)
             }
-            return try state._finish()
         }
     }
 #else
     @inline(never)
     @_optimize(size)
     @_lifetime(self: copy self)
-    mutating func _decodeStructCold<S: _JSONStructDecodeState & ~Copyable>(_: S.Type) throws(CodingError.Decoding) -> S.Output {
+    mutating func _decodeStructCold<S: ~Copyable, F: DecodingField>(
+        into state: inout S,
+        fieldType: F.Type,
+        decodeValue: (inout S, F, inout StructDecoder.ValueDecoder) throws(CodingError.Decoding) -> Void
+    ) throws(CodingError.Decoding) {
         try self.decodeStruct { structDecoder throws(CodingError.Decoding) in
-            var state = S()
-            var field: S.Field?
+            var field: F?
             try structDecoder._decodeEachFieldCompact { fieldDecoder throws(CodingError.Decoding) in
-                field = try fieldDecoder.decode(S.Field.self)
+                field = try fieldDecoder.decode(F.self)
             } andValue: { valueDecoder throws(CodingError.Decoding) in
-                try state._decodeValue(field: field!, from: &valueDecoder)
+                try decodeValue(&state, field!, &valueDecoder)
             }
-            return try state._finish()
         }
     }
 #endif

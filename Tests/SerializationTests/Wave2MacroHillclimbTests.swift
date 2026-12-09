@@ -1076,6 +1076,132 @@ struct Wave2MacroHillclimbTests {
         #expect(throws: CodingError.Decoding.self) {
             _ = try decodeJSON(Wave4EDualAssocEnum.self, from: #"{"tagged":{"label":"dual","extra":1}}"#)
         }
+
+        // Macro hygiene & Self-scope regression tests (#74 bounce):
+        // - Properties named `field`, `output`, `valueDecoder`
+        // - Nested types named `Field`, `Output`
+        // - Type named `V` (with recursive `[V]?`)
+        // - Default values using `Self.<member>` & unqualified static members, plus `@CodableBy(Self.*)`
+        let hygieneFull = WithStaticDefaultAndField(
+            port: 9090,
+            host: "example.com",
+            explicitPort: 9091,
+            explicitHost: "explicit.example.com",
+            field: .init(a: 11),
+            output: .init(b: "ok"),
+            valueDecoder: 42,
+            tagged: 77
+        )
+        let hygieneJSON = try encodeJSONString(hygieneFull)
+        #expect(try decodeJSON(WithStaticDefaultAndField.self, from: hygieneJSON) == hygieneFull)
+        #expect(try decodeViaPrimitive(WithStaticDefaultAndField.self, from: hygieneJSON) == hygieneFull)
+
+        // Omitted defaults must evaluate `Self.fallbackPort` and unqualified `defaultHost`
+        // for BOTH bare property initializers (`= ...`) and `@CodableDefault(...)`
+        let hygieneMinimal = #"{"field":{"a":5},"output":{"b":"min"},"valueDecoder":9,"tagged":"123"}"#
+        let expectedMinimal = WithStaticDefaultAndField(
+            port: 8080,
+            host: "localhost",
+            explicitPort: 8080,
+            explicitHost: "localhost",
+            field: .init(a: 5),
+            output: .init(b: "min"),
+            valueDecoder: 9,
+            tagged: 123
+        )
+        #expect(try decodeJSON(WithStaticDefaultAndField.self, from: hygieneMinimal) == expectedMinimal)
+        #expect(try decodeViaPrimitive(WithStaticDefaultAndField.self, from: hygieneMinimal) == expectedMinimal)
+
+        // Recursive type literally named `V`
+        let vTree = V(id: 1, children: [V(id: 2, children: nil), V(id: 3, children: [V(id: 4, children: nil)])])
+        let vJSON = try encodeJSONString(vTree)
+        #expect(try decodeJSON(V.self, from: vJSON) == vTree)
+        #expect(try decodeViaPrimitive(V.self, from: vJSON) == vTree)
+
+        // Recursive property typed via `[Self]?`
+        let selfTree = Wave4ESelfTypeNode(id: 10, children: [Wave4ESelfTypeNode(id: 20, children: nil)])
+        let selfJSON = try encodeJSONString(selfTree)
+        #expect(try decodeJSON(Wave4ESelfTypeNode.self, from: selfJSON) == selfTree)
+        #expect(try decodeViaPrimitive(Wave4ESelfTypeNode.self, from: selfJSON) == selfTree)
+
+        // Struct with `private init` + no defaults (exercises shared `_DecodeState._finish()`)
+        let privJSON = #"{"secret":42,"label":"ok"}"#
+        let privDecoded = try decodeJSON(Wave4EPrivateInitFixture.self, from: privJSON)
+        #expect(privDecoded.secret == 42)
+        #expect(privDecoded.label == "ok")
+        let privCold = try decodeViaPrimitive(Wave4EPrivateInitFixture.self, from: privJSON)
+        #expect(privCold == privDecoded)
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct Wave4ESelfScopedIntStrategy: JSONCodingStrategy {
+    func encode(_ value: borrowing Int, to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
+        try encoder.encodeString(value.description)
+    }
+
+    func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> Int {
+        let s = try decoder.decode(String.self)
+        guard let v = Int(s) else {
+            throw CodingError.dataCorrupted(debugDescription: "bad int")
+        }
+        return v
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONCodable
+struct WithStaticDefaultAndField: Equatable {
+    static let fallbackPort = 8080
+    static let defaultHost = "localhost"
+    private static let intAsString = Wave4ESelfScopedIntStrategy()
+
+    @JSONCodable
+    struct Field: Equatable {
+        let a: Int
+    }
+
+    @JSONCodable
+    struct Output: Equatable {
+        let b: String
+    }
+
+    var port: Int = Self.fallbackPort
+    var host: String = defaultHost
+    @CodableDefault(Self.fallbackPort)
+    var explicitPort: Int
+    @CodableDefault(defaultHost)
+    var explicitHost: String
+    var field: Field
+    var output: Output
+    var valueDecoder: Int
+    @CodableBy(Self.intAsString)
+    var tagged: Int
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONCodable
+struct V: Equatable {
+    let id: Int
+    let children: [V]?
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONCodable
+struct Wave4ESelfTypeNode: Equatable {
+    let id: Int
+    let children: [Self]?
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONCodable
+private struct Wave4EPrivateInitFixture: Equatable {
+    let secret: Int
+    let label: String
+
+    private init(secret: Int, label: String) {
+        self.secret = secret
+        self.label = label
     }
 }
 
