@@ -68,7 +68,7 @@ public enum JSONPrimitive {
             try Self.validate(string)
             let span = string.utf8Span.span.bytes
             var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: span)
-            return try reader.parseFloatingPoint(as: Double.self)
+            return try reader.parseDouble()
         }
 
         @usableFromInline
@@ -78,7 +78,7 @@ public enum JSONPrimitive {
             try Self.validate(string)
             let span = string.utf8Span.span.bytes
             var reader = JSONParserDecoder.ParserState.DocumentReader(bytes: span)
-            return try reader.parseFloatingPoint(as: Float.self)
+            return try reader.parseFloat()
         }
 
         @_optimize(size)
@@ -128,7 +128,7 @@ public enum JSONPrimitive {
             // values above 2^53 written with a fraction/exponent (e.g. `1.0e20`). This package does not
             // depend on Foundation, so such values are rejected instead. Open question: worth a
             // dependency-free exact decimal path?
-            let double = try reader.parseFloatingPoint(as: Double.self)
+            let double = try reader.parseDouble()
             guard let integer = T(exactly: double),
                   double.magnitude < Double(sign: .plus, exponent: Double.significandBitCount + 1, significand: 1) else {
                 throw .numberIsNotRepresentableInSwift(parsed: string)
@@ -178,7 +178,7 @@ public enum JSONPrimitive {
                     return try visitor.visit(integer) ^^ .decodingError
                 }
             }
-            let double = try reader.parseFloatingPoint(as: Double.self) ^^ .jsonError
+            let double = try reader.parseDouble() ^^ .jsonError
             return try visitor.visit(double) ^^ .decodingError
         }
 
@@ -212,6 +212,7 @@ extension JSONPrimitive: JSONDecodable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONPrimitive: JSONEncodable {
+    @_optimize(size)
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
         switch self {
         case .null:
@@ -264,6 +265,7 @@ extension JSONPrimitive: Equatable {
     ///
     /// NOTE: Open API question: should dictionary equality ignore member order (JSON objects are
     /// unordered per RFC 8259)? That is ambiguous with duplicate keys, so ordered equality is used.
+    @inline(never)
     @_optimize(size)
     public static func == (lhs: JSONPrimitive, rhs: JSONPrimitive) -> Bool {
         switch (lhs, rhs) {
@@ -443,8 +445,13 @@ extension JSONPrimitive: AdaptorEncodableValue {
             self = .string(string)
         } else {
             var description = value.description
-            if description.hasSuffix(".0") {
-                description.removeLast(2)
+            let utf8 = description.utf8
+            if utf8.count >= 2 {
+                let last = utf8.index(before: utf8.endIndex)
+                let prev = utf8.index(before: last)
+                if utf8[prev] == UInt8(ascii: ".") && utf8[last] == UInt8(ascii: "0") {
+                    description = String(description[..<prev])
+                }
             }
             self = .number(.init(extendedPrecisionRepresentation: description))
         }

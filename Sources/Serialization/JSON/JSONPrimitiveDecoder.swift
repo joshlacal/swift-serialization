@@ -28,6 +28,7 @@ internal import OrderedCollections
 ///   `decodeEachKey` loops visit each key once (whereas ``JSONParserDecoder`` yields every pair in
 ///   wire order and ``JSONPrimitive`` preserves all wire pairs).
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
     public typealias Options = NewJSONDecoder.Options
     
@@ -262,6 +263,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         }
     }
     
+    @frozen
     public struct FieldDecoder: CommonFieldDecoder, JSONFieldDecoder {
         @usableFromInline
         internal var string: String

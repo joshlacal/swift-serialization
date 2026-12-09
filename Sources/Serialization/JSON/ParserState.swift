@@ -729,7 +729,7 @@ extension JSONParserDecoder {
         @_lifetime(self: copy self)
         mutating func _decodeIntegerFromFloat<T: FixedWidthInteger>(_ t: T.Type) throws(CodingError.Decoding) -> T {
             do throws(JSONError) {
-                let double = try reader.parseFloatingPoint(as: Double.self)
+                let double = try reader.parseDouble()
                 guard let integer = T(exactly: double) else {
                     throw JSONError.numberIsNotRepresentableInSwift(parsed: String(double))
                 }
@@ -1163,46 +1163,56 @@ extension JSONParserDecoder {
             }
         }
         
-        @inlinable
-        @inline(__always)
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
         @_lifetime(self: copy self)
-        mutating func decodeFloatingPoint<T: BinaryFloatingPoint & PrevalidatedJSONNumberBufferConvertible>(_ t: T.Type) throws(CodingError.Decoding) -> T {
-            do throws(_JSONDecodingError) {
-                guard let char = reader.peek() else {
-                    throw .json(JSONError.unexpectedEndOfFile)
-                }
-                
-                switch char {
-                case ._quote:
-                    let policy = self.options[].nonConformingFloatDecodingStrategy
-                    var decoder = JSONParserDecoder(state: self)
-                    let result = try decoder.decodeString(FloatingPointNonConformingStringValueVisitor<T>(policy: policy)) ^^ .decodingError
-                    self.copyRelevantState(from: decoder.state)
-                    return result
-                case ._minus, _asciiNumbers:
-                    return try reader.parseFloatingPoint(as: t) ^^ .jsonError
-                default:
-                    throw .decoding(decodingError(expectedTypeDescription: "floating point number"))
-                }
-            } catch {
-                switch error {
-                case .json(let error):
+        mutating func _decodeNonConformingFloat<T: BinaryFloatingPoint & PrevalidatedJSONNumberBufferConvertible>(_ t: T.Type) throws(CodingError.Decoding) -> T {
+            let policy = self.options[].nonConformingFloatDecodingStrategy
+            var decoder = JSONParserDecoder(state: self)
+            let result = try decoder.decodeString(FloatingPointNonConformingStringValueVisitor<T>(policy: policy))
+            self.copyRelevantState(from: decoder.state)
+            return result
+        }
+
+        @usableFromInline
+        @_lifetime(self: copy self)
+        mutating func _decodeDouble(firstByte: UInt8) throws(CodingError.Decoding) -> Double {
+            if _fastPath(firstByte == ._minus || (firstByte &- 48) < 10) {
+                do throws(JSONError) {
+                    return try reader.parseDouble(firstByte: firstByte)
+                } catch {
                     throw error.at(self.codingPath)
-                case .decoding(let error):
-                    throw error
                 }
             }
+            if firstByte == ._quote {
+                return try _decodeNonConformingFloat(Double.self)
+            }
+            try _throwDecodingError(expectedTypeDescription: "floating point number")
         }
-        
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Float.Type) throws(CodingError.Decoding) -> Float { try self.decodeFloatingPoint(Float.self) }
-        @inlinable @_lifetime(self: copy self) mutating func decode(_ t: Double.Type) throws(CodingError.Decoding) -> Double { try self.decodeFloatingPoint(Double.self) }
+
+        @usableFromInline
+        @_lifetime(self: copy self)
+        mutating func _decodeFloat(firstByte: UInt8) throws(CodingError.Decoding) -> Float {
+            if _fastPath(firstByte == ._minus || (firstByte &- 48) < 10) {
+                do throws(JSONError) {
+                    return try reader.parseFloat(firstByte: firstByte)
+                } catch {
+                    throw error.at(self.codingPath)
+                }
+            }
+            if firstByte == ._quote {
+                return try _decodeNonConformingFloat(Float.self)
+            }
+            try _throwDecodingError(expectedTypeDescription: "floating point number")
+        }
 
         @usableFromInline
         @inline(never)
         @_optimize(size)
         @_lifetime(self: copy self)
         mutating func _slowpath_decodeIntegerFromFloat<T: FixedWidthInteger>() throws(_JSONDecodingError) -> T {
-            let double = try reader.parseFloatingPoint(as: Double.self) ^^ .jsonError
+            let double = try reader.parseDouble() ^^ .jsonError
             guard let integer = T(exactly: double) else {
                 throw .json(JSONError.numberIsNotRepresentableInSwift(parsed: String(double)))
             }
@@ -1252,7 +1262,7 @@ extension JSONParserDecoder {
                         return try visitor.visit(integer) ^^ .decodingError
                     }
                 }
-                let double = try reader.parseFloatingPoint(as: Double.self) ^^ .jsonError
+                let double = try reader.parseDouble() ^^ .jsonError
                 return try visitor.visit(double) ^^ .decodingError
             } catch {
                 switch error {
@@ -2394,22 +2404,27 @@ extension JSONParserDecoder {
                 .numberIsNotRepresentableInSwift(parsed: String._tryFromUTF8(bytes.extracting(unchecked: start..<end)) ?? "bad string")
             }
 
-            /// Single-pass RFC 8259 floating-point parser using Clinger's exact fast path +
-            /// Eisel-Lemire 128-bit conversion, falling back to `strtod`/`strtof` only on rare
-            /// ambiguous midpoints, subnormals, or >19-digit truncated significands.
-            @inlinable
+            /// Shared concrete RFC 8259 decimal significand + exponent parser for `parseDouble` and `parseFloat`.
+            /// Avoids 8-byte SWAR probes on 1–2 digit integer parts (e.g. coordinates), skips leading fractional
+            /// zeros cleanly before bounding `fastEnd = min(end, offset + (19 - sigDigits))`, uses 8B+4B SWAR on
+            /// fractional runs, and computes `decimalExponent` once after the tight scalar loop.
+            @inline(__always)
             @_lifetime(self: copy self)
-            mutating func parseFloatingPoint<Result: BinaryFloatingPoint & PrevalidatedJSONNumberBufferConvertible>(as _: Result.Type) throws(JSONError) -> Result {
+            internal mutating func _parseFloatParts(firstByte: UInt8) throws(JSONError) -> (
+                mantissa: UInt64,
+                decimalExponent: Int,
+                isNegative: Bool,
+                isTruncated: Bool,
+                startIndex: Int,
+                endIndex: Int,
+                hasExponent: Bool
+            ) {
                 let startIndex = readOffset
                 let end = endOffset
                 var offset = startIndex
 
-                guard _fastPath(offset < end) else {
-                    throw JSONError.unexpectedEndOfFile
-                }
-
                 var isNegative = false
-                var b = bytes._loadByteUnchecked(offset)
+                var b = firstByte
                 if b == ._minus {
                     isNegative = true
                     offset &+= 1
@@ -2434,39 +2449,102 @@ extension JSONParserDecoder {
                         }
                     }
                 } else if _fastPath(b > _0 && b < numericalUpperBound) {
-                    #if _endian(little)
-                    if (end &- offset) >= 8 {
-                        let chunk = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
-                        if Self.isEightDigits(chunk) {
-                            mantissa = Self.parseEightDigits(chunk)
-                            offset &+= 8
-                            sigDigits = 8
-                            if (end &- offset) >= 8 {
-                                let chunk2 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
-                                if Self.isEightDigits(chunk2) {
-                                    mantissa = mantissa &* 100_000_000 &+ Self.parseEightDigits(chunk2)
-                                    offset &+= 8
-                                    sigDigits = 16
-                                }
-                            }
-                        }
-                    }
-                    #endif
-                    while offset < end {
-                        let d = bytes._loadByteUnchecked(offset) &- _0
-                        if d < 10 {
-                            if _fastPath(sigDigits < 19) {
-                                mantissa = mantissa &* 10 &+ UInt64(d)
-                                sigDigits &+= 1
-                            } else {
-                                if d != 0 { isTruncated = true }
-                                if decimalExponent < 1_000_000 { decimalExponent &+= 1 }
-                                else { isTruncated = true }
-                            }
+                    let intStart = offset
+                    mantissa = UInt64(b &- _0)
+                    offset &+= 1
+                    if _fastPath(offset < end) {
+                        let d1 = bytes._loadByteUnchecked(offset) &- _0
+                        if d1 < 10 {
+                            mantissa = mantissa &* 10 &+ UInt64(d1)
                             offset &+= 1
+                            if _fastPath(offset < end) {
+                                let d2 = bytes._loadByteUnchecked(offset) &- _0
+                                if d2 < 10 {
+                                    #if _endian(little)
+                                    let avail = end &- intStart
+                                    if avail >= 8 {
+                                        let c1 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: intStart, as: UInt64.self)
+                                        if Self.isEightDigits(c1) {
+                                            mantissa = Self.parseEightDigits(c1)
+                                            offset = intStart &+ 8
+                                            let rem = end &- offset
+                                            if rem >= 8 {
+                                                let c2 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
+                                                if Self.isEightDigits(c2) {
+                                                    mantissa = mantissa &* 100_000_000 &+ Self.parseEightDigits(c2)
+                                                    offset &+= 8
+                                                } else if Self.isFourDigits(UInt32(truncatingIfNeeded: c2)) {
+                                                    mantissa = mantissa &* 10_000 &+ Self.parseFourDigits(UInt32(truncatingIfNeeded: c2))
+                                                    offset &+= 4
+                                                }
+                                            } else if rem >= 4 {
+                                                let c4 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt32.self)
+                                                if Self.isFourDigits(c4) {
+                                                    mantissa = mantissa &* 10_000 &+ Self.parseFourDigits(c4)
+                                                    offset &+= 4
+                                                }
+                                            }
+                                        } else if Self.isFourDigits(UInt32(truncatingIfNeeded: c1)) {
+                                            mantissa = Self.parseFourDigits(UInt32(truncatingIfNeeded: c1))
+                                            offset = intStart &+ 4
+                                        } else {
+                                            mantissa = mantissa &* 10 &+ UInt64(d2)
+                                            offset &+= 1
+                                        }
+                                    } else if avail >= 4 {
+                                        let c4 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: intStart, as: UInt32.self)
+                                        if Self.isFourDigits(c4) {
+                                            mantissa = Self.parseFourDigits(c4)
+                                            offset = intStart &+ 4
+                                        } else {
+                                            mantissa = mantissa &* 10 &+ UInt64(d2)
+                                            offset &+= 1
+                                        }
+                                    } else {
+                                        mantissa = mantissa &* 10 &+ UInt64(d2)
+                                        offset &+= 1
+                                    }
+                                    #else
+                                    mantissa = mantissa &* 10 &+ UInt64(d2)
+                                    offset &+= 1
+                                    #endif
+                                    let intLimit = min(end, intStart &+ 19)
+                                    while offset < intLimit {
+                                        let d = bytes._loadByteUnchecked(offset) &- _0
+                                        if d < 10 {
+                                            mantissa = mantissa &* 10 &+ UInt64(d)
+                                            offset &+= 1
+                                        } else {
+                                            break
+                                        }
+                                    }
+                                    sigDigits = offset &- intStart
+                                    if _slowPath(offset < end && (bytes._loadByteUnchecked(offset) &- _0) < 10) {
+                                        let extraStart = offset
+                                        while offset < end {
+                                            let d = bytes._loadByteUnchecked(offset) &- _0
+                                            if d < 10 {
+                                                if d != 0 { isTruncated = true }
+                                                offset &+= 1
+                                            } else {
+                                                break
+                                            }
+                                        }
+                                        let extra = offset &- extraStart
+                                        if extra > 1_000_000 { isTruncated = true }
+                                        else { decimalExponent &+= extra }
+                                    }
+                                } else {
+                                    sigDigits = 2
+                                }
+                            } else {
+                                sigDigits = 2
+                            }
                         } else {
-                            break
+                            sigDigits = 1
                         }
+                    } else {
+                        sigDigits = 1
                     }
                 } else {
                     throw _errorUnexpectedNumberChar(b, context: isNegative ? "after '-' in number" : "at beginning of number", at: offset)
@@ -2479,44 +2557,73 @@ extension JSONParserDecoder {
                         let bad = offset < end ? bytes._loadByteUnchecked(offset) : ._dot
                         throw _errorUnexpectedNumberChar(bad, context: "in number", at: min(offset, end - 1))
                     }
+                    let fracStart = offset
 
+                    if mantissa == 0 {
+                        #if _endian(little)
+                        while (end &- offset) >= 8 && bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self) == 0x3030_3030_3030_3030 {
+                            offset &+= 8
+                        }
+                        #endif
+                        while offset < end && bytes._loadByteUnchecked(offset) == _0 {
+                            offset &+= 1
+                        }
+                    }
+
+                    let fastEnd = min(end, offset &+ (19 &- sigDigits))
                     #if _endian(little)
-                    if sigDigits <= 11 && (end &- offset) >= 8 {
+                    var mayHaveFour = true
+                    while (fastEnd &- offset) >= 8 {
                         let chunk = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt64.self)
                         if Self.isEightDigits(chunk) {
-                            let val = Self.parseEightDigits(chunk)
-                            if mantissa == 0 && val == 0 {
-                                decimalExponent &-= 8
-                                offset &+= 8
-                            } else if mantissa != 0 {
-                                mantissa = mantissa &* 100_000_000 &+ val
-                                sigDigits &+= 8
-                                decimalExponent &-= 8
-                                offset &+= 8
+                            mantissa = mantissa &* 100_000_000 &+ Self.parseEightDigits(chunk)
+                            offset &+= 8
+                        } else {
+                            let c4 = UInt32(truncatingIfNeeded: chunk)
+                            if Self.isFourDigits(c4) {
+                                mantissa = mantissa &* 10_000 &+ Self.parseFourDigits(c4)
+                                offset &+= 4
                             }
+                            mayHaveFour = false
+                            break
+                        }
+                    }
+                    if mayHaveFour && (fastEnd &- offset) >= 4 {
+                        let c4 = bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: offset, as: UInt32.self)
+                        if Self.isFourDigits(c4) {
+                            mantissa = mantissa &* 10_000 &+ Self.parseFourDigits(c4)
+                            offset &+= 4
                         }
                     }
                     #endif
-
-                    while offset < end {
+                    while offset < fastEnd {
                         let d = bytes._loadByteUnchecked(offset) &- _0
                         if d < 10 {
-                            if _fastPath(sigDigits < 19) {
-                                if mantissa == 0 && d == 0 {
-                                    if decimalExponent > -1_000_000 { decimalExponent &-= 1 }
-                                    else { isTruncated = true }
-                                } else {
-                                    mantissa = mantissa &* 10 &+ UInt64(d)
-                                    sigDigits &+= 1
-                                    if decimalExponent > -1_000_000 { decimalExponent &-= 1 }
-                                    else { isTruncated = true }
-                                }
-                            } else {
-                                if d != 0 { isTruncated = true }
-                            }
+                            mantissa = mantissa &* 10 &+ UInt64(d)
                             offset &+= 1
                         } else {
                             break
+                        }
+                    }
+
+                    if mantissa != 0 {
+                        let fracConsumed = offset &- fracStart
+                        if _slowPath(fracConsumed > 1_000_000) {
+                            isTruncated = true
+                        } else {
+                            decimalExponent &-= fracConsumed
+                        }
+                    }
+
+                    if _slowPath(offset < end && (bytes._loadByteUnchecked(offset) &- _0) < 10) {
+                        while offset < end {
+                            let d = bytes._loadByteUnchecked(offset) &- _0
+                            if d < 10 {
+                                if d != 0 { isTruncated = true }
+                                offset &+= 1
+                            } else {
+                                break
+                            }
                         }
                     }
                 }
@@ -2559,29 +2666,73 @@ extension JSONParserDecoder {
                 }
 
                 readOffset = offset
+                return (mantissa, decimalExponent, isNegative, isTruncated, startIndex, offset, hasExponent)
+            }
 
-                // Fast zero handling (preserves -0.0 sign bit).
-                if mantissa == 0 {
-                    return isNegative ? -Result.zero : Result.zero
+            /// Single-pass concrete RFC 8259 `Double` parser using Clinger + split-table lazy-`lo` Eisel-Lemire.
+            @usableFromInline
+            @_lifetime(self: copy self)
+            mutating func parseDouble(firstByte: UInt8) throws(JSONError) -> Double {
+                let p = try _parseFloatParts(firstByte: firstByte)
+                if p.mantissa == 0 {
+                    return p.isNegative ? -0.0 : 0.0
                 }
-
-                // Fast exact Double / Float conversion via Clinger + Eisel-Lemire (static protocol dispatch, Embedded-safe).
-                if !isTruncated {
-                    if _slowPath(decimalExponent > Result._fastFloatMaxDecimalExponent || decimalExponent < Result._fastFloatMinDecimalExponent) {
-                        throw _errorNumberNotRepresentable(from: startIndex, to: offset)
+                if !p.isTruncated {
+                    if _slowPath(p.decimalExponent > 309 || p.decimalExponent < -343) {
+                        throw _errorNumberNotRepresentable(from: p.startIndex, to: p.endIndex)
                     }
                 }
-                if let fastValue = Result._fastFloatCompute(
-                    mantissa: mantissa,
-                    exponent: decimalExponent,
-                    isNegative: isNegative,
-                    isTruncated: isTruncated
+                if let fastValue = _FastFloatParser.computeDouble(
+                    mantissa: p.mantissa,
+                    exponent: p.decimalExponent,
+                    isNegative: p.isNegative,
+                    isTruncated: p.isTruncated
                 ) {
                     return fastValue
                 }
+                return try _slowpath_parseFloatingPointFallback(startIndex: p.startIndex, endIndex: p.endIndex, hasExponent: p.hasExponent)
+            }
 
-                // Rare fallback: ambiguous midpoint, subnormal, overflow/underflow boundary, or >19 digits.
-                return try _slowpath_parseFloatingPointFallback(startIndex: startIndex, endIndex: offset, hasExponent: hasExponent)
+            @usableFromInline
+            @_lifetime(self: copy self)
+            mutating func parseDouble() throws(JSONError) -> Double {
+                guard _fastPath(readOffset < endOffset) else {
+                    throw JSONError.unexpectedEndOfFile
+                }
+                return try parseDouble(firstByte: bytes._loadByteUnchecked(readOffset))
+            }
+
+            /// Single-pass concrete RFC 8259 `Float` parser using Clinger + binary32 Eisel-Lemire.
+            @usableFromInline
+            @_lifetime(self: copy self)
+            mutating func parseFloat(firstByte: UInt8) throws(JSONError) -> Float {
+                let p = try _parseFloatParts(firstByte: firstByte)
+                if p.mantissa == 0 {
+                    return p.isNegative ? -0.0 : 0.0
+                }
+                if !p.isTruncated {
+                    if _slowPath(p.decimalExponent > 39 || p.decimalExponent < -64) {
+                        throw _errorNumberNotRepresentable(from: p.startIndex, to: p.endIndex)
+                    }
+                }
+                if let fastValue = _FastFloatParser.computeFloat(
+                    mantissa: p.mantissa,
+                    exponent: p.decimalExponent,
+                    isNegative: p.isNegative,
+                    isTruncated: p.isTruncated
+                ) {
+                    return fastValue
+                }
+                return try _slowpath_parseFloatingPointFallback(startIndex: p.startIndex, endIndex: p.endIndex, hasExponent: p.hasExponent)
+            }
+
+            @usableFromInline
+            @_lifetime(self: copy self)
+            mutating func parseFloat() throws(JSONError) -> Float {
+                guard _fastPath(readOffset < endOffset) else {
+                    throw JSONError.unexpectedEndOfFile
+                }
+                return try parseFloat(firstByte: bytes._loadByteUnchecked(readOffset))
             }
 
             @usableFromInline
@@ -3634,6 +3785,7 @@ extension JSONParserDecoder {
             }
 
             @usableFromInline
+            @frozen
             internal struct _ScalarSkipResult {
                 @usableFromInline var finished: Bool
                 @usableFromInline var offset: Int

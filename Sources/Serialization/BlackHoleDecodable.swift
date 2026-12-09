@@ -22,19 +22,22 @@ enum BlackHoleDecodable {
 extension BlackHoleDecodable: JSONDecodable {
     @usableFromInline
     @_optimize(size)
+    static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> BlackHoleDecodable {
+        try decoder.state.skipValue()
+        return .blackhole
+    }
+
+    @usableFromInline
+    @_optimize(size)
     static func decode<D>(from decoder: inout D) throws(CodingError.Decoding) -> BlackHoleDecodable where D : JSONDecoderProtocol, D : ~Escapable {
         try decoder.decodeAny(BlackHoleVisitor())
     }
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-@frozen
-@usableFromInline
 struct BlackHoleVisitor: JSONDecodingVisitor {
-    @usableFromInline
     typealias DecodedValue = BlackHoleDecodable
         
-    @usableFromInline
     @_optimize(size)
     func visit(decoder: inout some JSONDictionaryDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue {
         try decoder.decodeEachField { _ in
@@ -46,7 +49,6 @@ struct BlackHoleVisitor: JSONDecodingVisitor {
         return .blackhole
     }
     
-    @usableFromInline
     @_optimize(size)
     func visit(decoder: inout some JSONArrayDecoder & ~Escapable) throws(CodingError.Decoding) -> DecodedValue {
         try decoder.decodeEachElement { valueDecoder throws(CodingError.Decoding) in
@@ -56,31 +58,26 @@ struct BlackHoleVisitor: JSONDecodingVisitor {
         return .blackhole
     }
     
-    @inlinable func visit<T: FixedWidthInteger>(_ integer: T) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
-    @inlinable func visit<T: BinaryFloatingPoint>(_ number: T) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
+    func visit<T: FixedWidthInteger>(_ integer: T) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
+    func visit<T: BinaryFloatingPoint>(_ number: T) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
     
-    @usableFromInline
     var prefersArbitraryPrecisionNumbers: Bool { true }
     
-    @usableFromInline
     func visitArbitraryPrecisionNumber(_ span: UTF8Span) throws(CodingError.Decoding) -> DecodedValue {
         .blackhole
     }
     
-    @usableFromInline
     func visitArbitraryPrecisionNumber(_ string: String) throws(CodingError.Decoding) -> DecodedValue {
         .blackhole
     }
     
-    @inlinable func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
-    @inlinable func visitString(_ string: String) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
+    func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
+    func visitString(_ string: String) throws(CodingError.Decoding) -> BlackHoleDecodable { .blackhole }
     
-    @inlinable
     func visit(_ bool: Bool) throws(CodingError.Decoding) -> BlackHoleDecodable {
         .blackhole
     }
     
-    @inlinable
     func visitNone() throws(CodingError.Decoding) -> BlackHoleDecodable {
         .blackhole
     }

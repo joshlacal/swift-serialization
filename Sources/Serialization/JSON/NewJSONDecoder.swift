@@ -59,12 +59,15 @@ import WASILibc
 /// ``JSONPrimitiveDecoder`` collapses duplicates to the first occurrence when building its
 /// `StructDecoder`.)
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct NewJSONDecoder {
     @usableFromInline
     internal var options: Options
     
+    @frozen
     public struct Options {
         /// The strategy to use for non-JSON-conforming floating-point values (IEEE 754 infinity and NaN).
+        @frozen
         public enum NonConformingFloatDecodingStrategy : Sendable {
             /// Throw upon encountering non-conforming values. This is the default strategy.
             case `throw`

@@ -12,6 +12,7 @@
 
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 @usableFromInline
 enum JSONError: Swift.Error, Equatable {
     @usableFromInline

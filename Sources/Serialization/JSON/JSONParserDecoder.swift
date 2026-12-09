@@ -1352,33 +1352,15 @@ extension JSONParserDecoder {
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Float.Type) throws(CodingError.Decoding) -> Float {
-        do throws(_JSONDecodingError) {
-            _ = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-            return try state.decode(hint) ^^ .decodingError
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error
-            }
-        }
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        return try state._decodeFloat(firstByte: byte)
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func decode(_ hint: Double.Type) throws(CodingError.Decoding) -> Double {
-        do throws(_JSONDecodingError) {
-            _ = try state.reader.consumeWhitespaceAndPeek() ^^ .jsonError
-            return try state.decode(hint) ^^ .decodingError
-        } catch {
-            switch error {
-            case .json(let error):
-                throw error.at(self.codingPath)
-            case .decoding(let error):
-                throw error
-            }
-        }
+        let byte = try state.consumeWhitespaceAndPeekDecoding()
+        return try state._decodeDouble(firstByte: byte)
     }
     
     @inlinable
