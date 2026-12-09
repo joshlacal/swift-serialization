@@ -467,6 +467,12 @@ internal enum JSONFloatFormatter {
         return signLen &+ formatDecimal(digits: digits, exp10: exp10, fixedMaxExp: 16, into: writePtr)
     }
 
+    /// Out-of-line decimal formatting wrapper for `Float` so `formatDecimal` is only inlined once (for `Double`).
+    @inline(never)
+    private static func formatDecimalForFloat(digits: UInt64, exp10: Int, into dst: UnsafeMutableRawPointer) -> Int {
+        formatDecimal(digits: digits, exp10: exp10, fixedMaxExp: 8, into: dst)
+    }
+
     /// Formats a finite `Float` directly into `dst` (caller must guarantee at least 36 bytes available)
     /// and returns the number of ASCII bytes written.
     @usableFromInline
@@ -533,6 +539,6 @@ internal enum JSONFloatFormatter {
         }
 
         let (digits, exp10) = selectDecimal(vb: vb, vbl: vbl, vbr: vbr, acceptBounds: acceptBounds, k: k)
-        return signLen &+ formatDecimal(digits: digits, exp10: exp10, fixedMaxExp: 8, into: writePtr)
+        return signLen &+ formatDecimalForFloat(digits: digits, exp10: exp10, into: writePtr)
     }
 }

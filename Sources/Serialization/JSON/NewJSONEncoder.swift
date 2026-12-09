@@ -15,9 +15,12 @@
 // order to the caller's encode order?
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct NewJSONEncoder {
+    @frozen
     public struct Options {
         /// The strategy to use for non-JSON-conforming floating-point values (IEEE 754 infinity and NaN).
+        @frozen
         public enum NonConformingFloatEncodingStrategy : Sendable {
             /// Throw upon encountering non-conforming values. This is the default strategy.
             case `throw`
@@ -76,11 +79,6 @@ public struct NewJSONEncoder {
         internal var pretty: Bool
         @usableFromInline
         internal var initialCapacity: Int
-        
-        // WORKAROUND: Nontrivial (existential container) field to work around
-        // sil_movechecking_bug_missed_copy compiler bug.
-        // Remove once the compiler bug is fixed.
-        private let _compilerWorkaround: (any Sendable)? = nil
         
         public init(assumesTopLevelDictionary: Bool = false,
                     nonConformingFloatEncodingStrategy: NonConformingFloatEncodingStrategy = .throw,
@@ -159,33 +157,58 @@ extension UnsafeMutablePointer<JSONDirectEncoder.CodingPathNode> {
     @inlinable
     @inline(__always)
     mutating func unwindToParent() {
-        switch self.pointee {
-        // Invariant: every push in encodeDictionary/encodeArray is paired with exactly one unwind, so the root is never unwound.
-        case .root: fatalError("Can't unwind coding path past root")
-        case .array(_, parent: let ptr): self = ptr
-        case .emptyDictionary(parent: let ptr),
-             .dictionary(_, parent: let ptr),
-             .ownedDictionary(_, parent: let ptr):
-            self = ptr
-        }
+        assert(self.pointee.parent != nil, "Can't unwind coding path past root")
+        self = self.pointee.parent.unsafelyUnwrapped
     }
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
+    @frozen
     @usableFromInline
-    enum CodingPathNode {
-        case root
-        case array(Int, parent: UnsafeMutablePointer<CodingPathNode>)
-        case emptyDictionary(parent: UnsafeMutablePointer<CodingPathNode>)
-        // Borrowed UTF-8 key bytes; valid ONLY within a scoped `withUnsafeBufferPointer` in
-        // `DictionaryEncoder.encode(key:checkForEscapes:valueEncoder:)` and cleared via `defer`
-        // before that scope exits.
-        case dictionary(UnsafeBufferPointer<UInt8>, parent: UnsafeMutablePointer<CodingPathNode>)
-        // Owned key storage for paths where key encoding finishes in a separate closure before
-        // value encoding begins (e.g. `DictionaryKeyEncoder`).
-        case ownedDictionary(String, parent: UnsafeMutablePointer<CodingPathNode>)
-        
+    struct CodingPathNode {
+        @usableFromInline var parent: UnsafeMutablePointer<CodingPathNode>?
+        /// 0 = root, 1 = array, 2 = emptyDictionary, 3 = borrowedDictionary, 4 = ownedDictionary.
+        @usableFromInline var kind: UInt8
+        @usableFromInline var arrayIndexOrCount: Int
+        @usableFromInline var borrowedKeyBase: UnsafePointer<UInt8>?
+        @usableFromInline var ownedKey: String?
+
+        @inlinable
+        @inline(__always)
+        init(
+            parent: UnsafeMutablePointer<CodingPathNode>?,
+            kind: UInt8,
+            arrayIndexOrCount: Int,
+            borrowedKeyBase: UnsafePointer<UInt8>?,
+            ownedKey: String?
+        ) {
+            self.parent = parent
+            self.kind = kind
+            self.arrayIndexOrCount = arrayIndexOrCount
+            self.borrowedKeyBase = borrowedKeyBase
+            self.ownedKey = ownedKey
+        }
+
+        @inlinable
+        @inline(__always)
+        static var root: Self {
+            Self(parent: nil, kind: 0, arrayIndexOrCount: 0, borrowedKeyBase: nil, ownedKey: nil)
+        }
+
+        @inlinable
+        @inline(__always)
+        static func array(_ index: Int, parent: UnsafeMutablePointer<CodingPathNode>) -> Self {
+            Self(parent: parent, kind: 1, arrayIndexOrCount: index, borrowedKeyBase: nil, ownedKey: nil)
+        }
+
+        @inlinable
+        @inline(__always)
+        static func emptyDictionary(parent: UnsafeMutablePointer<CodingPathNode>) -> Self {
+            Self(parent: parent, kind: 2, arrayIndexOrCount: 0, borrowedKeyBase: nil, ownedKey: nil)
+        }
+
         @inlinable
         @inline(__always)
         static func newDictionaryNode(withParent parent: UnsafeMutablePointer<CodingPathNode>) -> Self {
@@ -205,90 +228,85 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         @inlinable
         @inline(__always)
         mutating func setBorrowedDictionaryKey(_ key: UnsafeBufferPointer<UInt8>) {
-            switch self {
-            case .emptyDictionary(let parent),
-                 .dictionary(_, let parent),
-                 .ownedDictionary(_, let parent):
-                self = .dictionary(key, parent: parent)
-            case .root, .array:
-                // Invariant: only DictionaryEncoder calls this, and it only exists while a dictionary node is on top.
-                preconditionFailure("Wrong node type")
+            assert(kind >= 2, "Wrong node type")
+            if _slowPath(kind == 4) {
+                ownedKey = nil
             }
+            kind = 3
+            borrowedKeyBase = key.baseAddress
+            arrayIndexOrCount = key.count
         }
 
         /// Sets an owned key on a dictionary node so the key safely outlives the key-encoding call.
         @inlinable
         @inline(__always)
         mutating func setOwnedDictionaryKey(_ key: String) {
-            switch self {
-            case .emptyDictionary(let parent),
-                 .dictionary(_, let parent),
-                 .ownedDictionary(_, let parent):
-                self = .ownedDictionary(key, parent: parent)
-            case .root, .array:
-                // Invariant: only DictionaryKeyEncoder calls this, and it only exists while a dictionary node is on top.
-                preconditionFailure("Wrong node type")
-            }
+            assert(kind >= 2, "Wrong node type")
+            kind = 4
+            borrowedKeyBase = nil
+            arrayIndexOrCount = 0
+            ownedKey = key
         }
 
         /// Drops the current key of a dictionary node (releasing any owned key or clearing any borrowed pointer).
         @inlinable
         @inline(__always)
         mutating func clearDictionaryKey() {
-            switch self {
-            case .emptyDictionary:
-                break
-            case .dictionary(_, let parent), .ownedDictionary(_, let parent):
-                self = .emptyDictionary(parent: parent)
-            case .root, .array:
-                break
+            if _slowPath(kind == 4) {
+                ownedKey = nil
+            }
+            if kind >= 2 {
+                kind = 2
+                borrowedKeyBase = nil
+                arrayIndexOrCount = 0
             }
         }
 
         @inlinable
         @inline(__always)
         mutating func incrementArrayIndex() {
-            guard case .array(let idx, let parent) = self else {
-                // Invariant: only ArrayEncoder calls this, and it only exists while an array node is on top.
-                preconditionFailure("Wrong node type")
-            }
-            self = .array(idx + 1, parent: parent)
+            assert(kind == 1, "Wrong node type")
+            arrayIndexOrCount &+= 1
         }
 
         func printCodingPathAddrs() {
-            switch self {
-            case .root:
+            switch kind {
+            case 0:
                 print("root")
-            case .array(_, let parent):
-                parent.pointee.printCodingPathAddrs()
-                print("array: \(parent)")
-            case .emptyDictionary(let parent),
-                 .dictionary(_, let parent),
-                 .ownedDictionary(_, let parent):
-                parent.pointee.printCodingPathAddrs()
-                print("dict: \(parent)")
+            case 1:
+                if let parent {
+                    parent.pointee.printCodingPathAddrs()
+                    print("array: \(parent)")
+                }
+            default:
+                if let parent {
+                    parent.pointee.printCodingPathAddrs()
+                    print("dict: \(parent)")
+                }
             }
         }
         
         var pathComponents: [CodingPath.Component] {
-            switch self {
-            case .root: return []
-            case .emptyDictionary(let parentPtr):
-                return parentPtr.pointee.pathComponents
-            case .dictionary(let buffer, let parentPtr):
-                // The buffer holds the key's unescaped UTF-8 (from a validated UTF8Span), not JSON text, so no parsing is needed.
-                var components = parentPtr.pointee.pathComponents
+            switch kind {
+            case 0:
+                return []
+            case 1:
+                var components = parent.unsafelyUnwrapped.pointee.pathComponents
+                if arrayIndexOrCount != -1 {
+                    components.append(.index(arrayIndexOrCount))
+                }
+                return components
+            case 2:
+                return parent.unsafelyUnwrapped.pointee.pathComponents
+            case 3:
+                // The buffer holds the key's unescaped UTF-8 (from a validated UTF8Span), not JSON text.
+                var components = parent.unsafelyUnwrapped.pointee.pathComponents
+                let buffer = UnsafeBufferPointer(start: borrowedKeyBase, count: arrayIndexOrCount)
                 components.append(.stringKey(String(decoding: buffer, as: UTF8.self)))
                 return components
-            case .ownedDictionary(let key, let parentPtr):
-                var components = parentPtr.pointee.pathComponents
-                components.append(.stringKey(key))
-                return components
-            case .array(let index, let parentPtr):
-                var components = parentPtr.pointee.pathComponents
-                if index != -1 {
-                    components.append(.index(index))
-                }
+            default:
+                var components = parent.unsafelyUnwrapped.pointee.pathComponents
+                components.append(.stringKey(ownedKey ?? ""))
                 return components
             }
         }
@@ -340,16 +358,22 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     
     @inlinable
     public mutating func encodeNil() throws(CodingError.Encoding) {
-        state.writer.write("null")
+        state.writer.data.reserveCapacity(state.writer.data._count &+ 4)
+        JSONWriter._storeNull(at: state.writer.data._freePointer)
+        state.writer.data._count &+= 4
     }
     
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode(_ bool: Bool) throws(CodingError.Encoding) {
+        state.writer.data.reserveCapacity(state.writer.data._count &+ 5)
+        let dst = state.writer.data._freePointer
         if bool {
-            state.writer.write("true")
+            JSONWriter._storeTrue(at: dst)
+            state.writer.data._count &+= 4
         } else {
-            state.writer.write("false")
+            JSONWriter._storeFalse(at: dst)
+            state.writer.data._count &+= 5
         }
     }
     
@@ -416,6 +440,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     
     @usableFromInline
     @inline(never)
+    @_optimize(size)
     @_lifetime(self: copy self)
     internal mutating func _encodeNonConformingFloat<T: BinaryFloatingPoint>(_ value: T) throws(CodingError.Encoding) {
         let nonConforming: String?
@@ -751,6 +776,31 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     // Overload for enums with no associated values.
     @_lifetime(self: copy self)
     public mutating func encodeEnumCase(_ name: UTF8Span) throws(CodingError.Encoding) {
+        if _fastPath(!state.writer.pretty && state.depth &+ 1 < JSONWriter.maximumRecursionDepth) {
+            name.span.withUnsafeBufferPointer { buf in
+                let len = buf.count
+                state.writer.data.reserveCapacity(state.writer.data._count &+ len &+ 7)
+                state.writer.data._appendUnchecked(._openbrace)
+                if len == 0 || buf.baseAddress == nil {
+                    let lit: StaticString = "\"\":{}}"
+                    state.writer.data._appendUnchecked(from: UnsafeRawPointer(lit.utf8Start), count: 6)
+                } else {
+                    state.writer._writeQuotedBytesReserved(
+                        buf.baseAddress.unsafelyUnwrapped,
+                        count: len,
+                        escapeSlash: !state.writer.withoutEscapingSlashes,
+                        appendColon: true
+                    )
+                    state.writer.data.reserveCapacity(state.writer.data._count &+ 3)
+                    let dst = state.writer.data._freePointer
+                    dst.storeBytes(of: ._openbrace, toByteOffset: 0, as: UInt8.self)
+                    dst.storeBytes(of: ._closebrace, toByteOffset: 1, as: UInt8.self)
+                    dst.storeBytes(of: ._closebrace, toByteOffset: 2, as: UInt8.self)
+                    state.writer.data._count &+= 3
+                }
+            }
+            return
+        }
         do {
             try state.writer.prepareForObject(depth: state.depth)
         } catch {
@@ -808,12 +858,14 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     
     @usableFromInline
     @inline(never)
+    @_optimize(size)
     internal func _tooManyNestedError(_ description: StaticString) -> CodingError.Encoding {
         JSONError.tooManyNestedArraysOrDictionaries().at(self.codingPath, encodingValueDescription: String(describing: description))
     }
 
     @usableFromInline
     @inline(never)
+    @_optimize(size)
     @_lifetime(self: copy self)
     internal mutating func _encodeNonConformingFloatInArray<T: BinaryFloatingPoint>(
         at index: Int,
@@ -1374,6 +1426,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
+    @frozen
     @usableFromInline
     struct State: ~Copyable, ~Escapable {
         @usableFromInline
@@ -1398,6 +1451,7 @@ extension JSONDirectEncoder {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
+    @frozen
     public struct DictionaryEncoder: CommonDictionaryEncoder, CommonStructEncoder, ~Copyable, ~Escapable {
         public typealias KeyEncoder = DictionaryKeyEncoder
         public typealias ValueEncoder = JSONDirectEncoder
@@ -1467,6 +1521,7 @@ extension JSONDirectEncoder {
         }
     }
    
+    @frozen
     public struct DictionaryKeyEncoder: CommonEncoder, ~Copyable, ~Escapable {
         @usableFromInline
         var innerEncoder: JSONDirectEncoder
@@ -1733,6 +1788,7 @@ extension JSONDirectEncoder.DictionaryEncoder {
 
     @usableFromInline
     @inline(never)
+    @_optimize(size)
     @_lifetime(self: copy self)
     internal mutating func _encodeNonConformingFloatField<T: BinaryFloatingPoint>(
         _ key: StaticString,
@@ -1821,6 +1877,7 @@ extension JSONDirectEncoder.DictionaryEncoder {
 
     @usableFromInline
     @inline(never)
+    @_optimize(size)
     @_lifetime(self: copy self)
     internal mutating func _encodeOptimizedFieldFallback<T: JSONEncodable>(
         _ key: StaticString,
@@ -2349,6 +2406,7 @@ extension JSONDirectEncoder.DictionaryEncoder {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension JSONDirectEncoder {
+    @frozen
     public struct ArrayEncoder: CommonArrayEncoder, ~Copyable, ~Escapable {
         @usableFromInline
         var innerEncoder: JSONDirectEncoder

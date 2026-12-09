@@ -103,6 +103,7 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
     var array: Future.RefArray?
     var dict: Future.RefDictionary?
 
+    @_optimize(size)
     public var encodedValue: Value {
         if let dict = self.dict {
             return .init(dict.values)
@@ -128,6 +129,7 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
     internal var _lazyRootCodingPathNode: UnsafePointer<JSONDirectEncoder.CodingPathNode>?
 
     /// The path to the current point in encoding.
+    @_optimize(size)
     public var codingPath: [any CodingKey] {
         var result = [any CodingKey]()
         var encoder = self
@@ -183,6 +185,8 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
     }
 
     /// Records the first `Encoder` contract violation; it is thrown by the next `encode` of an `Encodable` value.
+    @_optimize(size)
+    @inline(never)
     func recordMisuse(_ description: String, codingPath: [any CodingKey]) {
         let root = _rootEncoder
         if root._misuseError == nil {
@@ -197,6 +201,7 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
     }
 
     // MARK: - Encoder Methods
+    @_optimize(size)
     public func container<Key>(keyedBy: Key.Type) -> KeyedEncodingContainer<Key> {
         // If an existing keyed container was already requested, return that one.
         if let dict {
@@ -223,6 +228,7 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
         return KeyedEncodingContainer(container)
     }
 
+    @_optimize(size)
     public func unkeyedContainer() -> UnkeyedEncodingContainer {
         // If an existing unkeyed container was already requested, return that one.
         if let array {
@@ -253,6 +259,7 @@ public class AdaptorEncoder<Value: AdaptorEncodableValue>: Encoder {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension AdaptorEncoder {
+    @_optimize(size)
     func wrap(_ dict: [String : Encodable], for additionalKey: (some CodingKey)? = _CodingKey?.none) throws -> Value? {
         var result = [String: Value]()
         result.reserveCapacity(dict.count)
@@ -266,10 +273,12 @@ extension AdaptorEncoder {
         return .init(result)
     }
 
+    @_optimize(size)
     func wrap(_ value: Encodable, for additionalKey: (some CodingKey)? = _CodingKey?.none) throws -> Value {
         return try self.wrapGeneric(value, for: additionalKey) ?? .init([:])
     }
 
+    @_optimize(size)
     func wrapGeneric<T: Encodable>(_ encodable: T, for additionalKey: (some CodingKey)? = _CodingKey?.none) throws -> Value? {
         return try self.context.withEncoder {
             try Value(from: encodable, context: .init(_encoder: $0, partialCodingPath: [], currentCodingKey: additionalKey))
@@ -285,7 +294,7 @@ extension AdaptorEncoder {
         return try encode(encoder)
     }
 
-    @inline(__always)
+    @_optimize(size)
     func getEncoder(for additionalKey: CodingKey?) -> AdaptorEncoder<Value> {
         if let additionalKey {
             if let takenEncoder = sharedSubEncoder {
@@ -302,7 +311,7 @@ extension AdaptorEncoder {
 
     // NOTE: Multiple sub-encoders are sometimes created for doubles nested in arrays (the shared sub-encoder is
     // still checked out when the nested wrap asks for another). Correct but allocates; open question: pool more than one?
-    @inline(__always)
+    @_optimize(size)
     func returnEncoder(_ encoder: inout AdaptorEncoder<Value>) {
         if encoder !== self, sharedSubEncoder == nil, isKnownUniquelyReferenced(&encoder) {
             encoder.codingKey = nil
@@ -350,68 +359,69 @@ extension AdaptorEncoder {
 
         // MARK: - KeyedEncodingContainerProtocol Methods
 
-        public mutating func encodeNil(forKey key: Key) throws {
+        @_optimize(size) public mutating func encodeNil(forKey key: Key) throws {
             reference.set(.null, for: _converted(key))
         }
-        public mutating func encode(_ value: Bool, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: Bool, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: Int, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: Int, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: Int8, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: Int8, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: Int16, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: Int16, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: Int32, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: Int32, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: Int64, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: Int64, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: Int128, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: Int128, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: UInt, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: UInt, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: UInt8, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: UInt8, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: UInt16, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: UInt16, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: UInt32, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: UInt32, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: UInt64, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: UInt64, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: UInt128, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: UInt128, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
-        public mutating func encode(_ value: String, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: String, forKey key: Key) throws {
             reference.set(try .init(value, context: context), for: _converted(key))
         }
 
-        public mutating func encode(_ value: Float, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: Float, forKey key: Key) throws {
             let wrapped = try Value(value, context: context)
             reference.set(wrapped, for: _converted(key))
         }
 
-        public mutating func encode(_ value: Double, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode(_ value: Double, forKey key: Key) throws {
             let wrapped = try Value(value, context: context)
             reference.set(wrapped, for: _converted(key))
         }
 
-        public mutating func encode<T : Encodable>(_ value: T, forKey key: Key) throws {
+        @_optimize(size) public mutating func encode<T : Encodable>(_ value: T, forKey key: Key) throws {
             let wrapped = try self.encoder.wrap(value, for: key)
             try self.encoder.throwRecordedMisuseIfNeeded()
             reference.set(wrapped, for: _converted(key))
         }
 
+        @_optimize(size)
         public mutating func nestedContainer<NestedKey>(keyedBy keyType: NestedKey.Type, forKey key: Key) -> KeyedEncodingContainer<NestedKey> {
             let containerKey = _converted(key)
             let nestedRef: AdaptorEncoderFuture<Value>.RefDictionary
@@ -440,6 +450,7 @@ extension AdaptorEncoder {
             return KeyedEncodingContainer(container)
         }
 
+        @_optimize(size)
         public mutating func nestedUnkeyedContainer(forKey key: Key) -> UnkeyedEncodingContainer {
             let containerKey = _converted(key)
             let nestedRef: AdaptorEncoderFuture<Value>.RefArray
@@ -512,37 +523,37 @@ extension AdaptorEncoder {
 
         // MARK: - UnkeyedEncodingContainer Methods
 
-        public mutating func encodeNil()             throws { self.reference.append(.null) }
-        public mutating func encode(_ value: Bool)   throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: Int)    throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: Int8)   throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: Int16)  throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: Int32)  throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: Int64)  throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: Int128)  throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: UInt)   throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: UInt8)  throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: UInt16) throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: UInt32) throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: UInt64) throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: UInt128)  throws { self.reference.append(try .init(value, context: context)) }
-        public mutating func encode(_ value: String) throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encodeNil()             throws { self.reference.append(.null) }
+        @_optimize(size) public mutating func encode(_ value: Bool)   throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: Int)    throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: Int8)   throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: Int16)  throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: Int32)  throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: Int64)  throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: Int128) throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: UInt)   throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: UInt8)  throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: UInt16) throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: UInt32) throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: UInt64) throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: UInt128)  throws { self.reference.append(try .init(value, context: context)) }
+        @_optimize(size) public mutating func encode(_ value: String) throws { self.reference.append(try .init(value, context: context)) }
 
-        public mutating func encode(_ value: Float)  throws {
+        @_optimize(size) public mutating func encode(_ value: Float)  throws {
             self.reference.append(try .init(value, context: context))
         }
 
-        public mutating func encode(_ value: Double) throws {
+        @_optimize(size) public mutating func encode(_ value: Double) throws {
             self.reference.append(try .init(value, context: context))
         }
 
-        public mutating func encode<T : Encodable>(_ value: T) throws {
+        @_optimize(size) public mutating func encode<T : Encodable>(_ value: T) throws {
             let wrapped = try self.encoder.wrap(value, for: _CodingKey(index: self.count))
             try self.encoder.throwRecordedMisuseIfNeeded()
             self.reference.append(wrapped)
         }
 
-        public mutating func nestedContainer<NestedKey>(keyedBy keyType: NestedKey.Type) -> KeyedEncodingContainer<NestedKey> {
+        @_optimize(size) public mutating func nestedContainer<NestedKey>(keyedBy keyType: NestedKey.Type) -> KeyedEncodingContainer<NestedKey> {
             let index = self.count
             let nestedRef = self.reference.appendObject()
             let nestedCodingPath = self.partialCodingPath + [_CodingKey(index: index)]
@@ -568,6 +579,8 @@ extension AdaptorEncoder {
 extension AdaptorEncoder: SingleValueEncodingContainer {
     // MARK: - SingleValueEncodingContainer Methods
 
+    @_optimize(size)
+    @inline(never)
     private func checkCanEncodeNewValue() throws {
         guard self.singleValue == nil else {
             throw EncodingError.invalidValue((), EncodingError.Context(
@@ -581,94 +594,94 @@ extension AdaptorEncoder: SingleValueEncodingContainer {
         .init(_encoder: self, partialCodingPath: [], currentCodingKey: codingKey)
     }
 
-    public func encodeNil() throws {
+    @_optimize(size) public func encodeNil() throws {
         try checkCanEncodeNewValue()
         self.singleValue = .null
     }
 
-    public func encode(_ value: Bool) throws {
+    @_optimize(size) public func encode(_ value: Bool) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: Int) throws {
+    @_optimize(size) public func encode(_ value: Int) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: Int8) throws {
+    @_optimize(size) public func encode(_ value: Int8) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: Int16) throws {
+    @_optimize(size) public func encode(_ value: Int16) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: Int32) throws {
+    @_optimize(size) public func encode(_ value: Int32) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: Int64) throws {
+    @_optimize(size) public func encode(_ value: Int64) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
     
-    public func encode(_ value: Int128) throws {
+    @_optimize(size) public func encode(_ value: Int128) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: UInt) throws {
+    @_optimize(size) public func encode(_ value: UInt) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: UInt8) throws {
+    @_optimize(size) public func encode(_ value: UInt8) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: UInt16) throws {
+    @_optimize(size) public func encode(_ value: UInt16) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: UInt32) throws {
+    @_optimize(size) public func encode(_ value: UInt32) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: UInt64) throws {
+    @_optimize(size) public func encode(_ value: UInt64) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
     
-    public func encode(_ value: UInt128) throws {
+    @_optimize(size) public func encode(_ value: UInt128) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: String) throws {
+    @_optimize(size) public func encode(_ value: String) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try .init(value, context: context)
     }
 
-    public func encode(_ value: Float) throws {
+    @_optimize(size) public func encode(_ value: Float) throws {
         try checkCanEncodeNewValue()
         let wrapped = try Value(value, context: context)
         self.singleValue = wrapped
     }
 
-    public func encode(_ value: Double) throws {
+    @_optimize(size) public func encode(_ value: Double) throws {
         try checkCanEncodeNewValue()
         let wrapped = try Value(value, context: context)
         self.singleValue = wrapped
     }
 
-    public func encode<T : Encodable>(_ value: T) throws {
+    @_optimize(size) public func encode<T : Encodable>(_ value: T) throws {
         try checkCanEncodeNewValue()
         self.singleValue = try self.wrap(value)
         try self.throwRecordedMisuseIfNeeded()
@@ -758,26 +771,28 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
             self.array = array
         }
 
-        @inline(__always) func append(_ element: Value) {
+        @_optimize(size) func append(_ element: Value) {
             self.array.append(.value(element))
         }
 
-        @inline(__always) func insert(_ element: Value, at index: Int) {
+        @_optimize(size) func insert(_ element: Value, at index: Int) {
             self.array.insert(.value(element), at: index)
         }
 
-        @inline(__always) func appendArray() -> RefArray {
+        @_optimize(size) func appendArray() -> RefArray {
             let array = RefArray()
             self.array.append(.nestedArray(array))
             return array
         }
 
-        @inline(__always) func appendObject() -> RefDictionary {
+        @_optimize(size) func appendObject() -> RefDictionary {
             let object = RefDictionary()
             self.array.append(.nestedDictionary(object))
             return object
         }
 
+        @_optimize(size)
+        @inline(never)
         var values: [Value] {
             self.array.map { (future) -> Value in
                 switch future {
@@ -803,11 +818,11 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
             self.dict = dict
         }
 
-        @inline(__always) func set(_ value: Value, for key: String) {
+        @_optimize(size) func set(_ value: Value, for key: String) {
             self.dict[key] = .value(value)
         }
 
-        @inline(__always) func setArray(for key: String) -> RefArray {
+        @_optimize(size) func setArray(for key: String) -> RefArray {
             switch self.dict[key] {
             case .nestedDictionary:
                 // Invariant: only called by nestedUnkeyedContainer(forKey:) after it found no existing entry for `key`.
@@ -821,7 +836,7 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
             }
         }
 
-        @inline(__always) func setObject(for key: String) -> RefDictionary {
+        @_optimize(size) func setObject(for key: String) -> RefDictionary {
             switch self.dict[key] {
             case .nestedDictionary(let object):
                 return object
@@ -835,6 +850,8 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
             }
         }
 
+        @_optimize(size)
+        @inline(never)
         var values: [String: Value] {
             self.dict.mapValues { (future) -> Value in
                 switch future {
@@ -852,6 +869,8 @@ enum AdaptorEncoderFuture<Value: AdaptorEncodableValue> {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension AdaptorEncodableValue {
+    @_optimize(size)
+    @inline(never)
     func convertedToObjectRef() -> AdaptorEncoderFuture<Self>.RefDictionary? {
         guard let dict = self.dictionary else {
             return nil
@@ -859,6 +878,8 @@ extension AdaptorEncodableValue {
         return .init(dict: .init(uniqueKeysWithValues: dict.map { ($0.key, .value($0.value)) }))
     }
 
+    @_optimize(size)
+    @inline(never)
     func convertedToArrayRef() -> AdaptorEncoderFuture<Self>.RefArray? {
         guard let array = self.array else {
             return nil

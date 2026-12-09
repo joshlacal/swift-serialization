@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 @usableFromInline
 internal struct JSONWriter: ~Copyable, ~Escapable {
     
@@ -144,42 +145,141 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
         data._appendUnchecked(._quote)
     }
     
+    /// Copies `count` bytes from `src` to `dst` using overlapping unaligned scalar stores for `<= 16` bytes
+    /// (avoiding `memcpy` calls for short JSON keys, small strings, and literals).
+    @inlinable
+    @inline(__always)
+    internal static func _copySmallBytes(_ dst: UnsafeMutableRawPointer, from src: UnsafeRawPointer, count: Int) {
+        if _fastPath(count <= 16) {
+            if count >= 8 {
+                let w0 = src.loadUnaligned(fromByteOffset: 0, as: UInt64.self)
+                let w1 = src.loadUnaligned(fromByteOffset: count &- 8, as: UInt64.self)
+                dst.storeBytes(of: w0, toByteOffset: 0, as: UInt64.self)
+                dst.storeBytes(of: w1, toByteOffset: count &- 8, as: UInt64.self)
+            } else if count >= 4 {
+                let w0 = src.loadUnaligned(fromByteOffset: 0, as: UInt32.self)
+                let w1 = src.loadUnaligned(fromByteOffset: count &- 4, as: UInt32.self)
+                dst.storeBytes(of: w0, toByteOffset: 0, as: UInt32.self)
+                dst.storeBytes(of: w1, toByteOffset: count &- 4, as: UInt32.self)
+            } else if count >= 2 {
+                let w0 = src.loadUnaligned(fromByteOffset: 0, as: UInt16.self)
+                let w1 = src.loadUnaligned(fromByteOffset: count &- 2, as: UInt16.self)
+                dst.storeBytes(of: w0, toByteOffset: 0, as: UInt16.self)
+                dst.storeBytes(of: w1, toByteOffset: count &- 2, as: UInt16.self)
+            } else if count == 1 {
+                dst.storeBytes(of: src.load(as: UInt8.self), as: UInt8.self)
+            }
+            return
+        }
+        dst.copyMemory(from: src, byteCount: count)
+    }
+
+    @inlinable
+    @inline(__always)
+    internal static func _storeQuoteColon(at dst: UnsafeMutableRawPointer) {
+        #if _endian(little)
+        // '"' (0x22) followed by ':' (0x3A)
+        dst.storeBytes(of: UInt16(0x3A22), as: UInt16.self)
+        #else
+        dst.storeBytes(of: UInt8._quote, toByteOffset: 0, as: UInt8.self)
+        dst.storeBytes(of: UInt8._colon, toByteOffset: 1, as: UInt8.self)
+        #endif
+    }
+
+    @inlinable
+    @inline(__always)
+    internal static func _storeTrue(at dst: UnsafeMutableRawPointer) {
+        #if _endian(little)
+        dst.storeBytes(of: UInt32(0x6575_7274), as: UInt32.self)
+        #else
+        let lit: StaticString = "true"
+        dst.copyMemory(from: UnsafeRawPointer(lit.utf8Start), byteCount: 4)
+        #endif
+    }
+
+    @inlinable
+    @inline(__always)
+    internal static func _storeFalse(at dst: UnsafeMutableRawPointer) {
+        #if _endian(little)
+        dst.storeBytes(of: UInt32(0x736C_6166), toByteOffset: 0, as: UInt32.self)
+        dst.storeBytes(of: UInt8(ascii: "e"), toByteOffset: 4, as: UInt8.self)
+        #else
+        let lit: StaticString = "false"
+        dst.copyMemory(from: UnsafeRawPointer(lit.utf8Start), byteCount: 5)
+        #endif
+    }
+
+    @inlinable
+    @inline(__always)
+    internal static func _storeNull(at dst: UnsafeMutableRawPointer) {
+        #if _endian(little)
+        dst.storeBytes(of: UInt32(0x6C6C_756E), as: UInt32.self)
+        #else
+        let lit: StaticString = "null"
+        dst.copyMemory(from: UnsafeRawPointer(lit.utf8Start), byteCount: 4)
+        #endif
+    }
+
     /// 200-byte lookup table of two-digit ASCII decimal pairs ("00"..."99").
     @usableFromInline
     internal static let digitPairsTable: StaticString = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
 
-    @usableFromInline
-    internal static let pow10UInt64: InlineArray<20, UInt64> = [
-        1,
-        10,
-        100,
-        1_000,
-        10_000,
-        100_000,
-        1_000_000,
-        10_000_000,
-        100_000_000,
-        1_000_000_000,
-        10_000_000_000,
-        100_000_000_000,
-        1_000_000_000_000,
-        10_000_000_000_000,
-        100_000_000_000_000,
-        1_000_000_000_000_000,
-        10_000_000_000_000_000,
-        100_000_000_000_000_000,
-        1_000_000_000_000_000_000,
-        10_000_000_000_000_000_000,
-    ]
-
-    /// Exact decimal digit count for any positive `UInt64` (`value >= 1`), using `clz` + static 10^k table.
-    @usableFromInline
+    @inlinable
     @inline(__always)
-    internal static func _decimalDigitCount(_ value: UInt64) -> Int {
-        assert(value > 0)
-        let bitWidth = 64 &- value.leadingZeroBitCount
-        let approx = (bitWidth &* 1233) &>> 12
-        return approx &+ (value >= Self.pow10UInt64[approx] ? 1 : 0)
+    internal static func _storeDigitPair(_ v: Int, at dst: UnsafeMutableRawPointer, table: UnsafeRawPointer) {
+        let pair = table.loadUnaligned(fromByteOffset: v &<< 1, as: UInt16.self)
+        dst.storeBytes(of: pair, as: UInt16.self)
+    }
+
+    @inline(__always)
+    private static func _write4DigitsPadded(_ v: UInt32, at dst: UnsafeMutableRawPointer, table: UnsafeRawPointer) -> UnsafeMutableRawPointer {
+        let q = (v &* 5243) &>> 19
+        let r = v &- q &* 100
+        _storeDigitPair(Int(q), at: dst, table: table)
+        _storeDigitPair(Int(r), at: dst.advanced(by: 2), table: table)
+        return dst.advanced(by: 4)
+    }
+
+    @inline(__always)
+    private static func _write8DigitsPadded(_ v: UInt32, at dst: UnsafeMutableRawPointer, table: UnsafeRawPointer) -> UnsafeMutableRawPointer {
+        let hi4 = UInt32(truncatingIfNeeded: (UInt64(v) &* 1_759_218_605) &>> 44)
+        let lo4 = v &- hi4 &* 10_000
+        let p = _write4DigitsPadded(hi4, at: dst, table: table)
+        return _write4DigitsPadded(lo4, at: p, table: table)
+    }
+
+    @inline(__always)
+    private static func _writeUpTo4Digits(_ v: UInt32, at dst: UnsafeMutableRawPointer, table: UnsafeRawPointer) -> UnsafeMutableRawPointer {
+        if v >= 100 {
+            let q = (v &* 5243) &>> 19
+            let r = v &- q &* 100
+            if q >= 10 {
+                _storeDigitPair(Int(q), at: dst, table: table)
+                _storeDigitPair(Int(r), at: dst.advanced(by: 2), table: table)
+                return dst.advanced(by: 4)
+            } else {
+                dst.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: q), as: UInt8.self)
+                _storeDigitPair(Int(r), at: dst.advanced(by: 1), table: table)
+                return dst.advanced(by: 3)
+            }
+        } else if v >= 10 {
+            _storeDigitPair(Int(v), at: dst, table: table)
+            return dst.advanced(by: 2)
+        } else {
+            dst.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: v), as: UInt8.self)
+            return dst.advanced(by: 1)
+        }
+    }
+
+    @inline(__always)
+    private static func _writeUpTo8Digits(_ v: UInt32, at dst: UnsafeMutableRawPointer, table: UnsafeRawPointer) -> UnsafeMutableRawPointer {
+        if v >= 10_000 {
+            let hi4 = UInt32(truncatingIfNeeded: (UInt64(v) &* 1_759_218_605) &>> 44)
+            let lo4 = v &- hi4 &* 10_000
+            let p = _writeUpTo4Digits(hi4, at: dst, table: table)
+            return _write4DigitsPadded(lo4, at: p, table: table)
+        }
+        return _writeUpTo4Digits(v, at: dst, table: table)
     }
 
     /// Writes a `UInt8` directly into `data`, assuming at least 3 bytes of free capacity are reserved.
@@ -194,14 +294,14 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
             data._count = currentCount &+ 1
         } else if value < 100 {
             let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
-            dst.copyMemory(from: table.advanced(by: Int(value) &<< 1), byteCount: 2)
+            Self._storeDigitPair(Int(value), at: dst, table: table)
             data._count = currentCount &+ 2
         } else {
             let hundreds: UInt8 = value >= 200 ? 2 : 1
             let rem = Int(value &- (hundreds &* 100))
             let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
             dst.storeBytes(of: UInt8(ascii: "0") &+ hundreds, toByteOffset: 0, as: UInt8.self)
-            dst.advanced(by: 1).copyMemory(from: table.advanced(by: rem &<< 1), byteCount: 2)
+            Self._storeDigitPair(rem, at: dst.advanced(by: 1), table: table)
             data._count = currentCount &+ 3
         }
     }
@@ -219,7 +319,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
                 data._count = currentCount &+ 1
             } else {
                 let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
-                dst.copyMemory(from: table.advanced(by: Int(truncatingIfNeeded: value) &<< 1), byteCount: 2)
+                Self._storeDigitPair(Int(truncatingIfNeeded: value), at: dst, table: table)
                 data._count = currentCount &+ 2
             }
             return
@@ -227,43 +327,49 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
         _writeLargeUInt64Reserved(value)
     }
 
-    /// Formats `value >= 100` directly into `data`, assuming at least 20 bytes of free capacity are reserved.
+    /// Formats `value >= 100` directly into `data` using parallel 8-digit/4-digit divisionless splitting,
+    /// assuming at least 20 bytes of free capacity are reserved.
     @usableFromInline
     @_lifetime(self: copy self)
     mutating func _writeLargeUInt64Reserved(_ value: UInt64) {
         let currentCount = data._count
-        let dst = data._freePointer
+        let start = data._freePointer
         let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
+        let end: UnsafeMutableRawPointer
         if value < 10_000 {
-            let q = Int(truncatingIfNeeded: value / 100)
-            let r = Int(truncatingIfNeeded: value) &- q &* 100
+            let v32 = UInt32(truncatingIfNeeded: value)
+            let q = (v32 &* 5243) &>> 19
+            let r = v32 &- q &* 100
             if q < 10 {
-                dst.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: q), toByteOffset: 0, as: UInt8.self)
-                dst.advanced(by: 1).copyMemory(from: table.advanced(by: r &<< 1), byteCount: 2)
-                data._count = currentCount &+ 3
+                start.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: q), as: UInt8.self)
+                Self._storeDigitPair(Int(r), at: start.advanced(by: 1), table: table)
+                end = start.advanced(by: 3)
             } else {
-                dst.copyMemory(from: table.advanced(by: q &<< 1), byteCount: 2)
-                dst.advanced(by: 2).copyMemory(from: table.advanced(by: r &<< 1), byteCount: 2)
-                data._count = currentCount &+ 4
+                Self._storeDigitPair(Int(q), at: start, table: table)
+                Self._storeDigitPair(Int(r), at: start.advanced(by: 2), table: table)
+                end = start.advanced(by: 4)
             }
-            return
-        }
-        let digitCount = Self._decimalDigitCount(value)
-        var pos = digitCount
-        var v = value
-        while v >= 100 {
-            let q = v / 100
-            let r = Int(truncatingIfNeeded: v &- q &* 100)
-            v = q
-            pos &-= 2
-            dst.advanced(by: pos).copyMemory(from: table.advanced(by: r &<< 1), byteCount: 2)
-        }
-        if v >= 10 {
-            dst.copyMemory(from: table.advanced(by: Int(truncatingIfNeeded: v) &<< 1), byteCount: 2)
+        } else if value < 100_000_000 {
+            let v32 = UInt32(truncatingIfNeeded: value)
+            let hi4 = UInt32(truncatingIfNeeded: (value &* 1_759_218_605) &>> 44)
+            let lo4 = v32 &- hi4 &* 10_000
+            let p = Self._writeUpTo4Digits(hi4, at: start, table: table)
+            end = Self._write4DigitsPadded(lo4, at: p, table: table)
+        } else if value < 10_000_000_000_000_000 {
+            let hi8 = value / 100_000_000
+            let lo8 = UInt32(truncatingIfNeeded: value &- hi8 &* 100_000_000)
+            let p = Self._writeUpTo8Digits(UInt32(truncatingIfNeeded: hi8), at: start, table: table)
+            end = Self._write8DigitsPadded(lo8, at: p, table: table)
         } else {
-            dst.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: v), toByteOffset: 0, as: UInt8.self)
+            let top4 = value / 10_000_000_000_000_000
+            let rem16 = value &- top4 &* 10_000_000_000_000_000
+            let mid8 = rem16 / 100_000_000
+            let lo8 = UInt32(truncatingIfNeeded: rem16 &- mid8 &* 100_000_000)
+            let p1 = Self._writeUpTo4Digits(UInt32(truncatingIfNeeded: top4), at: start, table: table)
+            let p2 = Self._write8DigitsPadded(UInt32(truncatingIfNeeded: mid8), at: p1, table: table)
+            end = Self._write8DigitsPadded(lo8, at: p2, table: table)
         }
-        data._count = currentCount &+ digitCount
+        data._count = currentCount &+ start.distance(to: end)
     }
 
     /// Writes `value` (`0 <= value < 10^19`) as exactly 19 zero-padded ASCII digits, assuming >= 19 bytes reserved.
@@ -271,18 +377,19 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     @_lifetime(self: copy self)
     mutating func _writeZeroPadded19DigitsReserved(_ value: UInt64) {
         let currentCount = data._count
-        let dst = data._freePointer
+        let start = data._freePointer
         let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
-        var v = value
-        var pos = 19
-        for _ in 0..<9 {
-            let q = v / 100
-            let r = Int(truncatingIfNeeded: v &- q &* 100)
-            v = q
-            pos &-= 2
-            dst.advanced(by: pos).copyMemory(from: table.advanced(by: r &<< 1), byteCount: 2)
-        }
-        dst.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: v), toByteOffset: 0, as: UInt8.self)
+        let top3 = value / 10_000_000_000_000_000
+        let rem16 = value &- top3 &* 10_000_000_000_000_000
+        let mid8 = rem16 / 100_000_000
+        let lo8 = UInt32(truncatingIfNeeded: rem16 &- mid8 &* 100_000_000)
+        let top32 = UInt32(truncatingIfNeeded: top3)
+        let hundreds = (top32 &* 5243) &>> 19
+        let rem2 = top32 &- hundreds &* 100
+        start.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: hundreds), as: UInt8.self)
+        Self._storeDigitPair(Int(rem2), at: start.advanced(by: 1), table: table)
+        let p2 = Self._write8DigitsPadded(UInt32(truncatingIfNeeded: mid8), at: start.advanced(by: 3), table: table)
+        _ = Self._write8DigitsPadded(lo8, at: p2, table: table)
         data._count = currentCount &+ 19
     }
 
@@ -352,7 +459,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
                 data._count = currentCount &+ 1
             } else {
                 let table = UnsafeRawPointer(Self.digitPairsTable.utf8Start)
-                dst.copyMemory(from: table.advanced(by: Int(truncatingIfNeeded: value) &<< 1), byteCount: 2)
+                Self._storeDigitPair(Int(truncatingIfNeeded: value), at: dst, table: table)
                 data._count = currentCount &+ 2
             }
             return
@@ -472,8 +579,15 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     @inline(__always)
     internal static func simd16MaskToNibbleBitmask(_ mask: SIMDMask<SIMD16<Int8>>) -> UInt64 {
         #if _endian(little)
-        let words = unsafeBitCast(mask, to: SIMD8<UInt16>.self)
-        let nibbles = SIMD8<UInt8>(truncatingIfNeeded: words &>> 4)
+        // Explicit 8-lane narrowing avoids an out-of-line SIMD8.init(truncatingIfNeeded:) call + register spills
+        // in Release builds and reliably fuses into a single ARM64 `shrn.8b`.
+        let s = unsafeBitCast(mask, to: SIMD8<UInt16>.self) &>> 4
+        let nibbles = SIMD8<UInt8>(
+            UInt8(truncatingIfNeeded: s[0]), UInt8(truncatingIfNeeded: s[1]),
+            UInt8(truncatingIfNeeded: s[2]), UInt8(truncatingIfNeeded: s[3]),
+            UInt8(truncatingIfNeeded: s[4]), UInt8(truncatingIfNeeded: s[5]),
+            UInt8(truncatingIfNeeded: s[6]), UInt8(truncatingIfNeeded: s[7])
+        )
         return unsafeBitCast(nibbles, to: UInt64.self)
         #else
         var result: UInt64 = 0
@@ -485,39 +599,297 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
         return result
         #endif
     }
-    
+
+    @inline(__always)
+    private static func _writeEscapedByteUnchecked(_ byte: UInt8, to dst: inout UnsafeMutableRawPointer) {
+        switch byte {
+        case ._quote, ._backslash, ._slash:
+            dst.storeBytes(of: ._backslash, toByteOffset: 0, as: UInt8.self)
+            dst.storeBytes(of: byte, toByteOffset: 1, as: UInt8.self)
+            dst = dst.advanced(by: 2)
+        case 0x0A:
+            #if _endian(little)
+            dst.storeBytes(of: UInt16(0x6E5C), as: UInt16.self) // \n
+            #else
+            dst.storeBytes(of: ._backslash, toByteOffset: 0, as: UInt8.self)
+            dst.storeBytes(of: UInt8(ascii: "n"), toByteOffset: 1, as: UInt8.self)
+            #endif
+            dst = dst.advanced(by: 2)
+        case 0x0D:
+            #if _endian(little)
+            dst.storeBytes(of: UInt16(0x725C), as: UInt16.self) // \r
+            #else
+            dst.storeBytes(of: ._backslash, toByteOffset: 0, as: UInt8.self)
+            dst.storeBytes(of: UInt8(ascii: "r"), toByteOffset: 1, as: UInt8.self)
+            #endif
+            dst = dst.advanced(by: 2)
+        case 0x09:
+            #if _endian(little)
+            dst.storeBytes(of: UInt16(0x745C), as: UInt16.self) // \t
+            #else
+            dst.storeBytes(of: ._backslash, toByteOffset: 0, as: UInt8.self)
+            dst.storeBytes(of: UInt8(ascii: "t"), toByteOffset: 1, as: UInt8.self)
+            #endif
+            dst = dst.advanced(by: 2)
+        case 0x08:
+            #if _endian(little)
+            dst.storeBytes(of: UInt16(0x625C), as: UInt16.self) // \b
+            #else
+            dst.storeBytes(of: ._backslash, toByteOffset: 0, as: UInt8.self)
+            dst.storeBytes(of: UInt8(ascii: "b"), toByteOffset: 1, as: UInt8.self)
+            #endif
+            dst = dst.advanced(by: 2)
+        case 0x0C:
+            #if _endian(little)
+            dst.storeBytes(of: UInt16(0x665C), as: UInt16.self) // \f
+            #else
+            dst.storeBytes(of: ._backslash, toByteOffset: 0, as: UInt8.self)
+            dst.storeBytes(of: UInt8(ascii: "f"), toByteOffset: 1, as: UInt8.self)
+            #endif
+            dst = dst.advanced(by: 2)
+        default:
+            // Control character 0x00...0x1F -> \u00XX (6 bytes)
+            let src = UnsafeRawPointer(Self.controlEscapeTable.utf8Start).advanced(by: 8 &* Int(byte))
+            dst.storeBytes(of: src.loadUnaligned(fromByteOffset: 0, as: UInt32.self), toByteOffset: 0, as: UInt32.self)
+            dst.storeBytes(of: src.loadUnaligned(fromByteOffset: 4, as: UInt16.self), toByteOffset: 4, as: UInt16.self)
+            dst = dst.advanced(by: 6)
+        }
+    }
+
     @usableFromInline
     @inline(never)
     @_lifetime(self: copy self)
     mutating func writeEscapedByte(_ byte: UInt8) {
-        switch byte {
-        case ._quote:
-            write("\\\"")
-        case ._backslash:
-            write("\\\\")
-        case ._slash:
-            write("\\/")
-        case 0x08:
-            write("\\b")
-        case 0x09:
-            write("\\t")
-        case 0x0A:
-            write("\\n")
-        case 0x0C:
-            write("\\f")
-        case 0x0D:
-            write("\\r")
-        default:
-            // Control character 0x00...0x1F (other than \b,\t,\n,\f,\r) -> \u00XX (6 bytes)
-            let ptr = Self.controlEscapeTable.utf8Start.advanced(by: 8 &* Int(byte))
-            write(pointer: ptr, count: 6)
+        data.reserveCapacity(data._count &+ 6)
+        var dst = data._freePointer
+        let start = dst
+        Self._writeEscapedByteUnchecked(byte, to: &dst)
+        data._count &+= start.distance(to: dst)
+    }
+
+    /// Single-pass SIMD16 scan-and-store for clean quoted strings (with optional trailing `:` for keys).
+    /// Caller must reserve at least `count + (appendColon ? 3 : 2)` bytes of free capacity before calling.
+    @usableFromInline
+    @inline(never)
+    @_lifetime(self: copy self)
+    mutating func _writeQuotedBytesReserved(
+        _ ptr: UnsafePointer<UInt8>,
+        count: Int,
+        escapeSlash: Bool,
+        appendColon: Bool
+    ) {
+        let startCount = data._count
+        let base = data._freePointer
+        base.storeBytes(of: ._quote, as: UInt8.self)
+        let dst = base.advanced(by: 1)
+        let rawSrc = UnsafeRawPointer(ptr)
+        var i = 0
+
+        if !escapeSlash {
+            let spaces = SIMD16<UInt8>(repeating: ._space)
+            let quotes = SIMD16<UInt8>(repeating: ._quote)
+            let backslashes = SIMD16<UInt8>(repeating: ._backslash)
+
+            while (count &- i) >= 16 {
+                let v = rawSrc.loadUnaligned(fromByteOffset: i, as: SIMD16<UInt8>.self)
+                let m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
+                dst.storeBytes(of: v, toByteOffset: i, as: SIMD16<UInt8>.self)
+                let mask = Self.simd16MaskToNibbleBitmask(m)
+                if _slowPath(mask != 0) {
+                    let escOff = i &+ (mask.trailingZeroBitCount &>> 2)
+                    data._count = startCount &+ 1 &+ escOff
+                    _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: false, appendColon: appendColon)
+                    return
+                }
+                i &+= 16
+            }
+
+            #if _endian(little)
+            if (count &- i) >= 8 {
+                let u64 = rawSrc.loadUnaligned(fromByteOffset: i, as: UInt64.self)
+                let ones: UInt64 = 0x0101_0101_0101_0101
+                let hasCtrl = u64 &- 0x2020_2020_2020_2020
+                let hasQuote = (u64 ^ (ones &* UInt64(UInt8._quote))) &- ones
+                let hasBackslash = (u64 ^ (ones &* UInt64(UInt8._backslash))) &- ones
+                let bits = (hasCtrl | hasQuote | hasBackslash) & ~u64 & 0x8080_8080_8080_8080
+                dst.storeBytes(of: u64, toByteOffset: i, as: UInt64.self)
+                if _slowPath(bits != 0) {
+                    let escOff = i &+ (bits.trailingZeroBitCount &>> 3)
+                    data._count = startCount &+ 1 &+ escOff
+                    _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: false, appendColon: appendColon)
+                    return
+                }
+                i &+= 8
+            }
+            #endif
+
+            while i < count {
+                let b = ptr[i]
+                if _slowPath(b < ._space || b == ._quote || b == ._backslash) {
+                    data._count = startCount &+ 1 &+ i
+                    _finishQuotedSlowPath(ptr, count: count, from: i, escapeSlash: false, appendColon: appendColon)
+                    return
+                }
+                dst.storeBytes(of: b, toByteOffset: i, as: UInt8.self)
+                i &+= 1
+            }
+        } else {
+            let spaces = SIMD16<UInt8>(repeating: ._space)
+            let quotes = SIMD16<UInt8>(repeating: ._quote)
+            let slashes = SIMD16<UInt8>(repeating: ._slash)
+            let backslashes = SIMD16<UInt8>(repeating: ._backslash)
+
+            while (count &- i) >= 16 {
+                let v = rawSrc.loadUnaligned(fromByteOffset: i, as: SIMD16<UInt8>.self)
+                let m = (v .< spaces) .| (v .== quotes) .| (v .== slashes) .| (v .== backslashes)
+                dst.storeBytes(of: v, toByteOffset: i, as: SIMD16<UInt8>.self)
+                let mask = Self.simd16MaskToNibbleBitmask(m)
+                if _slowPath(mask != 0) {
+                    let escOff = i &+ (mask.trailingZeroBitCount &>> 2)
+                    data._count = startCount &+ 1 &+ escOff
+                    _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: true, appendColon: appendColon)
+                    return
+                }
+                i &+= 16
+            }
+
+            #if _endian(little)
+            if (count &- i) >= 8 {
+                let u64 = rawSrc.loadUnaligned(fromByteOffset: i, as: UInt64.self)
+                let ones: UInt64 = 0x0101_0101_0101_0101
+                let hasCtrl = u64 &- 0x2020_2020_2020_2020
+                let hasQuote = (u64 ^ (ones &* UInt64(UInt8._quote))) &- ones
+                let hasSlash = (u64 ^ (ones &* UInt64(UInt8._slash))) &- ones
+                let hasBackslash = (u64 ^ (ones &* UInt64(UInt8._backslash))) &- ones
+                let bits = (hasCtrl | hasQuote | hasSlash | hasBackslash) & ~u64 & 0x8080_8080_8080_8080
+                dst.storeBytes(of: u64, toByteOffset: i, as: UInt64.self)
+                if _slowPath(bits != 0) {
+                    let escOff = i &+ (bits.trailingZeroBitCount &>> 3)
+                    data._count = startCount &+ 1 &+ escOff
+                    _finishQuotedSlowPath(ptr, count: count, from: escOff, escapeSlash: true, appendColon: appendColon)
+                    return
+                }
+                i &+= 8
+            }
+            #endif
+
+            while i < count {
+                let b = ptr[i]
+                if _slowPath(b < ._space || b == ._quote || b == ._slash || b == ._backslash) {
+                    data._count = startCount &+ 1 &+ i
+                    _finishQuotedSlowPath(ptr, count: count, from: i, escapeSlash: true, appendColon: appendColon)
+                    return
+                }
+                dst.storeBytes(of: b, toByteOffset: i, as: UInt8.self)
+                i &+= 1
+            }
+        }
+
+        if appendColon {
+            Self._storeQuoteColon(at: dst.advanced(by: count))
+            data._count = startCount &+ count &+ 3
+        } else {
+            dst.storeBytes(of: ._quote, toByteOffset: count, as: UInt8.self)
+            data._count = startCount &+ count &+ 2
+        }
+    }
+
+    /// Mask-draining SIMD16 escape emitter invoked from the exact first escaped byte offset.
+    /// Pre-reserves chunked worst-case output capacity (`<= 1024 * 6 + 4`) and drains all escapes
+    /// in each 16-byte vector via a single register cursor with zero inner `reserveCapacity` calls.
+    @usableFromInline
+    @inline(never)
+    @_lifetime(self: copy self)
+    mutating func _finishQuotedSlowPath(
+        _ ptr: UnsafePointer<UInt8>,
+        count: Int,
+        from firstEscape: Int,
+        escapeSlash: Bool,
+        appendColon: Bool
+    ) {
+        let rawSrc = UnsafeRawPointer(ptr)
+        var i = firstEscape
+        let spaces = SIMD16<UInt8>(repeating: ._space)
+        let quotes = SIMD16<UInt8>(repeating: ._quote)
+        let slashes = SIMD16<UInt8>(repeating: ._slash)
+        let backslashes = SIMD16<UInt8>(repeating: ._backslash)
+
+        while i < count {
+            let remaining = count &- i
+            let chunkBytes = remaining <= 1024 ? remaining : 1024
+            let chunkEnd = i &+ chunkBytes
+            // Worst case: 6 bytes per input byte + 2 bytes for closing `"` and optional `:`.
+            data.reserveCapacity(data._count &+ chunkBytes &* 6 &+ 4)
+            let startPtr = data._freePointer
+            var dst = startPtr
+
+            if i == firstEscape {
+                Self._writeEscapedByteUnchecked(ptr[i], to: &dst)
+                i &+= 1
+            }
+
+            while (chunkEnd &- i) >= 16 {
+                let v = rawSrc.loadUnaligned(fromByteOffset: i, as: SIMD16<UInt8>.self)
+                let m: SIMDMask<SIMD16<Int8>>
+                if escapeSlash {
+                    m = (v .< spaces) .| (v .== quotes) .| (v .== slashes) .| (v .== backslashes)
+                } else {
+                    m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
+                }
+                var mask = Self.simd16MaskToNibbleBitmask(m)
+                if _fastPath(mask == 0) {
+                    dst.storeBytes(of: v, as: SIMD16<UInt8>.self)
+                    dst = dst.advanced(by: 16)
+                    i &+= 16
+                    continue
+                }
+                var lane = 0
+                while mask != 0 {
+                    let escLane = mask.trailingZeroBitCount &>> 2
+                    let clean = escLane &- lane
+                    if clean > 0 {
+                        Self._copySmallBytes(dst, from: rawSrc.advanced(by: i &+ lane), count: clean)
+                        dst = dst.advanced(by: clean)
+                    }
+                    Self._writeEscapedByteUnchecked(ptr[i &+ escLane], to: &dst)
+                    lane = escLane &+ 1
+                    mask &= ~(UInt64(0xF) &<< (escLane &<< 2))
+                }
+                let tail = 16 &- lane
+                if tail > 0 {
+                    Self._copySmallBytes(dst, from: rawSrc.advanced(by: i &+ lane), count: tail)
+                    dst = dst.advanced(by: tail)
+                }
+                i &+= 16
+            }
+
+            while i < chunkEnd {
+                let b = ptr[i]
+                if _slowPath(b < ._space || b == ._quote || b == ._backslash || (escapeSlash && b == ._slash)) {
+                    Self._writeEscapedByteUnchecked(b, to: &dst)
+                } else {
+                    dst.storeBytes(of: b, as: UInt8.self)
+                    dst = dst.advanced(by: 1)
+                }
+                i &+= 1
+            }
+
+            if i == count {
+                if appendColon {
+                    Self._storeQuoteColon(at: dst)
+                    dst = dst.advanced(by: 2)
+                } else {
+                    dst.storeBytes(of: ._quote, as: UInt8.self)
+                    dst = dst.advanced(by: 1)
+                }
+            }
+            data._count &+= startPtr.distance(to: dst)
         }
     }
 
     /// Scans `buf` starting at `start` for the first byte requiring JSON escaping.
     /// Returns `buf.count` if no remaining bytes need escaping.
     @usableFromInline
-    @inline(__always)
     internal static func findFirstEscapedByte(
         in base: UnsafePointer<UInt8>,
         count: Int,
@@ -526,125 +898,31 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     ) -> Int {
         var cursor = start
         let rawBase = UnsafeRawPointer(base)
+        let spaces = SIMD16<UInt8>(repeating: ._space)
+        let quotes = SIMD16<UInt8>(repeating: ._quote)
+        let slashes = SIMD16<UInt8>(repeating: ._slash)
+        let backslashes = SIMD16<UInt8>(repeating: ._backslash)
 
-        if !escapeSlash {
-            // Fast path when withoutEscapingSlashes == true: only (< 0x20), '"', '\\' need escaping.
-            let spaces = SIMD16<UInt8>(repeating: ._space)
-            let quotes = SIMD16<UInt8>(repeating: ._quote)
-            let backslashes = SIMD16<UInt8>(repeating: ._backslash)
-
-            // 32-byte unrolled loop for longer strings (AT-URIs, CIDs, URLs, post text)
-            while (count &- cursor) >= 32 {
-                let v0 = rawBase.loadUnaligned(fromByteOffset: cursor, as: SIMD16<UInt8>.self)
-                let v1 = rawBase.loadUnaligned(fromByteOffset: cursor &+ 16, as: SIMD16<UInt8>.self)
-                let m0 = (v0 .< spaces) .| (v0 .== quotes) .| (v0 .== backslashes)
-                let m1 = (v1 .< spaces) .| (v1 .== quotes) .| (v1 .== backslashes)
-                let combined = simd16MaskToNibbleBitmask(m0 .| m1)
-                if combined == 0 {
-                    cursor &+= 32
-                    continue
-                }
-                let mask0 = simd16MaskToNibbleBitmask(m0)
-                if mask0 != 0 {
-                    return cursor &+ (mask0.trailingZeroBitCount &>> 2)
-                }
-                let mask1 = simd16MaskToNibbleBitmask(m1)
-                return cursor &+ 16 &+ (mask1.trailingZeroBitCount &>> 2)
+        while (count &- cursor) >= 16 {
+            let v = rawBase.loadUnaligned(fromByteOffset: cursor, as: SIMD16<UInt8>.self)
+            let m = escapeSlash
+                ? ((v .< spaces) .| (v .== quotes) .| (v .== slashes) .| (v .== backslashes))
+                : ((v .< spaces) .| (v .== quotes) .| (v .== backslashes))
+            let mask = simd16MaskToNibbleBitmask(m)
+            if mask != 0 {
+                return cursor &+ (mask.trailingZeroBitCount &>> 2)
             }
-
-            if (count &- cursor) >= 16 {
-                let v = rawBase.loadUnaligned(fromByteOffset: cursor, as: SIMD16<UInt8>.self)
-                let m = (v .< spaces) .| (v .== quotes) .| (v .== backslashes)
-                let mask = simd16MaskToNibbleBitmask(m)
-                if mask != 0 {
-                    return cursor &+ (mask.trailingZeroBitCount &>> 2)
-                }
-                cursor &+= 16
-            }
-
-            #if _endian(little)
-            if (count &- cursor) >= 8 {
-                let u64 = rawBase.loadUnaligned(fromByteOffset: cursor, as: UInt64.self)
-                let ones: UInt64 = 0x0101_0101_0101_0101
-                let hasCtrl = u64 &- 0x2020_2020_2020_2020
-                let hasQuote = (u64 ^ (ones &* UInt64(UInt8._quote))) &- ones
-                let hasBackslash = (u64 ^ (ones &* UInt64(UInt8._backslash))) &- ones
-                let bits = (hasCtrl | hasQuote | hasBackslash) & ~u64 & 0x8080_8080_8080_8080
-                if bits != 0 {
-                    return cursor &+ (bits.trailingZeroBitCount &>> 3)
-                }
-                cursor &+= 8
-            }
-            #endif
-
-            while cursor < count {
-                let b = base[cursor]
-                if _slowPath(b < ._space || b == ._quote || b == ._backslash) {
-                    return cursor
-                }
-                cursor &+= 1
-            }
-            return count
-        } else {
-            // Also escape forward slash '/'.
-            let spaces = SIMD16<UInt8>(repeating: ._space)
-            let quotes = SIMD16<UInt8>(repeating: ._quote)
-            let slashes = SIMD16<UInt8>(repeating: ._slash)
-            let backslashes = SIMD16<UInt8>(repeating: ._backslash)
-
-            while (count &- cursor) >= 32 {
-                let v0 = rawBase.loadUnaligned(fromByteOffset: cursor, as: SIMD16<UInt8>.self)
-                let v1 = rawBase.loadUnaligned(fromByteOffset: cursor &+ 16, as: SIMD16<UInt8>.self)
-                let m0 = (v0 .< spaces) .| (v0 .== quotes) .| (v0 .== slashes) .| (v0 .== backslashes)
-                let m1 = (v1 .< spaces) .| (v1 .== quotes) .| (v1 .== slashes) .| (v1 .== backslashes)
-                let combined = simd16MaskToNibbleBitmask(m0 .| m1)
-                if combined == 0 {
-                    cursor &+= 32
-                    continue
-                }
-                let mask0 = simd16MaskToNibbleBitmask(m0)
-                if mask0 != 0 {
-                    return cursor &+ (mask0.trailingZeroBitCount &>> 2)
-                }
-                let mask1 = simd16MaskToNibbleBitmask(m1)
-                return cursor &+ 16 &+ (mask1.trailingZeroBitCount &>> 2)
-            }
-
-            if (count &- cursor) >= 16 {
-                let v = rawBase.loadUnaligned(fromByteOffset: cursor, as: SIMD16<UInt8>.self)
-                let m = (v .< spaces) .| (v .== quotes) .| (v .== slashes) .| (v .== backslashes)
-                let mask = simd16MaskToNibbleBitmask(m)
-                if mask != 0 {
-                    return cursor &+ (mask.trailingZeroBitCount &>> 2)
-                }
-                cursor &+= 16
-            }
-
-            #if _endian(little)
-            if (count &- cursor) >= 8 {
-                let u64 = rawBase.loadUnaligned(fromByteOffset: cursor, as: UInt64.self)
-                let ones: UInt64 = 0x0101_0101_0101_0101
-                let hasCtrl = u64 &- 0x2020_2020_2020_2020
-                let hasQuote = (u64 ^ (ones &* UInt64(UInt8._quote))) &- ones
-                let hasSlash = (u64 ^ (ones &* UInt64(UInt8._slash))) &- ones
-                let hasBackslash = (u64 ^ (ones &* UInt64(UInt8._backslash))) &- ones
-                let bits = (hasCtrl | hasQuote | hasSlash | hasBackslash) & ~u64 & 0x8080_8080_8080_8080
-                if bits != 0 {
-                    return cursor &+ (bits.trailingZeroBitCount &>> 3)
-                }
-                cursor &+= 8
-            }
-            #endif
-
-            while cursor < count {
-                let b = base[cursor]
-                if _slowPath(b < ._space || b == ._quote || b == ._slash || b == ._backslash) {
-                    return cursor
-                }
-                cursor &+= 1
-            }
-            return count
+            cursor &+= 16
         }
+
+        while cursor < count {
+            let b = base[cursor]
+            if _slowPath(b < ._space || b == ._quote || b == ._backslash || (escapeSlash && b == ._slash)) {
+                return cursor
+            }
+            cursor &+= 1
+        }
+        return count
     }
 
     @usableFromInline
@@ -652,88 +930,23 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     mutating func serializeQuotedBuffer(_ base: UnsafePointer<UInt8>?, count: Int, checkForEscapes: Bool) {
         if count == 0 || base == nil {
             data.reserveCapacity(data._count &+ 2)
-            data._appendUnchecked(._quote)
-            data._appendUnchecked(._quote)
+            let dst = data._freePointer
+            dst.storeBytes(of: ._quote, toByteOffset: 0, as: UInt8.self)
+            dst.storeBytes(of: ._quote, toByteOffset: 1, as: UInt8.self)
+            data._count &+= 2
             return
         }
         let ptr = base.unsafelyUnwrapped
+        data.reserveCapacity(data._count &+ count &+ 2)
         if !checkForEscapes {
-            data.reserveCapacity(data._count &+ count &+ 2)
-            data._appendUnchecked(._quote)
-            data._appendUnchecked(from: UnsafeRawPointer(ptr), count: count)
-            data._appendUnchecked(._quote)
+            let dst = data._freePointer
+            dst.storeBytes(of: ._quote, as: UInt8.self)
+            Self._copySmallBytes(dst.advanced(by: 1), from: UnsafeRawPointer(ptr), count: count)
+            dst.storeBytes(of: ._quote, toByteOffset: count &+ 1, as: UInt8.self)
+            data._count &+= count &+ 2
             return
         }
-
-        let escapeSlash = !self.withoutEscapingSlashes
-        let firstEscape = Self.findFirstEscapedByte(in: ptr, count: count, from: 0, escapeSlash: escapeSlash)
-        if _fastPath(firstEscape == count) {
-            // Fast path: zero escapes in the entire string — single reserve + quote + memcpy + quote!
-            data.reserveCapacity(data._count &+ count &+ 2)
-            data._appendUnchecked(._quote)
-            data._appendUnchecked(from: UnsafeRawPointer(ptr), count: count)
-            data._appendUnchecked(._quote)
-            return
-        }
-
-        serializeQuotedBufferSlowPath(ptr, count: count, firstEscape: firstEscape, escapeSlash: escapeSlash)
-    }
-
-    @inlinable
-    @inline(__always)
-    @_lifetime(self: copy self)
-    mutating func writeEscapedByteInline(_ byte: UInt8) {
-        switch byte {
-        case ._quote, ._backslash, ._slash:
-            data.reserveCapacity(data._count &+ 2)
-            data._appendUnchecked(._backslash)
-            data._appendUnchecked(byte)
-        case 0x0A:
-            data.reserveCapacity(data._count &+ 2)
-            data._appendUnchecked(._backslash)
-            data._appendUnchecked(UInt8(ascii: "n"))
-        case 0x0D:
-            data.reserveCapacity(data._count &+ 2)
-            data._appendUnchecked(._backslash)
-            data._appendUnchecked(UInt8(ascii: "r"))
-        case 0x09:
-            data.reserveCapacity(data._count &+ 2)
-            data._appendUnchecked(._backslash)
-            data._appendUnchecked(UInt8(ascii: "t"))
-        default:
-            writeEscapedByte(byte)
-        }
-    }
-
-    @usableFromInline
-    @inline(never)
-    @_lifetime(self: copy self)
-    mutating func serializeQuotedBufferSlowPath(
-        _ ptr: UnsafePointer<UInt8>,
-        count: Int,
-        firstEscape: Int,
-        escapeSlash: Bool
-    ) {
-        data.reserveCapacity(data._count &+ count &+ 16)
-        data._appendUnchecked(._quote)
-        if firstEscape > 0 {
-            data._appendUnchecked(from: UnsafeRawPointer(ptr), count: firstEscape)
-        }
-        writeEscapedByteInline(ptr[firstEscape])
-        var mark = firstEscape &+ 1
-        while mark < count {
-            let nextEscape = Self.findFirstEscapedByte(in: ptr, count: count, from: mark, escapeSlash: escapeSlash)
-            let chunkLen = nextEscape &- mark
-            if chunkLen > 0 {
-                write(pointer: ptr.advanced(by: mark), count: chunkLen)
-            }
-            if nextEscape == count {
-                break
-            }
-            writeEscapedByteInline(ptr[nextEscape])
-            mark = nextEscape &+ 1
-        }
-        write(ascii: ._quote)
+        _writeQuotedBytesReserved(ptr, count: count, escapeSlash: !self.withoutEscapingSlashes, appendColon: false)
     }
     
     @usableFromInline
@@ -802,15 +1015,42 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     @inline(__always)
     @_lifetime(self: copy self)
     mutating func _writeCompactKeyUnchecked(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool) {
+        var dst = data._freePointer
+        let start = dst
         if !first {
-            data._appendUnchecked(._comma)
+            dst.storeBytes(of: ._comma, as: UInt8.self)
+            dst = dst.advanced(by: 1)
         }
-        data._appendUnchecked(._quote)
+        dst.storeBytes(of: ._quote, as: UInt8.self)
+        dst = dst.advanced(by: 1)
         if let base, count > 0 {
-            data._appendUnchecked(from: UnsafeRawPointer(base), count: count)
+            Self._copySmallBytes(dst, from: UnsafeRawPointer(base), count: count)
+            dst = dst.advanced(by: count)
         }
-        data._appendUnchecked(._quote)
-        data._appendUnchecked(._colon)
+        Self._storeQuoteColon(at: dst)
+        data._count &+= start.distance(to: dst) &+ 2
+    }
+
+    @usableFromInline
+    @inline(never)
+    @_lifetime(self: copy self)
+    mutating func _writeObjectKeySlowPath(_ base: UnsafePointer<UInt8>?, count: Int, first: Bool, checkForEscapes: Bool) {
+        if _fastPath(!pretty) {
+            let extra = first ? 3 : 4
+            data.reserveCapacity(data._count &+ count &+ extra)
+            if count == 0 || base == nil {
+                _writeCompactKeyUnchecked(nil, count: 0, first: first)
+                return
+            }
+            if !first {
+                data._appendUnchecked(._comma)
+            }
+            _writeQuotedBytesReserved(base.unsafelyUnwrapped, count: count, escapeSlash: !withoutEscapingSlashes, appendColon: true)
+            return
+        }
+        prepareForObjectKey(first: first)
+        serializeQuotedBuffer(base, count: count, checkForEscapes: checkForEscapes)
+        prepareForObjectValue()
     }
 
     /// Fused key emitter operating on raw UTF-8 key bytes (avoids redundant `UTF8Span` unwraps).
@@ -824,9 +1064,7 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
             _writeCompactKeyUnchecked(base, count: count, first: first)
             return
         }
-        prepareForObjectKey(first: first)
-        serializeQuotedBuffer(base, count: count, checkForEscapes: checkForEscapes)
-        prepareForObjectValue()
+        _writeObjectKeySlowPath(base, count: count, first: first, checkForEscapes: checkForEscapes)
     }
 
     /// Fused key emitter for compact JSON objects: writes optional `,`, `"`, key bytes, `"`, `:`
@@ -847,8 +1085,8 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
 
     /// Direct `StaticString` key emitter avoiding `UTF8Span` construction when `hasPointerRepresentation`.
-    @inlinable
-    @inline(__always)
+    @usableFromInline
+    @inline(never)
     @_lifetime(self: copy self)
     mutating func writeObjectKey(_ key: StaticString, first: Bool, checkForEscapes: Bool) {
         if _fastPath(key.hasPointerRepresentation) {
@@ -887,12 +1125,13 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
             let extra = first ? 3 : 4
             data.reserveCapacity(data._count &+ keyLen &+ extra &+ 5)
             _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
+            let dst = data._freePointer
             if value {
-                let lit: StaticString = "true"
-                data._appendUnchecked(from: UnsafeRawPointer(lit.utf8Start), count: 4)
+                Self._storeTrue(at: dst)
+                data._count &+= 4
             } else {
-                let lit: StaticString = "false"
-                data._appendUnchecked(from: UnsafeRawPointer(lit.utf8Start), count: 5)
+                Self._storeFalse(at: dst)
+                data._count &+= 5
             }
             return
         }
@@ -978,27 +1217,21 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
             let extra = first ? 3 : 4
             let done: Void? = value.utf8.withContiguousStorageIfAvailable { buf in
                 let valLen = buf.count
-                if valLen == 0 || buf.baseAddress == nil {
-                    self.data.reserveCapacity(self.data._count &+ keyLen &+ extra &+ 2)
-                    self._writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
-                    self.data._appendUnchecked(._quote)
-                    self.data._appendUnchecked(._quote)
-                    return
-                }
-                let ptr = buf.baseAddress.unsafelyUnwrapped
-                let escapeSlash = !self.withoutEscapingSlashes
-                let firstEscape = Self.findFirstEscapedByte(in: ptr, count: valLen, from: 0, escapeSlash: escapeSlash)
-                if _fastPath(firstEscape == valLen) {
-                    self.data.reserveCapacity(self.data._count &+ keyLen &+ extra &+ valLen &+ 2)
-                    self._writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
-                    self.data._appendUnchecked(._quote)
-                    self.data._appendUnchecked(from: UnsafeRawPointer(ptr), count: valLen)
-                    self.data._appendUnchecked(._quote)
-                    return
-                }
-                self.data.reserveCapacity(self.data._count &+ keyLen &+ extra)
+                self.data.reserveCapacity(self.data._count &+ keyLen &+ extra &+ valLen &+ 2)
                 self._writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
-                self.serializeQuotedBufferSlowPath(ptr, count: valLen, firstEscape: firstEscape, escapeSlash: escapeSlash)
+                if valLen == 0 || buf.baseAddress == nil {
+                    let dst = self.data._freePointer
+                    dst.storeBytes(of: ._quote, toByteOffset: 0, as: UInt8.self)
+                    dst.storeBytes(of: ._quote, toByteOffset: 1, as: UInt8.self)
+                    self.data._count &+= 2
+                    return
+                }
+                self._writeQuotedBytesReserved(
+                    buf.baseAddress.unsafelyUnwrapped,
+                    count: valLen,
+                    escapeSlash: !self.withoutEscapingSlashes,
+                    appendColon: false
+                )
             }
             if done != nil { return }
         }
@@ -1044,8 +1277,8 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
             let extra = first ? 3 : 4
             data.reserveCapacity(data._count &+ keyLen &+ extra &+ 4)
             _writeCompactKeyUnchecked(key.utf8Start, count: keyLen, first: first)
-            let lit: StaticString = "null"
-            data._appendUnchecked(from: UnsafeRawPointer(lit.utf8Start), count: 4)
+            Self._storeNull(at: data._freePointer)
+            data._count &+= 4
             return
         }
         writeObjectKey(key, first: first, checkForEscapes: checkForEscapes)
@@ -1164,6 +1397,8 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
     }
     
     @usableFromInline
+    @inline(never)
+    @_optimize(size)
     @_lifetime(self: copy self)
     mutating func writeIndent() {
         switch indent {
