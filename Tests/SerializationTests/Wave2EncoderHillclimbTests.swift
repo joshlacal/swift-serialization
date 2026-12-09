@@ -826,6 +826,104 @@ struct Wave2EncoderHillclimbTests {
             Issue.record("Expected depth-512 InlineArray to throw CodingError.Encoding")
         }
     }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Wave 4E: CodingError _ErrorUTF8Builder exact formatting parity & Common StaticStringEncodingField escape keys")
+    func codingErrorBuilderAndCommonStaticKeyParity() throws {
+        // 1. typeMismatch
+        let tm = CodingError.typeMismatch(expectedTypeDescription: "Int", actualValueDescription: "String")
+        #expect(tm.userDebugDescription == "Expected to decode Int but found String instead")
+        #expect(tm.debugDescription == "DecodingError: Type mismatch: expected Int, found String, (Expected to decode Int but found String instead)")
+
+        // 2. keyNotFound across all CodingPath.Component kinds
+        let knStr = CodingError.keyNotFound(.stringKey("user_id"))
+        #expect(knStr.userDebugDescription == #"No value associated with key "user_id"."#)
+        let knInt = CodingError.keyNotFound(.integerKey(-42))
+        #expect(knInt.userDebugDescription == #"No value associated with key "-42"."#)
+        let knIdx = CodingError.keyNotFound(.index(7))
+        #expect(knIdx.userDebugDescription == #"No value associated with key "Index 7"."#)
+
+        // 3. _throwMissingRequiredField: single literal, NUL-delimited table, embedded NUL, single-scalar StaticString
+        let errSolo = #expect(throws: CodingError.Decoding.self) {
+            try CodingError._throwMissingRequiredField("solo")
+        }
+        #expect(errSolo?.userDebugDescription == "Missing required field 'solo'")
+
+        let errTable = #expect(throws: CodingError.Decoding.self) {
+            try CodingError._throwMissingRequiredField(missingBit: 1, nulSeparatedNames: "first\0second\0third")
+        }
+        #expect(errTable?.userDebugDescription == "Missing required field 'second'")
+
+        let errNul = #expect(throws: CodingError.Decoding.self) {
+            try CodingError._throwMissingRequiredField("a\0b")
+        }
+        #expect(errNul?.userDebugDescription == "Missing required field 'a\0b'")
+
+        let errScalar = #expect(throws: CodingError.Decoding.self) {
+            try CodingError._throwMissingRequiredField("é")
+        }
+        #expect(errScalar?.userDebugDescription == "Missing required field 'é'")
+
+        // 4. SourceLocation.debugDescription combinations (including negative & Int.max)
+        typealias Loc = CodingError._Decoding.SourceLocation
+        #expect(Loc().debugDescription == "")
+        #expect(Loc(line: 1).debugDescription == "Line: 1")
+        #expect(Loc(column: 5).debugDescription == "Column: 5")
+        #expect(Loc(byteOffset: 99).debugDescription == "Offset: 99")
+        #expect(Loc(line: 12, column: 34, byteOffset: 567).debugDescription == "Line: 12 Column: 34 Offset: 567")
+        #expect(Loc(line: -1, column: 0, byteOffset: Int.max).debugDescription == "Line: -1 Column: 0 Offset: \(Int.max)")
+
+        // 5. Full CodingError._Decoding & _Encoding debugDescription with nested CodingPath, location, underlying
+        let path = CodingPath([.index(0), .stringKey("items"), .integerKey(3), .index(2), .stringKey("name")])
+        let fullDec = CodingError.dataCorrupted(
+            at: path,
+            debugDescription: "bad value",
+            underlyingError: .init(description: "root cause"),
+            sourceLocation: Loc(line: 3, column: 9, byteOffset: 41)
+        )
+        #expect(
+            fullDec.debugDescription
+                == "DecodingError: Data corrupted, at path: [0].items.3[2].name, (bad value), at Line: 3 Column: 9 Offset: 41, underlying: root cause"
+        )
+
+        let fullEnc = CodingError.invalidEncodedValue(
+            valueDescription: "NaN",
+            at: CodingPath([.stringKey("metrics"), .index(1)]),
+            debugDescription: "non-finite",
+            underlyingError: .init(description: "ieee754")
+        )
+        #expect(
+            fullEnc.debugDescription
+                == "EncodingError: Invalid value: NaN, at path: metrics[1], (non-finite), underlying: ieee754"
+        )
+
+        // 6. CommonStructEncoder StaticStringEncodingField fast path with keys needing JSON escaping (compact & pretty)
+        let escVal = CommonEscapedKeyFixture(quoted: "v1", slash: 2, newline: true, singleChar: 3.5)
+        let compact = try encodeCommonJSON(escVal)
+        #expect(compact == #"{"a\"b":"v1","c\\d":2,"e\nf":true,"é":3.5}"#)
+        let decoded = try NewJSONDecoder().decode(CommonEscapedKeyFixture.self, from: Data(compact.utf8))
+        #expect(decoded == escVal)
+
+        var prettyOpts = NewJSONEncoder.Options()
+        prettyOpts.pretty = true
+        let pretty = try encodeCommonJSON(escVal, options: prettyOpts)
+        #expect(try NewJSONDecoder().decode(CommonEscapedKeyFixture.self, from: Data(pretty.utf8)) == escVal)
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private func encodeCommonJSON<T: CommonEncodable>(_ value: T, options: NewJSONEncoder.Options = .init()) throws(CodingError.Encoding) -> String {
+    let data = try NewJSONEncoder(options: options).encode(value)
+    return String(decoding: data, as: UTF8.self)
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@CommonCodable
+private struct CommonEscapedKeyFixture: Equatable {
+    @CodingKey("a\"b") let quoted: String
+    @CodingKey("c\\d") let slash: Int
+    @CodingKey("e\nf") let newline: Bool
+    @CodingKey("é") let singleChar: Double
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)

@@ -991,6 +991,114 @@ struct Wave2MacroHillclimbTests {
             }
         }
     }
+
+    // MARK: - Wave 4E: Raw-Byte Key Scanner, _decodeStructCold, and _decodeEachFieldCompact
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Wave 4E: _JSONRawKeyDecodingField raw-byte key scanner (short/long/empty/non-ASCII/escaped/malformed), _decodeStructCold, and _decodeEachFieldCompact")
+    func wave4ERawKeyAndColdStateEdgeCases() throws {
+        let sample = Wave4ERawKeyFixture(
+            empty: "e",
+            oneByte: 1,
+            len15: "fifteen",
+            len16: 16,
+            len28: "twenty-eight-byte-key-value",
+            utf8Key: true,
+            escapedKey: 99
+        )
+        let compact = try encodeJSONString(sample)
+        #expect(try decodeJSON(Wave4ERawKeyFixture.self, from: compact) == sample)
+        #expect(try decodeViaPrimitive(Wave4ERawKeyFixture.self, from: compact) == sample)
+
+        // Reverse order + unicode escapes for ASCII & non-ASCII keys + spaces around ':' + unknown long/non-ASCII keys
+        let reversedAndEscaped = """
+        {
+          "unknown_very_long_key_over_16_bytes": [1, 2, 3],
+          "a\\"b" : 99,
+          "caf\\u00e9" : true,
+          "this_key_is_twenty_eight_byt" : "twenty-eight-byte-key-value",
+          "sixteen_byte_key" : 16,
+          "fifteen_byte_ky" : "fifteen",
+          "\\u0061" : 1,
+          "" : "e",
+          "日本語_unknown": {"nested": true}
+        }
+        """
+        #expect(try decodeJSON(Wave4ERawKeyFixture.self, from: reversedAndEscaped) == sample)
+        #expect(try decodeViaPrimitive(Wave4ERawKeyFixture.self, from: reversedAndEscaped) == sample)
+
+        // Raw-bytes scanner must reject unescaped control chars in keys, missing colons, and EOF inside keys
+        let malformedKeys: [[UInt8]] = [
+            Array(#"{"a"#.utf8) + [0x01] + Array(#"":"x"}"#.utf8),
+            Array(#"{"sixteen_byte_key"#.utf8) + [0x1F] + Array(#"":16}"#.utf8),
+            Array(#"{"a" 1}"#.utf8),
+            Array(#"{"sixteen_byte_key" 16}"#.utf8),
+            Array(#"{"unterminated"#.utf8),
+            // Invalid UTF-8 in key (> 0x80)
+            Array(#"{"#.utf8) + [0x22, 0xFF, 0xFE, 0x22] + Array(#":1}"#.utf8),
+        ]
+        for bytes in malformedKeys {
+            #expect(throws: CodingError.Decoding.self) {
+                _ = try NewJSONDecoder().decode(Wave4ERawKeyFixture.self, from: Data(bytes))
+            }
+        }
+
+        // Cold generic _decodeStructCold error reporting on missing required field
+        let missingCold = #"{"": "e", "a": 1}"#
+        let errCold = #expect(throws: CodingError.Decoding.self) {
+            _ = try decodeViaPrimitive(Wave4ERawKeyFixture.self, from: missingCold)
+        }
+        #expect(errCold?.userDebugDescription == "Missing required field 'fifteen_byte_ky'")
+
+        // Enum associated-value _decodeEachFieldCompact: single-format & dual-format, valid, missing, unknown key
+        let e1 = Wave4EAssocEnum.pair(first: "hi", second: 42)
+        let e1JSON = try encodeJSONString(e1)
+        #expect(try decodeJSON(Wave4EAssocEnum.self, from: e1JSON) == e1)
+        #expect(try decodeViaPrimitive(Wave4EAssocEnum.self, from: e1JSON) == e1)
+        #expect(try decodeJSON(Wave4EAssocEnum.self, from: #"{"pair":{"second":42,"first":"hi"}}"#) == e1)
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try decodeJSON(Wave4EAssocEnum.self, from: #"{"pair":{"first":"hi"}}"#)
+        }
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try decodeJSON(Wave4EAssocEnum.self, from: #"{"pair":{"first":"hi","second":42,"bogus":1}}"#)
+        }
+
+        let d1 = Wave4EDualAssocEnum.tagged(label: "dual", count: 7)
+        let d1JSON = try encodeJSONString(d1)
+        #expect(try decodeJSON(Wave4EDualAssocEnum.self, from: d1JSON) == d1)
+        #expect(try decodeCommon(Wave4EDualAssocEnum.self, from: d1JSON) == d1)
+        #expect(try decodeViaPrimitive(Wave4EDualAssocEnum.self, from: d1JSON) == d1)
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try decodeJSON(Wave4EDualAssocEnum.self, from: #"{"tagged":{"label":"dual","extra":1}}"#)
+        }
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONCodable
+private struct Wave4ERawKeyFixture: Equatable {
+    @CodingKey("") let empty: String
+    @CodingKey("a") let oneByte: Int
+    @CodingKey("fifteen_byte_ky") let len15: String
+    @CodingKey("sixteen_byte_key") let len16: Int
+    @CodingKey("this_key_is_twenty_eight_byt") let len28: String
+    @CodingKey("café") let utf8Key: Bool
+    @CodingKey("a\"b") let escapedKey: Int
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONCodable
+private enum Wave4EAssocEnum: Equatable {
+    case empty
+    case pair(first: String, second: Int)
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@CommonCodable
+@JSONCodable
+private enum Wave4EDualAssocEnum: Equatable {
+    case none
+    case tagged(label: String, count: Int)
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)

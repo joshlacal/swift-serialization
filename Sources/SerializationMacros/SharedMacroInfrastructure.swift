@@ -156,12 +156,16 @@ extension CodableExpansion {
         forExpansionType expansionType: CodableExpansionType,
         allKeysJSONSafe: Bool
     ) -> String {
-        if isJSONFormat && !allKeysJSONSafe {
-            switch expansionType {
-            case .encodingOnly: return "StaticStringEncodingField"
-            case .decodingOnly: return "StaticStringDecodingField, RawByteEquivalenceDecodingField"
-            case .both: return "StaticStringCodingField, RawByteEquivalenceDecodingField"
+        if isJSONFormat {
+            if !allKeysJSONSafe {
+                switch expansionType {
+                case .encodingOnly: return "StaticStringEncodingField"
+                case .decodingOnly: return "StaticStringDecodingField, RawByteEquivalenceDecodingField, _JSONRawKeyDecodingField"
+                case .both: return "StaticStringCodingField, RawByteEquivalenceDecodingField, _JSONRawKeyDecodingField"
+                }
             }
+            let base = fieldTypeProtocolName(forExpansionType: expansionType)
+            return expansionType.requiresCodingFieldLookup ? "\(base), _JSONRawKeyDecodingField" : base
         }
         return fieldTypeProtocolName(forExpansionType: expansionType)
     }
@@ -586,9 +590,178 @@ private func deduplicatedKeyEntries(_ entries: [KeyDispatchEntry]) -> [KeyDispat
 }
 
 /// Generates direct, closure-free little-endian length-bucketed packed-integer dispatch
-/// statements operating on `key: UTF8Span`. Returns directly on match, or falls through to
-/// `onMissStatement` (either `return .unknown`, `return nil`, or `try CodingError._throwUnknownKey(key)`).
+/// statements. When `rawBaseAndCount` is `true`, operates directly on `(_base: UnsafePointer<UInt8>, _count: Int)`
+/// with zero `UTF8Span` or `DecodingFieldUTF8SpanRawByteEquivalanceComparator` overhead; otherwise
+/// extracts `_buf` from `key: UTF8Span`. Returns directly on match, or falls through to `onMissStatement`.
 private func generatePackedKeyLookupBody(
+    entries: [KeyDispatchEntry],
+    onMissStatement: String,
+    rawBaseAndCount: Bool = false
+) -> String {
+    let unique = deduplicatedKeyEntries(entries)
+    var byLength: [Int: [KeyDispatchEntry]] = [:]
+    for entry in unique {
+        byLength[entry.key.utf8.count, default: []].append(entry)
+    }
+    let lengths = byLength.keys.sorted()
+    let emptyEntry = byLength[0]?.first
+    let nonEmptyLengths = lengths.filter { $0 > 0 }
+
+    var lines: [String] = []
+    if !rawBaseAndCount {
+        lines.append("let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)")
+        lines.append("let _buf = _cmp.buffer")
+    }
+    let countExpr = rawBaseAndCount ? "_count" : "_buf.count"
+    if let emptyEntry {
+        lines.append("if \(countExpr) == 0 { return .\(emptyEntry.caseName) }")
+    }
+    if nonEmptyLengths.isEmpty {
+        lines.append(onMissStatement)
+        return lines.joined(separator: "\n")
+    }
+
+    let pad = rawBaseAndCount ? "" : "    "
+    if !rawBaseAndCount {
+        lines.append("if let _base = _buf.baseAddress {")
+    }
+    lines.append("\(pad)switch \(countExpr) {")
+
+    for length in nonEmptyLengths {
+        let bucket = byLength[length]!
+        lines.append("\(pad)case \(length):")
+        switch length {
+        case 1:
+            if bucket.count == 1 {
+                let b0 = Array(bucket[0].key.utf8)[0]
+                lines.append("\(pad)    if _base[0] == \(hexUInt8(b0)) { return .\(bucket[0].caseName) }")
+            } else {
+                lines.append("\(pad)    switch _base[0] {")
+                for e in bucket {
+                    let b0 = Array(e.key.utf8)[0]
+                    lines.append("\(pad)    case \(hexUInt8(b0)): return .\(e.caseName)")
+                }
+                lines.append("\(pad)    default: break")
+                lines.append("\(pad)    }")
+            }
+        case 2:
+            if bucket.count == 1 {
+                let k = packLE16(Array(bucket[0].key.utf8)[0..<2])
+                lines.append("\(pad)    if _NewCodableMacroSupport.loadU16(_base) == \(hexUInt16(k)) { return .\(bucket[0].caseName) }")
+            } else {
+                lines.append("\(pad)    switch _NewCodableMacroSupport.loadU16(_base) {")
+                for e in bucket {
+                    let k = packLE16(Array(e.key.utf8)[0..<2])
+                    lines.append("\(pad)    case \(hexUInt16(k)): return .\(e.caseName)")
+                }
+                lines.append("\(pad)    default: break")
+                lines.append("\(pad)    }")
+            }
+        case 3:
+            if bucket.count == 1 {
+                let k = packLE24(Array(bucket[0].key.utf8)[0..<3])
+                lines.append("\(pad)    if _NewCodableMacroSupport.loadU24(_base) == \(hexUInt32(k)) { return .\(bucket[0].caseName) }")
+            } else {
+                lines.append("\(pad)    switch _NewCodableMacroSupport.loadU24(_base) {")
+                for e in bucket {
+                    let k = packLE24(Array(e.key.utf8)[0..<3])
+                    lines.append("\(pad)    case \(hexUInt32(k)): return .\(e.caseName)")
+                }
+                lines.append("\(pad)    default: break")
+                lines.append("\(pad)    }")
+            }
+        case 4:
+            if bucket.count == 1 {
+                let k = packLE32(Array(bucket[0].key.utf8)[0..<4])
+                lines.append("\(pad)    if _NewCodableMacroSupport.loadU32(_base) == \(hexUInt32(k)) { return .\(bucket[0].caseName) }")
+            } else {
+                lines.append("\(pad)    switch _NewCodableMacroSupport.loadU32(_base) {")
+                for e in bucket {
+                    let k = packLE32(Array(e.key.utf8)[0..<4])
+                    lines.append("\(pad)    case \(hexUInt32(k)): return .\(e.caseName)")
+                }
+                lines.append("\(pad)    default: break")
+                lines.append("\(pad)    }")
+            }
+        case 5...7:
+            if bucket.count == 1 {
+                let k = packLE5to7(Array(bucket[0].key.utf8))
+                lines.append("\(pad)    if _NewCodableMacroSupport.loadPacked5to7(_base, count: \(length)) == \(hexUInt64(k)) { return .\(bucket[0].caseName) }")
+            } else {
+                lines.append("\(pad)    switch _NewCodableMacroSupport.loadPacked5to7(_base, count: \(length)) {")
+                for e in bucket {
+                    let k = packLE5to7(Array(e.key.utf8))
+                    lines.append("\(pad)    case \(hexUInt64(k)): return .\(e.caseName)")
+                }
+                lines.append("\(pad)    default: break")
+                lines.append("\(pad)    }")
+            }
+        case 8:
+            if bucket.count == 1 {
+                let k = packLE64(Array(bucket[0].key.utf8)[0..<8])
+                lines.append("\(pad)    if _NewCodableMacroSupport.loadU64(_base) == \(hexUInt64(k)) { return .\(bucket[0].caseName) }")
+            } else {
+                lines.append("\(pad)    switch _NewCodableMacroSupport.loadU64(_base) {")
+                for e in bucket {
+                    let k = packLE64(Array(e.key.utf8)[0..<8])
+                    lines.append("\(pad)    case \(hexUInt64(k)): return .\(e.caseName)")
+                }
+                lines.append("\(pad)    default: break")
+                lines.append("\(pad)    }")
+            }
+        case 9...16:
+            let tailOffset = length - 8
+            if bucket.count == 1 {
+                let bytes = Array(bucket[0].key.utf8)
+                let k0 = packLE64(bytes[0..<8])
+                let k1 = packLE64(bytes[tailOffset..<length])
+                lines.append("\(pad)    if ((_NewCodableMacroSupport.loadU64(_base) ^ \(hexUInt64(k0))) | (_NewCodableMacroSupport.loadU64(_base, offset: \(tailOffset)) ^ \(hexUInt64(k1)))) == 0 { return .\(bucket[0].caseName) }")
+            } else {
+                var w0Order: [UInt64] = []
+                var byW0: [UInt64: [(k1: UInt64, caseName: String)]] = [:]
+                for e in bucket {
+                    let bytes = Array(e.key.utf8)
+                    let k0 = packLE64(bytes[0..<8])
+                    let k1 = packLE64(bytes[tailOffset..<length])
+                    if byW0[k0] == nil { w0Order.append(k0) }
+                    byW0[k0, default: []].append((k1, e.caseName))
+                }
+                lines.append("\(pad)    switch _NewCodableMacroSupport.loadU64(_base) {")
+                for k0 in w0Order {
+                    let group = byW0[k0]!
+                    lines.append("\(pad)    case \(hexUInt64(k0)):")
+                    if group.count == 1 {
+                        lines.append("\(pad)        if _NewCodableMacroSupport.loadU64(_base, offset: \(tailOffset)) == \(hexUInt64(group[0].k1)) { return .\(group[0].caseName) }")
+                    } else {
+                        lines.append("\(pad)        switch _NewCodableMacroSupport.loadU64(_base, offset: \(tailOffset)) {")
+                        for item in group {
+                            lines.append("\(pad)        case \(hexUInt64(item.k1)): return .\(item.caseName)")
+                        }
+                        lines.append("\(pad)        default: break")
+                        lines.append("\(pad)        }")
+                    }
+                }
+                lines.append("\(pad)    default: break")
+                lines.append("\(pad)    }")
+            }
+        default:
+            for e in bucket {
+                lines.append("\(pad)    if _NewCodableMacroSupport.rawBytesEqual(_base, \(swiftStringLiteral(e.key)), count: \(length)) { return .\(e.caseName) }")
+            }
+        }
+    }
+
+    lines.append("\(pad)default: break")
+    lines.append("\(pad)}")
+    if !rawBaseAndCount {
+        lines.append("}")
+    }
+    lines.append(onMissStatement)
+    return lines.joined(separator: "\n")
+}
+
+/// Generates big-endian raw-byte fallback lookup statements on `(_base, _count)`.
+private func generateRawBytesFallbackBody(
     entries: [KeyDispatchEntry],
     onMissStatement: String
 ) -> String {
@@ -602,146 +775,20 @@ private func generatePackedKeyLookupBody(
     let nonEmptyLengths = lengths.filter { $0 > 0 }
 
     var lines: [String] = []
-    lines.append("let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)")
-    lines.append("let _buf = _cmp.buffer")
     if let emptyEntry {
-        lines.append("if _buf.count == 0 { return .\(emptyEntry.caseName) }")
+        lines.append("if _count == 0 { return .\(emptyEntry.caseName) }")
     }
-    if nonEmptyLengths.isEmpty {
-        lines.append(onMissStatement)
-        return lines.joined(separator: "\n")
-    }
-
-    lines.append("if let _base = _buf.baseAddress {")
-    lines.append("    switch _buf.count {")
-
-    for length in nonEmptyLengths {
-        let bucket = byLength[length]!
-        lines.append("    case \(length):")
-        switch length {
-        case 1:
-            if bucket.count == 1 {
-                let b0 = Array(bucket[0].key.utf8)[0]
-                lines.append("        if _base[0] == \(hexUInt8(b0)) { return .\(bucket[0].caseName) }")
-            } else {
-                lines.append("        switch _base[0] {")
-                for e in bucket {
-                    let b0 = Array(e.key.utf8)[0]
-                    lines.append("        case \(hexUInt8(b0)): return .\(e.caseName)")
-                }
-                lines.append("        default: break")
-                lines.append("        }")
-            }
-        case 2:
-            if bucket.count == 1 {
-                let k = packLE16(Array(bucket[0].key.utf8)[0..<2])
-                lines.append("        if _NewCodableMacroSupport.loadU16(_base) == \(hexUInt16(k)) { return .\(bucket[0].caseName) }")
-            } else {
-                lines.append("        switch _NewCodableMacroSupport.loadU16(_base) {")
-                for e in bucket {
-                    let k = packLE16(Array(e.key.utf8)[0..<2])
-                    lines.append("        case \(hexUInt16(k)): return .\(e.caseName)")
-                }
-                lines.append("        default: break")
-                lines.append("        }")
-            }
-        case 3:
-            if bucket.count == 1 {
-                let k = packLE24(Array(bucket[0].key.utf8)[0..<3])
-                lines.append("        if _NewCodableMacroSupport.loadU24(_base) == \(hexUInt32(k)) { return .\(bucket[0].caseName) }")
-            } else {
-                lines.append("        switch _NewCodableMacroSupport.loadU24(_base) {")
-                for e in bucket {
-                    let k = packLE24(Array(e.key.utf8)[0..<3])
-                    lines.append("        case \(hexUInt32(k)): return .\(e.caseName)")
-                }
-                lines.append("        default: break")
-                lines.append("        }")
-            }
-        case 4:
-            if bucket.count == 1 {
-                let k = packLE32(Array(bucket[0].key.utf8)[0..<4])
-                lines.append("        if _NewCodableMacroSupport.loadU32(_base) == \(hexUInt32(k)) { return .\(bucket[0].caseName) }")
-            } else {
-                lines.append("        switch _NewCodableMacroSupport.loadU32(_base) {")
-                for e in bucket {
-                    let k = packLE32(Array(e.key.utf8)[0..<4])
-                    lines.append("        case \(hexUInt32(k)): return .\(e.caseName)")
-                }
-                lines.append("        default: break")
-                lines.append("        }")
-            }
-        case 5...7:
-            if bucket.count == 1 {
-                let k = packLE5to7(Array(bucket[0].key.utf8))
-                lines.append("        if _NewCodableMacroSupport.loadPacked5to7(_base, count: \(length)) == \(hexUInt64(k)) { return .\(bucket[0].caseName) }")
-            } else {
-                lines.append("        switch _NewCodableMacroSupport.loadPacked5to7(_base, count: \(length)) {")
-                for e in bucket {
-                    let k = packLE5to7(Array(e.key.utf8))
-                    lines.append("        case \(hexUInt64(k)): return .\(e.caseName)")
-                }
-                lines.append("        default: break")
-                lines.append("        }")
-            }
-        case 8:
-            if bucket.count == 1 {
-                let k = packLE64(Array(bucket[0].key.utf8)[0..<8])
-                lines.append("        if _NewCodableMacroSupport.loadU64(_base) == \(hexUInt64(k)) { return .\(bucket[0].caseName) }")
-            } else {
-                lines.append("        switch _NewCodableMacroSupport.loadU64(_base) {")
-                for e in bucket {
-                    let k = packLE64(Array(e.key.utf8)[0..<8])
-                    lines.append("        case \(hexUInt64(k)): return .\(e.caseName)")
-                }
-                lines.append("        default: break")
-                lines.append("        }")
-            }
-        case 9...16:
-            let tailOffset = length - 8
-            if bucket.count == 1 {
-                let bytes = Array(bucket[0].key.utf8)
-                let k0 = packLE64(bytes[0..<8])
-                let k1 = packLE64(bytes[tailOffset..<length])
-                lines.append("        if ((_NewCodableMacroSupport.loadU64(_base) ^ \(hexUInt64(k0))) | (_NewCodableMacroSupport.loadU64(_base, offset: \(tailOffset)) ^ \(hexUInt64(k1)))) == 0 { return .\(bucket[0].caseName) }")
-            } else {
-                var w0Order: [UInt64] = []
-                var byW0: [UInt64: [(k1: UInt64, caseName: String)]] = [:]
-                for e in bucket {
-                    let bytes = Array(e.key.utf8)
-                    let k0 = packLE64(bytes[0..<8])
-                    let k1 = packLE64(bytes[tailOffset..<length])
-                    if byW0[k0] == nil { w0Order.append(k0) }
-                    byW0[k0, default: []].append((k1, e.caseName))
-                }
-                lines.append("        switch _NewCodableMacroSupport.loadU64(_base) {")
-                for k0 in w0Order {
-                    let group = byW0[k0]!
-                    lines.append("        case \(hexUInt64(k0)):")
-                    if group.count == 1 {
-                        lines.append("            if _NewCodableMacroSupport.loadU64(_base, offset: \(tailOffset)) == \(hexUInt64(group[0].k1)) { return .\(group[0].caseName) }")
-                    } else {
-                        lines.append("            switch _NewCodableMacroSupport.loadU64(_base, offset: \(tailOffset)) {")
-                        for item in group {
-                            lines.append("            case \(hexUInt64(item.k1)): return .\(item.caseName)")
-                        }
-                        lines.append("            default: break")
-                        lines.append("            }")
-                    }
-                }
-                lines.append("        default: break")
-                lines.append("        }")
-            }
-        default:
-            for e in bucket {
-                lines.append("        if _NewCodableMacroSupport.rawBytesEqual(_base, \(swiftStringLiteral(e.key)), count: \(length)) { return .\(e.caseName) }")
+    if !nonEmptyLengths.isEmpty {
+        lines.append("switch _count {")
+        for length in nonEmptyLengths {
+            lines.append("case \(length):")
+            for e in byLength[length]! {
+                lines.append("    if _NewCodableMacroSupport.rawBytesEqual(_base, \(swiftStringLiteral(e.key)), count: \(length)) { return .\(e.caseName) }")
             }
         }
+        lines.append("default: break")
+        lines.append("}")
     }
-
-    lines.append("    default: break")
-    lines.append("    }")
-    lines.append("}")
     lines.append(onMissStatement)
     return lines.joined(separator: "\n")
 }
@@ -753,8 +800,8 @@ private func indentLines(_ text: String, by spaces: Int) -> String {
         .joined(separator: "\n")
 }
 
-/// Generates `static func field(for key: UTF8Span)` (plus an outlined cold canonical fallback
-/// helper for `@CommonDecodable` ASCII key sets) for single-format enums/structs.
+/// Generates `_fieldRawBytes(_:count:)` for JSON formats (which inherit `field(for: UTF8Span)` from
+/// `_JSONRawKeyDecodingField`) or `field(for: UTF8Span)` (+ outlined canonical fallback) for Common formats.
 private func generateSingleFormatFieldForKeyMethods(
     entries: [KeyDispatchEntry],
     fieldTypeName: String,
@@ -762,6 +809,23 @@ private func generateSingleFormatFieldForKeyMethods(
     includesUnknown: Bool
 ) -> String {
     let unique = deduplicatedKeyEntries(entries)
+
+    if isJSONFormat {
+        let onMiss = includesUnknown ? "return .unknown" : "try CodingError._throwUnknownKey(rawBytes: _base, count: _count)"
+        let packedBody = generatePackedKeyLookupBody(entries: unique, onMissStatement: onMiss, rawBaseAndCount: true)
+        let fallbackBody = generateRawBytesFallbackBody(entries: unique, onMissStatement: onMiss)
+        return """
+        @inline(never)
+        static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> \(fieldTypeName) {
+            #if _endian(little)
+            \(packedBody)
+            #else
+            \(fallbackBody)
+            #endif
+        }
+        """
+    }
+
     let fallbackCases = unique.map { "case \(swiftStringLiteral($0.key)): .\($0.caseName)" }.joined(separator: "\n")
     let fallbackDefault = includesUnknown ? ".unknown" : "try CodingError._throwUnknownKey(key)"
     let comparatorSwitch = """
@@ -773,7 +837,7 @@ private func generateSingleFormatFieldForKeyMethods(
     """
 
     let allKeysASCII = unique.allSatisfy { $0.key.utf8.allSatisfy { $0 < 0x80 } }
-    if !isJSONFormat && !allKeysASCII {
+    if !allKeysASCII {
         return """
         static func field(for key: UTF8Span) throws(CodingError.Decoding) -> \(fieldTypeName) {
             return \(comparatorSwitch)
@@ -783,38 +847,24 @@ private func generateSingleFormatFieldForKeyMethods(
 
     let onMiss = includesUnknown ? "return .unknown" : "try CodingError._throwUnknownKey(key)"
     let packedBody = generatePackedKeyLookupBody(entries: unique, onMissStatement: onMiss)
-
-    if isJSONFormat {
-        return """
-        @inline(never)
-        static func field(for key: UTF8Span) throws(CodingError.Decoding) -> \(fieldTypeName) {
-            #if _endian(little)
-            \(packedBody)
-            #else
-            return \(comparatorSwitch)
-            #endif
-        }
-        """
-    } else {
-        let indentedPacked = indentLines(packedBody, by: 4)
-        return """
-        @inline(never)
-        @_optimize(size)
-        private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> \(fieldTypeName) {
-            return \(comparatorSwitch)
-        }
-
-        @inline(never)
-        static func field(for key: UTF8Span) throws(CodingError.Decoding) -> \(fieldTypeName) {
-            #if _endian(little)
-            if _fastPath(key.isKnownASCII) {
-            \(indentedPacked)
-            }
-            #endif
-            return try _fieldCanonicalFallback(for: key)
-        }
-        """
+    let indentedPacked = indentLines(packedBody, by: 4)
+    return """
+    @inline(never)
+    @_optimize(size)
+    private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> \(fieldTypeName) {
+        return \(comparatorSwitch)
     }
+
+    @inline(never)
+    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> \(fieldTypeName) {
+        #if _endian(little)
+        if _fastPath(key.isKnownASCII) {
+        \(indentedPacked)
+        }
+        #endif
+        return try _fieldCanonicalFallback(for: key)
+    }
+    """
 }
 
 // MARK: - Attribute Parsing Utilities
@@ -1067,6 +1117,56 @@ func makeCodingFieldsExtension(
     return results
 }
 
+/// Generates a compact `~Copyable` state struct nested inside `JSONCodingFields` for JSON struct
+/// decoding. Packing all decoded locals into one struct shares `_finish()` between the concrete
+/// `JSONParserDecoder` fast path and the cold generic `JSONDecoderProtocol` path, reduces cold
+/// generic closure captures from N+1 to 1 pointer, and compiles the cold generic witness switch
+/// under `@_optimize(size) @inline(never)` through `_decodeEachFieldCompact`.
+private func makeJSONDecodeStateDecl(
+    for typeName: TokenSyntax,
+    properties: [DetailedStoredProperty],
+    fieldTypeName: String,
+    multiFormat: Bool
+) -> String {
+    let stateVarDeclarations = properties.map {
+        "var \($0.name): \($0.typeName)? = nil"
+    }.joined(separator: "\n")
+    let switchCases = properties.map { prop -> String in
+        let valueProducer: String
+        if let strat = prop.decodingStrategy {
+            valueProducer = "valueDecoder.decode(using: \(strat.strategy))"
+        } else if prop.isOptional {
+            valueProducer = "valueDecoder.decode(\(prop.typeName)?.self)"
+        } else {
+            valueProducer = "valueDecoder.decode(\(prop.typeName).self)"
+        }
+        return "case .\(prop.name): \(prop.name) = try \(valueProducer)"
+    }.joined(separator: "\n")
+    let switchExpr = multiFormat ? "field.base" : "field"
+    let stateGuardAndReturn = generateStructGuardAndReturn(for: typeName, properties: properties, onSelf: true)
+    return """
+    struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+        \(stateVarDeclarations)
+        init() {}
+
+        @_optimize(size)
+        @inline(never)
+        mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: \(fieldTypeName), from valueDecoder: inout V) throws(CodingError.Decoding) {
+            switch \(switchExpr) {
+            \(switchCases)
+            case .unknown: break
+            }
+        }
+
+        @_optimize(size)
+        @inline(never)
+        consuming func _finish() throws(CodingError.Decoding) -> \(typeName) {
+            \(stateGuardAndReturn)
+        }
+    }
+    """
+}
+
 /// Generates the original format-specific enum (used when no peer macro is present).
 /// When `codingFieldsExpansionOverride` is `.both`, generates as if this were a bidirectional expansion
 /// (includes unknown case, key lookup, and combined protocol conformance).
@@ -1095,7 +1195,23 @@ private func makeSingleFormatCodingFieldsEnum(
         "case .\($0.name): \(swiftStringLiteral($0.key))"
     } + (includesUnknown ? ["case .unknown: fatalError()"] : [])
     let joinedSwitchCases = switchCasesList.joined(separator: "\n")
-    let staticStringAttr = expansion.isJSONFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
+    let staticStringAttr = expansion.isJSONFormat ? "@inline(never)\n@_optimize(size)\n" : "@inline(__always)\n"
+    let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+
+
+    @_optimize(size)
+    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+    }
+    """
+    let commonMatches = (!expansion.isJSONFormat && includesKeyLookup) ? """
+
+
+    @_optimize(size)
+    func matches(_ key: UTF8Span) -> Bool {
+        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+    }
+    """ : ""
 
     let decl: DeclSyntax
     if includesKeyLookup {
@@ -1112,6 +1228,17 @@ private func makeSingleFormatCodingFieldsEnum(
             isJSONFormat: expansion.isJSONFormat,
             includesUnknown: includesUnknown
         )
+        let decodeStateSection: String
+        if expansion.isJSONFormat {
+            decodeStateSection = "\n\n" + makeJSONDecodeStateDecl(
+                for: typeName,
+                properties: properties,
+                fieldTypeName: expansion.fieldTypeName,
+                multiFormat: false
+            )
+        } else {
+            decodeStateSection = ""
+        }
 
         decl = """
         extension \(typeName) {
@@ -1122,9 +1249,9 @@ private func makeSingleFormatCodingFieldsEnum(
                     switch self {
                     \(raw: joinedSwitchCases)
                     }
-                }
+                }\(raw: commonWithUTF8Span)\(raw: commonMatches)
 
-                \(raw: fieldForKeyMethods)
+                \(raw: fieldForKeyMethods)\(raw: decodeStateSection)
             }
         }
         """
@@ -1138,7 +1265,7 @@ private func makeSingleFormatCodingFieldsEnum(
                     switch self {
                     \(raw: joinedSwitchCases)
                     }
-                }
+                }\(raw: commonWithUTF8Span)
             }
         }
         """
@@ -1173,7 +1300,7 @@ private func makeBaseCodingFieldsEnum(
     let fieldForKeyCases = entries.map {
         "case \(swiftStringLiteral($0.key)): .\($0.caseName)"
     }.joined(separator: "\n")
-    let packedLookup = generatePackedKeyLookupBody(entries: entries, onMissStatement: "return .unknown")
+    let packedLookup = generatePackedKeyLookupBody(entries: entries, onMissStatement: "return .unknown", rawBaseAndCount: true)
 
     let decl: DeclSyntax = """
     extension \(typeName) {
@@ -1189,7 +1316,7 @@ private func makeBaseCodingFieldsEnum(
 
             #if _endian(little)
             @inline(never)
-            static func _fieldRawBytes(for key: UTF8Span) -> CodingFields {
+            static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) -> CodingFields {
                 \(raw: packedLookup)
             }
             #endif
@@ -1223,48 +1350,89 @@ private func makeWrapperFieldsStruct(
         prop.key.utf8.allSatisfy { $0 < 0x80 }
             && prop.aliases.allSatisfy { $0.utf8.allSatisfy { $0 < 0x80 } }
     }
-    let wrapperStaticStringAttr = expansion.isJSONFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
+    let wrapperStaticStringAttr = expansion.isJSONFormat ? "@inline(never)\n@_optimize(size)\n" : "@inline(__always)\n"
+    let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+
+
+    @_optimize(size)
+    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+    }
+    """
     let decl: DeclSyntax
     if expansion.type.requiresCodingFieldLookup {
-        let fieldLookupBody: String
         if expansion.isJSONFormat {
-            fieldLookupBody = """
-            #if _endian(little)
-            return .init(CodingFields._fieldRawBytes(for: key))
-            #else
-            return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
-            #endif
-            """
-        } else if allKeysASCII {
-            fieldLookupBody = """
-            #if _endian(little)
-            if _fastPath(key.isKnownASCII) {
-                return .init(CodingFields._fieldRawBytes(for: key))
+            let decodeStateSection = "\n\n" + makeJSONDecodeStateDecl(
+                for: typeName,
+                properties: properties,
+                fieldTypeName: expansion.fieldTypeName,
+                multiFormat: true
+            )
+            decl = """
+            extension \(typeName) {
+                struct \(raw: expansion.fieldTypeName): \(raw: fieldTypeProtocolName) {
+                    var base: CodingFields
+                    init(_ base: CodingFields) { self.base = base }
+
+                    \(raw: wrapperStaticStringAttr)var staticString: StaticString {
+                        base.staticString
+                    }
+
+                    @inline(__always)
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> \(raw: expansion.fieldTypeName) {
+                        #if _endian(little)
+                        return .init(CodingFields._fieldRawBytes(_base, count: _count))
+                        #else
+                        let _key = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: _base, count: _count), isKnownASCII: false)
+                        return .init(try CodingFields.field(for: _key, comparator: UTF8SpanComparator(_key)))
+                        #endif
+                    }\(raw: decodeStateSection)
+                }
             }
-            #endif
-            return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
             """
         } else {
-            fieldLookupBody = "return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))"
-        }
-
-        decl = """
-        extension \(typeName) {
-            struct \(raw: expansion.fieldTypeName): \(raw: fieldTypeProtocolName) {
-                var base: CodingFields
-                init(_ base: CodingFields) { self.base = base }
-
-                \(raw: wrapperStaticStringAttr)var staticString: StaticString {
-                    base.staticString
+            let fieldLookupBody: String
+            if allKeysASCII {
+                fieldLookupBody = """
+                #if _endian(little)
+                if _fastPath(key.isKnownASCII) {
+                    let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                    let _buf = _cmp.buffer
+                    return .init(CodingFields._fieldRawBytes(_buf.baseAddress ?? _NewCodableMacroSupport._emptyPtr, count: _buf.count))
                 }
+                #endif
+                return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                """
+            } else {
+                fieldLookupBody = "return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))"
+            }
+            let commonMatches = """
 
-                @inline(__always)
-                static func field(for key: UTF8Span) throws(CodingError.Decoding) -> \(raw: expansion.fieldTypeName) {
-                    \(raw: fieldLookupBody)
+
+            @_optimize(size)
+            func matches(_ key: UTF8Span) -> Bool {
+                _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+            }
+            """
+
+            decl = """
+            extension \(typeName) {
+                struct \(raw: expansion.fieldTypeName): \(raw: fieldTypeProtocolName) {
+                    var base: CodingFields
+                    init(_ base: CodingFields) { self.base = base }
+
+                    \(raw: wrapperStaticStringAttr)var staticString: StaticString {
+                        base.staticString
+                    }\(raw: commonWithUTF8Span)\(raw: commonMatches)
+
+                    @inline(__always)
+                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> \(raw: expansion.fieldTypeName) {
+                        \(raw: fieldLookupBody)
+                    }
                 }
             }
+            """
         }
-        """
     } else {
         decl = """
         extension \(typeName) {
@@ -1274,7 +1442,7 @@ private func makeWrapperFieldsStruct(
 
                 \(raw: wrapperStaticStringAttr)var staticString: StaticString {
                     base.staticString
-                }
+                }\(raw: commonWithUTF8Span)
             }
         }
         """
@@ -1423,24 +1591,31 @@ func makeEncodableExtension(
 
 private func generateStructGuardAndReturn(
     for typeName: TokenSyntax,
-    properties: [DetailedStoredProperty]
+    properties: [DetailedStoredProperty],
+    onSelf: Bool = false
 ) -> String {
     let requiredProperties = properties.filter { $0.isRequired }
     let args = properties.map { prop -> String in
+        let ref = (onSelf && !prop.isRequired) ? "self.\(prop.name)" : prop.name
         if let defaultExpr = prop.defaultExpr {
-            return "\(prop.name): \(prop.name) ?? \(defaultExpr)"
+            return "\(prop.name): \(ref) ?? \(defaultExpr)"
         }
-        return "\(prop.name): \(prop.name)"
+        return "\(prop.name): \(ref)"
     }.joined(separator: ", ")
 
     if requiredProperties.isEmpty {
         return "return \(typeName)(\(args))"
     }
 
+    let bindPrefix = onSelf ? " = self." : ""
+    func guardBinding(_ prop: DetailedStoredProperty) -> String {
+        onSelf ? "guard let \(prop.name)\(bindPrefix)\(prop.name)" : "guard let \(prop.name)"
+    }
+
     if requiredProperties.count == 1 {
         let prop = requiredProperties[0]
         return """
-        guard let \(prop.name) else {
+        \(guardBinding(prop)) else {
             try CodingError._throwMissingRequiredField(\(swiftStringLiteral(prop.key)))
         }
         return \(typeName)(\(args))
@@ -1451,7 +1626,7 @@ private func generateStructGuardAndReturn(
     // NUL-delimited name table stays unambiguous.
     if requiredProperties.contains(where: { $0.key.utf8.contains(0) }) {
         let guards = requiredProperties.map { prop in
-            "guard let \(prop.name) else { try CodingError._throwMissingRequiredField(\(swiftStringLiteral(prop.key))) }"
+            "\(guardBinding(prop)) else { try CodingError._throwMissingRequiredField(\(swiftStringLiteral(prop.key))) }"
         }.joined(separator: "\n")
         return "\(guards)\nreturn \(typeName)(\(args))"
     }
@@ -1463,7 +1638,7 @@ private func generateStructGuardAndReturn(
     let nulTable = swiftStringLiteral(requiredProperties.map { $0.key }.joined(separator: "\0"))
     let guardLines = requiredProperties.enumerated().map { idx, prop in
         """
-        guard let \(prop.name) else {
+        \(guardBinding(prop)) else {
             _missingIdx = \(idx)
             break _check
         }
@@ -1503,29 +1678,13 @@ func makeDecodableExtension(
         }
         """
     } else if expansion.isJSONFormat {
-        let varDeclarations = properties.map {
-            "var \($0.name): \($0.typeName)?"
-        }.joined(separator: "\n")
-
-        let switchCases = properties.map { prop -> String in
-            let valueProducer: String
-            if let strat = prop.decodingStrategy {
-                valueProducer = "valueDecoder.decode(using: \(strat.strategy))"
-            } else if prop.isOptional {
-                valueProducer = "valueDecoder.decode(\(prop.typeName)?.self)"
-            } else {
-                valueProducer = "valueDecoder.decode(\(prop.typeName).self)"
-            }
-            return "case .\(prop.name): \(prop.name) = try \(valueProducer)"
-        }.joined(separator: "\n")
-
         let pullSwitchCases = properties.map { prop -> String in
             if prop.decodingStrategy == nil {
                 if !prop.isOptional && fusedSpecPrimitiveTypes.contains(prop.typeName) {
-                    return "case .\(prop.name): try _d._decodeField(into: &\(prop.name))"
+                    return "case .\(prop.name): try _d._decodeField(into: &_s.\(prop.name))"
                 }
                 if prop.isOptional && prop.typeName == "String" {
-                    return "case .\(prop.name): try _d._decodeOptionalField(into: &\(prop.name))"
+                    return "case .\(prop.name): try _d._decodeOptionalField(into: &_s.\(prop.name))"
                 }
             }
             let valueProducer: String
@@ -1536,11 +1695,9 @@ func makeDecodableExtension(
             } else {
                 valueProducer = "_d.decode(\(prop.typeName).self)"
             }
-            return "case .\(prop.name): \(prop.name) = try \(valueProducer)"
+            return "case .\(prop.name): _s.\(prop.name) = try \(valueProducer)"
         }.joined(separator: "\n")
 
-        let guardAndReturn = generateStructGuardAndReturn(for: typeName, properties: properties)
-        let switchExpr = peerInfo.multiFormat ? "_codingField!.base" : "_codingField!"
         let pullSwitchExpr = peerInfo.multiFormat
             ? "try _d._readFieldKey(\(expansion.fieldTypeName).self).base"
             : "try _d._readFieldKey(\(expansion.fieldTypeName).self)"
@@ -1556,12 +1713,12 @@ func makeDecodableExtension(
                 let keyLit = swiftStringLiteral("\"\(prop.key)\":")
                 if !prop.isOptional && fusedSpecPrimitiveTypes.contains(prop.typeName) {
                     if prop.isRequired {
-                        return "guard try _d._trySpecField(\(keyLit), into: &\(prop.name), cursor: &_c) else { break _spec }"
+                        return "guard try _d._trySpecField(\(keyLit), into: &_s.\(prop.name), cursor: &_c) else { break _spec }"
                     } else {
-                        return "_ = try _d._trySpecField(\(keyLit), into: &\(prop.name), cursor: &_c)"
+                        return "_ = try _d._trySpecField(\(keyLit), into: &_s.\(prop.name), cursor: &_c)"
                     }
                 } else if prop.isOptional && prop.typeName == "String" {
-                    return "_ = try _d._trySpecOptionalField(\(keyLit), into: &\(prop.name), cursor: &_c)"
+                    return "_ = try _d._trySpecOptionalField(\(keyLit), into: &_s.\(prop.name), cursor: &_c)"
                 } else {
                     let decodeCall = prop.isOptional
                         ? "_d.decode(\(prop.typeName)?.self)"
@@ -1569,13 +1726,13 @@ func makeDecodableExtension(
                     if prop.isRequired {
                         return """
                         guard _d._tryMatchSpecKey(\(keyLit), cursor: _c) else { break _spec }
-                        \(prop.name) = try \(decodeCall)
+                        _s.\(prop.name) = try \(decodeCall)
                         _c.hasMore = try _d._advanceObjectField(&_c)
                         """
                     } else {
                         return """
                         if _d._tryMatchSpecKey(\(keyLit), cursor: _c) {
-                            \(prop.name) = try \(decodeCall)
+                            _s.\(prop.name) = try \(decodeCall)
                             _c.hasMore = try _d._advanceObjectField(&_c)
                         }
                         """
@@ -1591,10 +1748,12 @@ func makeDecodableExtension(
             specBlock = ""
         }
 
-        let concreteBodyPrefix = specBlock.isEmpty ? varDeclarations : "\(varDeclarations)\n\(specBlock)"
+        let stateInit = "var _s = \(expansion.fieldTypeName)._DecodeState()"
+        let concreteBodyPrefix = specBlock.isEmpty ? stateInit : "\(stateInit)\n\(specBlock)"
 
         decl = """
         extension \(typeName): \(raw: expansion.decodableProtocolName) {
+            @inline(never)
             \(raw: accessLevelPrefix)static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> \(typeName) {
                 try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
                     \(raw: concreteBodyPrefix)
@@ -1605,25 +1764,13 @@ func makeDecodableExtension(
                         }
                         _c.hasMore = try _d._advanceObjectField(&_c)
                     }
-                    \(raw: guardAndReturn)
+                    return try _s._finish()
                 }
             }
 
             @_optimize(size)
             \(raw: accessLevelPrefix)static func decode(from decoder: inout \(raw: expansion.decoderType)) throws(CodingError.Decoding) -> \(typeName) {
-                try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                    \(raw: varDeclarations)
-                    var _codingField: \(raw: expansion.fieldTypeName)?
-                    try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                        _codingField = try fieldDecoder.decode(\(raw: expansion.fieldTypeName).self)
-                    } andValue: { valueDecoder throws(CodingError.Decoding) in
-                        switch \(raw: switchExpr) {
-                        \(raw: switchCases)
-                        case .unknown: break
-                        }
-                    }
-                    \(raw: guardAndReturn)
-                }
+                try decoder._decodeStructCold(\(raw: expansion.fieldTypeName)._DecodeState.self)
             }
         }
         """
@@ -1737,6 +1884,14 @@ private func makeSingleFormatEnumCodingFields(
     }
     let joinedSwitchCases = switchCasesList.joined(separator: "\n")
     let staticStringAttr = expansion.isJSONFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
+    let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+
+
+    @_optimize(size)
+    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+    }
+    """
 
     // Generate per-case field enums for cases with associated values
     let perCaseFieldEnums = generatePerCaseFieldEnums(for: typeName, from: cases, expansion: expansion, codingFieldsExpansionOverride: codingFieldsExpansionOverride)
@@ -1767,7 +1922,7 @@ private func makeSingleFormatEnumCodingFields(
             switch self {
             \(raw: joinedSwitchCases)
             }
-        }
+        }\(raw: commonWithUTF8Span)
 
         \(raw: fieldForKeyMethods)\(raw: perCaseSection)
         }
@@ -1783,7 +1938,7 @@ private func makeSingleFormatEnumCodingFields(
             switch self {
             \(raw: joinedSwitchCases)
             }
-        }\(raw: perCaseSection)
+        }\(raw: commonWithUTF8Span)\(raw: perCaseSection)
         }
         }
         """
@@ -1816,7 +1971,7 @@ private func makeBaseEnumCodingFields(
     let fieldForKeyCases = entries.map {
         "case \(swiftStringLiteral($0.key)): .\($0.caseName)"
     }.joined(separator: "\n")
-    let packedLookup = generatePackedKeyLookupBody(entries: entries, onMissStatement: "return nil")
+    let packedLookup = generatePackedKeyLookupBody(entries: entries, onMissStatement: "return nil", rawBaseAndCount: true)
 
     // Generate base per-case field enums for cases with associated values
     let basePerCaseFieldEnums = generateBasePerCaseFieldEnums(for: typeName, from: cases)
@@ -1836,7 +1991,7 @@ private func makeBaseEnumCodingFields(
 
     #if _endian(little)
     @inline(never)
-    static func _fieldRawBytes(for key: UTF8Span) -> CodingFields? {
+    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) -> CodingFields? {
         \(raw: packedLookup)
     }
     #endif
@@ -1876,7 +2031,7 @@ private func generateBasePerCaseFieldEnums(
         let fieldForKeyCases = entries.map {
             "case \(swiftStringLiteral($0.key)): .\($0.caseName)"
         }.joined(separator: "\n")
-        let packedLookup = generatePackedKeyLookupBody(entries: entries, onMissStatement: "return nil")
+        let packedLookup = generatePackedKeyLookupBody(entries: entries, onMissStatement: "return nil", rawBaseAndCount: true)
 
         return """
         enum \(fieldsEnumName) {
@@ -1891,7 +2046,7 @@ private func generateBasePerCaseFieldEnums(
 
         #if _endian(little)
         @inline(never)
-        static func _fieldRawBytes(for key: UTF8Span) -> \(fieldsEnumName)? {
+        static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) -> \(fieldsEnumName)? {
             \(packedLookup)
         }
         #endif
@@ -1927,56 +2082,83 @@ private func makeEnumWrapperFieldsStruct(
             && c.aliases.allSatisfy { $0.utf8.allSatisfy { $0 < 0x80 } }
     }
     let wrapperStaticStringAttr = expansion.isJSONFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
+    let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+
+
+    @_optimize(size)
+    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+    }
+    """
     let perCaseFieldWrappers = generatePerCaseFieldWrapperStructs(for: typeName, from: cases, expansion: expansion)
     let perCaseSection = perCaseFieldWrappers.isEmpty ? "" : "\n\n\(perCaseFieldWrappers)"
 
     let decl: DeclSyntax
     if expansion.type.requiresCodingFieldLookup {
-        let fieldLookupBody: String
         if expansion.isJSONFormat {
-            fieldLookupBody = """
-            #if _endian(little)
-            if let _matched = CodingFields._fieldRawBytes(for: key) {
-                return .init(_matched)
+            decl = """
+            extension \(typeName) {
+            struct \(raw: expansion.fieldTypeName): \(raw: fieldProtocolName) {
+            var base: CodingFields
+            init(_ base: CodingFields) { self.base = base }
+
+            \(raw: wrapperStaticStringAttr)var staticString: StaticString {
+                base.staticString
             }
-            try CodingError._throwUnknownKey(key)
-            #else
-            return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
-            #endif
-            """
-        } else if allKeysASCII {
-            fieldLookupBody = """
-            #if _endian(little)
-            if _fastPath(key.isKnownASCII) {
-                if let _matched = CodingFields._fieldRawBytes(for: key) {
+
+            @inline(__always)
+            static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> \(raw: expansion.fieldTypeName) {
+                #if _endian(little)
+                if let _matched = CodingFields._fieldRawBytes(_base, count: _count) {
                     return .init(_matched)
                 }
-                try CodingError._throwUnknownKey(key)
+                try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
+                #else
+                let _key = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: _base, count: _count), isKnownASCII: false)
+                return .init(try CodingFields.field(for: _key, comparator: UTF8SpanComparator(_key)))
+                #endif
+            }\(raw: perCaseSection)
             }
-            #endif
-            return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+            }
             """
         } else {
-            fieldLookupBody = "return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))"
-        }
+            let fieldLookupBody: String
+            if allKeysASCII {
+                fieldLookupBody = """
+                #if _endian(little)
+                if _fastPath(key.isKnownASCII) {
+                    let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                    let _buf = _cmp.buffer
+                    if let _matched = CodingFields._fieldRawBytes(_buf.baseAddress ?? _NewCodableMacroSupport._emptyPtr, count: _buf.count) {
+                        return .init(_matched)
+                    }
+                    try CodingError._throwUnknownKey(key)
+                }
+                #endif
+                return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))
+                """
+            } else {
+                fieldLookupBody = "return .init(try CodingFields.field(for: key, comparator: UTF8SpanComparator(key)))"
+            }
 
-        decl = """
-        extension \(typeName) {
-        struct \(raw: expansion.fieldTypeName): \(raw: fieldProtocolName) {
-        var base: CodingFields
-        init(_ base: CodingFields) { self.base = base }
+            decl = """
+            extension \(typeName) {
+            struct \(raw: expansion.fieldTypeName): \(raw: fieldProtocolName) {
+            var base: CodingFields
+            init(_ base: CodingFields) { self.base = base }
 
-        \(raw: wrapperStaticStringAttr)var staticString: StaticString {
-            base.staticString
-        }
+            \(raw: wrapperStaticStringAttr)var staticString: StaticString {
+                base.staticString
+            }\(raw: commonWithUTF8Span)
 
-        @inline(__always)
-        static func field(for key: UTF8Span) throws(CodingError.Decoding) -> \(raw: expansion.fieldTypeName) {
-            \(raw: fieldLookupBody)
-        }\(raw: perCaseSection)
+            @inline(__always)
+            static func field(for key: UTF8Span) throws(CodingError.Decoding) -> \(raw: expansion.fieldTypeName) {
+                \(raw: fieldLookupBody)
+            }\(raw: perCaseSection)
+            }
+            }
+            """
         }
-        }
-        """
     } else {
         decl = """
         extension \(typeName) {
@@ -1986,7 +2168,7 @@ private func makeEnumWrapperFieldsStruct(
 
         \(raw: wrapperStaticStringAttr)var staticString: StaticString {
             base.staticString
-        }\(raw: perCaseSection)
+        }\(raw: commonWithUTF8Span)\(raw: perCaseSection)
         }
         }
         """
@@ -2040,6 +2222,7 @@ private func generatePerCaseFieldEnums(
                 }
             }.joined(separator: ", ")
 
+            let decodeEachCall = expansion.isJSONFormat ? "decoder._decodeEachFieldCompact" : "decoder.decodeEachField"
             decodeSection = """
 
 
@@ -2047,7 +2230,7 @@ private func generatePerCaseFieldEnums(
                 static func decode(from decoder: inout \(expansion.structDecoderType)) throws(CodingError.Decoding) -> \(typeName) {
                     \(varDeclarations)
                     var _field: \(fieldsEnumName)?
-                    try decoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
+                    try \(decodeEachCall) { fieldDecoder throws(CodingError.Decoding) in
                         _field = try fieldDecoder.decode(\(fieldsEnumName).self)
                     } andValue: { valueDecoder throws(CodingError.Decoding) in
                         switch _field! {
@@ -2063,6 +2246,15 @@ private func generatePerCaseFieldEnums(
         } else {
             decodeSection = ""
         }
+
+        let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+
+
+        @_optimize(size)
+        func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+            try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+        }
+        """
 
         if includesKeyLookup {
             let entries = enumCase.associatedValues.map { KeyDispatchEntry(key: $0.encodedName, caseName: $0.encodedName) }
@@ -2081,7 +2273,7 @@ private func generatePerCaseFieldEnums(
                     switch self {
                     \(fieldSwitchCases)
                     }
-                }
+                }\(commonWithUTF8Span)
 
                 \(fieldForKeyMethods)\(decodeSection)
             }
@@ -2095,7 +2287,7 @@ private func generatePerCaseFieldEnums(
                     switch self {
                     \(fieldSwitchCases)
                     }
-                }\(decodeSection)
+                }\(commonWithUTF8Span)\(decodeSection)
             }
             """
         }
@@ -2145,6 +2337,7 @@ private func generatePerCaseFieldWrapperStructs(
                 }
             }.joined(separator: ", ")
 
+            let decodeEachCall = expansion.isJSONFormat ? "decoder._decodeEachFieldCompact" : "decoder.decodeEachField"
             decodeSection = """
 
 
@@ -2152,7 +2345,7 @@ private func generatePerCaseFieldWrapperStructs(
                 static func decode(from decoder: inout \(expansion.structDecoderType)) throws(CodingError.Decoding) -> \(typeName) {
                     \(varDeclarations)
                     var _field: \(fieldsEnumName)?
-                    try decoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
+                    try \(decodeEachCall) { fieldDecoder throws(CodingError.Decoding) in
                         _field = try fieldDecoder.decode(\(fieldsEnumName).self)
                     } andValue: { valueDecoder throws(CodingError.Decoding) in
                         switch _field!.base {
@@ -2169,24 +2362,50 @@ private func generatePerCaseFieldWrapperStructs(
             decodeSection = ""
         }
 
+        let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+
+
+        @_optimize(size)
+        func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+            try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+        }
+        """
+
         if expansion.type.requiresCodingFieldLookup {
-            let fieldLookupBody: String
             if expansion.isJSONFormat {
-                fieldLookupBody = """
-                #if _endian(little)
-                if let _matched = CodingFields.\(fieldsEnumName)._fieldRawBytes(for: key) {
-                    return .init(_matched)
+                return """
+                struct \(fieldsEnumName): \(protocolName) {
+                    var base: CodingFields.\(fieldsEnumName)
+                    init(_ base: CodingFields.\(fieldsEnumName)) { self.base = base }
+
+                    \(wrapperStaticStringAttr)var staticString: StaticString {
+                        base.staticString
+                    }
+
+                    @inline(__always)
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> \(fieldsEnumName) {
+                        #if _endian(little)
+                        if let _matched = CodingFields.\(fieldsEnumName)._fieldRawBytes(_base, count: _count) {
+                            return .init(_matched)
+                        }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
+                        #else
+                        let _key = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: _base, count: _count), isKnownASCII: false)
+                        return .init(try CodingFields.\(fieldsEnumName).field(for: _key, comparator: UTF8SpanComparator(_key)))
+                        #endif
+                    }\(decodeSection)
                 }
-                try CodingError._throwUnknownKey(key)
-                #else
-                return .init(try CodingFields.\(fieldsEnumName).field(for: key, comparator: UTF8SpanComparator(key)))
-                #endif
                 """
-            } else if allAssocASCII {
+            }
+
+            let fieldLookupBody: String
+            if allAssocASCII {
                 fieldLookupBody = """
                 #if _endian(little)
                 if _fastPath(key.isKnownASCII) {
-                    if let _matched = CodingFields.\(fieldsEnumName)._fieldRawBytes(for: key) {
+                    let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
+                    let _buf = _cmp.buffer
+                    if let _matched = CodingFields.\(fieldsEnumName)._fieldRawBytes(_buf.baseAddress ?? _NewCodableMacroSupport._emptyPtr, count: _buf.count) {
                         return .init(_matched)
                     }
                     try CodingError._throwUnknownKey(key)
@@ -2205,7 +2424,7 @@ private func generatePerCaseFieldWrapperStructs(
 
                 \(wrapperStaticStringAttr)var staticString: StaticString {
                     base.staticString
-                }
+                }\(commonWithUTF8Span)
 
                 @inline(__always)
                 static func field(for key: UTF8Span) throws(CodingError.Decoding) -> \(fieldsEnumName) {
@@ -2221,7 +2440,7 @@ private func generatePerCaseFieldWrapperStructs(
 
                 \(wrapperStaticStringAttr)var staticString: StaticString {
                     base.staticString
-                }\(decodeSection)
+                }\(commonWithUTF8Span)\(decodeSection)
             }
             """
         }

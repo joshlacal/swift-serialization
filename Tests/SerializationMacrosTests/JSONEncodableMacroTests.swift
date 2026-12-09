@@ -46,6 +46,7 @@ struct JSONEncodableMacroTests {
                     case name
                     case age
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -94,6 +95,7 @@ struct JSONEncodableMacroTests {
                     case publishDate
                     case title
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -142,6 +144,7 @@ struct JSONEncodableMacroTests {
                     case name
                     case rating
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -193,6 +196,7 @@ struct JSONEncodableMacroTests {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -237,6 +241,7 @@ struct JSONEncodableMacroTests {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -324,6 +329,7 @@ struct JSONEncodableMacroTests {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -369,6 +375,7 @@ struct JSONEncodableMacroTests {
                     case name
                     case age
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -417,6 +424,7 @@ struct JSONEncodableMacroTests {
                     case userName
                     case age
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -469,6 +477,7 @@ struct JSONEncodableMacroTests {
                     case count
                     case name
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -514,6 +523,7 @@ struct JSONEncodableMacroTests {
                 enum JSONCodingFields: JSONOptimizedEncodingField {
                     case name
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {

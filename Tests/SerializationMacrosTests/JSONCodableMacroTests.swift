@@ -36,11 +36,12 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case name
                     case age
                     case unknown
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -54,35 +55,74 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                 #if _endian(little)
-                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                let _buf = _cmp.buffer
-                if let _base = _buf.baseAddress {
-                    switch _buf.count {
-                    case 3:
-                        if _NewCodableMacroSupport.loadU24(_base) == 0x656761 {
-                        return .age
-                    }
-                    case 4:
-                        if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
-                        return .name
-                    }
-                    default:
+                switch _count {
+                case 3:
+                    if _NewCodableMacroSupport.loadU24(_base) == 0x656761 {
+                    return .age
+                }
+                case 4:
+                    if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                    return .name
+                }
+                default:
                     break
-                    }
                 }
                 return .unknown
                 #else
-                return switch UTF8SpanComparator(key) {
-                case "name":
-                    .name
-                case "age":
-                    .age
-                default:
-                    .unknown
+                switch _count {
+                case 3:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "age", count: 3) {
+                    return .age
                 }
+                case 4:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "name", count: 4) {
+                    return .name
+                }
+                default:
+                    break
+                }
+                return .unknown
                 #endif
+                    }
+
+                    struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                        var name: String? = nil
+                var age: Int? = nil
+                        init() {
+                }
+
+                        @_optimize(size)
+                        @inline(never)
+                        mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                            switch field {
+                            case .name:
+                        name = try valueDecoder.decode(String.self)
+                    case .age:
+                        age = try valueDecoder.decode(Int.self)
+                            case .unknown:
+                        break
+                            }
+                        }
+
+                        @_optimize(size)
+                        @inline(never)
+                        consuming func _finish() throws(CodingError.Decoding) -> Person {
+                            let _missingIdx: Int
+                    _check: do {
+                        guard let name = self.name else {
+                        _missingIdx = 0
+                        break _check
+                }
+                guard let age = self.age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                        return Person(name: name, age: age)
+                    }
+                    try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
+                        }
                     }
                 }
             }
@@ -100,77 +140,36 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONDecodable {
+                @inline(never)
                 static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Person {
                     try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                        var name: String?
-                        var age: Int?
+                        var _s = JSONCodingFields._DecodeState()
                         _spec: do {
-                            guard try _d._trySpecField("\"name\":", into: &name, cursor: &_c) else {
+                            guard try _d._trySpecField("\"name\":", into: &_s.name, cursor: &_c) else {
                     break _spec
                 }
-                guard try _d._trySpecField("\"age\":", into: &age, cursor: &_c) else {
+                guard try _d._trySpecField("\"age\":", into: &_s.age, cursor: &_c) else {
                     break _spec
                 }
                         }
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self) {
                             case .name:
-                                try _d._decodeField(into: &name)
+                                try _d._decodeField(into: &_s.name)
                             case .age:
-                                try _d._decodeField(into: &age)
+                                try _d._decodeField(into: &_s.age)
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
                             _c.hasMore = try _d._advanceObjectField(&_c)
                         }
-                        let _missingIdx: Int
-                        _check: do {
-                            guard let name else {
-                            _missingIdx = 0
-                            break _check
-                }
-                guard let age else {
-                    _missingIdx = 1
-                    break _check
-                }
-                            return Person(name: name, age: age)
-                        }
-                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
+                        return try _s._finish()
                     }
                 }
 
                 @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Person {
-                    try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                        var name: String?
-                        var age: Int?
-                        var _codingField: JSONCodingFields?
-                        try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                            _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                        } andValue: { valueDecoder throws(CodingError.Decoding) in
-                            switch _codingField! {
-                            case .name:
-                                name = try valueDecoder.decode(String.self)
-                            case .age:
-                                age = try valueDecoder.decode(Int.self)
-                            case .unknown:
-                                break
-                            }
-                        }
-                        let _missingIdx: Int
-                        _check: do {
-                            guard let name else {
-                            _missingIdx = 0
-                            break _check
-                }
-                guard let age else {
-                    _missingIdx = 1
-                    break _check
-                }
-                            return Person(name: name, age: age)
-                        }
-                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
-                    }
+                    try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
                 }
             }
             """#,
@@ -195,11 +194,12 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case name
                     case rating
                     case unknown
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -213,35 +213,65 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                 #if _endian(little)
-                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                let _buf = _cmp.buffer
-                if let _base = _buf.baseAddress {
-                    switch _buf.count {
-                    case 4:
-                        if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
-                        return .name
-                    }
-                    case 6:
-                        if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x676e697469746172 {
-                        return .rating
-                    }
-                    default:
+                switch _count {
+                case 4:
+                    if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                    return .name
+                }
+                case 6:
+                    if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x676e697469746172 {
+                    return .rating
+                }
+                default:
                     break
-                    }
                 }
                 return .unknown
                 #else
-                return switch UTF8SpanComparator(key) {
-                case "name":
-                    .name
-                case "rating":
-                    .rating
-                default:
-                    .unknown
+                switch _count {
+                case 4:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "name", count: 4) {
+                    return .name
                 }
+                case 6:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "rating", count: 6) {
+                    return .rating
+                }
+                default:
+                    break
+                }
+                return .unknown
                 #endif
+                    }
+
+                    struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                        var name: String? = nil
+                var rating: Double? = nil
+                        init() {
+                }
+
+                        @_optimize(size)
+                        @inline(never)
+                        mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                            switch field {
+                            case .name:
+                        name = try valueDecoder.decode(String.self)
+                    case .rating:
+                        rating = try valueDecoder.decode(Double?.self)
+                            case .unknown:
+                        break
+                            }
+                        }
+
+                        @_optimize(size)
+                        @inline(never)
+                        consuming func _finish() throws(CodingError.Decoding) -> Item {
+                            guard let name = self.name else {
+                        try CodingError._throwMissingRequiredField("name")
+                    }
+                    return Item(name: name, rating: self.rating)
+                        }
                     }
                 }
             }
@@ -259,60 +289,37 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: JSONDecodable {
+                @inline(never)
                 static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Item {
                     try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                        var name: String?
-                        var rating: Double?
+                        var _s = JSONCodingFields._DecodeState()
                         _spec: do {
-                            guard try _d._trySpecField("\"name\":", into: &name, cursor: &_c) else {
+                            guard try _d._trySpecField("\"name\":", into: &_s.name, cursor: &_c) else {
                     break _spec
                 }
                 if _d._tryMatchSpecKey("\"rating\":", cursor: _c) {
-                    rating = try _d.decode(Double?.self)
+                    _s.rating = try _d.decode(Double?.self)
                     _c.hasMore = try _d._advanceObjectField(&_c)
                 }
                         }
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self) {
                             case .name:
-                                try _d._decodeField(into: &name)
+                                try _d._decodeField(into: &_s.name)
                             case .rating:
-                                rating = try _d.decode(Double?.self)
+                                _s.rating = try _d.decode(Double?.self)
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
                             _c.hasMore = try _d._advanceObjectField(&_c)
                         }
-                        guard let name else {
-                try CodingError._throwMissingRequiredField("name")
-                        }
-                        return Item(name: name, rating: rating)
+                        return try _s._finish()
                     }
                 }
 
                 @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Item {
-                    try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                        var name: String?
-                        var rating: Double?
-                        var _codingField: JSONCodingFields?
-                        try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                            _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                        } andValue: { valueDecoder throws(CodingError.Decoding) in
-                            switch _codingField! {
-                            case .name:
-                                name = try valueDecoder.decode(String.self)
-                            case .rating:
-                                rating = try valueDecoder.decode(Double?.self)
-                            case .unknown:
-                                break
-                            }
-                        }
-                        guard let name else {
-                try CodingError._throwMissingRequiredField("name")
-                        }
-                        return Item(name: name, rating: rating)
-                    }
+                    try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
                 }
             }
             """#,
@@ -337,11 +344,12 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case publishDate
                     case title
                     case unknown
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -355,35 +363,74 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                 #if _endian(little)
-                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                let _buf = _cmp.buffer
-                if let _base = _buf.baseAddress {
-                    switch _buf.count {
-                    case 5:
-                        if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x656c74696c746974 {
-                        return .title
-                    }
-                    case 14:
-                        if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6275705f65746164) | (_NewCodableMacroSupport.loadU64(_base, offset: 6) ^ 0x64656873696c6275)) == 0 {
-                        return .publishDate
-                    }
-                    default:
+                switch _count {
+                case 5:
+                    if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x656c74696c746974 {
+                    return .title
+                }
+                case 14:
+                    if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6275705f65746164) | (_NewCodableMacroSupport.loadU64(_base, offset: 6) ^ 0x64656873696c6275)) == 0 {
+                    return .publishDate
+                }
+                default:
                     break
-                    }
                 }
                 return .unknown
                 #else
-                return switch UTF8SpanComparator(key) {
-                case "date_published":
-                    .publishDate
-                case "title":
-                    .title
-                default:
-                    .unknown
+                switch _count {
+                case 5:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "title", count: 5) {
+                    return .title
                 }
+                case 14:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "date_published", count: 14) {
+                    return .publishDate
+                }
+                default:
+                    break
+                }
+                return .unknown
                 #endif
+                    }
+
+                    struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                        var publishDate: String? = nil
+                var title: String? = nil
+                        init() {
+                }
+
+                        @_optimize(size)
+                        @inline(never)
+                        mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                            switch field {
+                            case .publishDate:
+                        publishDate = try valueDecoder.decode(String.self)
+                    case .title:
+                        title = try valueDecoder.decode(String.self)
+                            case .unknown:
+                        break
+                            }
+                        }
+
+                        @_optimize(size)
+                        @inline(never)
+                        consuming func _finish() throws(CodingError.Decoding) -> Post {
+                            let _missingIdx: Int
+                    _check: do {
+                        guard let publishDate = self.publishDate else {
+                        _missingIdx = 0
+                        break _check
+                }
+                guard let title = self.title else {
+                    _missingIdx = 1
+                    break _check
+                }
+                        return Post(publishDate: publishDate, title: title)
+                    }
+                    try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "date_published\0title")
+                        }
                     }
                 }
             }
@@ -401,77 +448,36 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: JSONDecodable {
+                @inline(never)
                 static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Post {
                     try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                        var publishDate: String?
-                        var title: String?
+                        var _s = JSONCodingFields._DecodeState()
                         _spec: do {
-                            guard try _d._trySpecField("\"date_published\":", into: &publishDate, cursor: &_c) else {
+                            guard try _d._trySpecField("\"date_published\":", into: &_s.publishDate, cursor: &_c) else {
                     break _spec
                 }
-                guard try _d._trySpecField("\"title\":", into: &title, cursor: &_c) else {
+                guard try _d._trySpecField("\"title\":", into: &_s.title, cursor: &_c) else {
                     break _spec
                 }
                         }
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self) {
                             case .publishDate:
-                                try _d._decodeField(into: &publishDate)
+                                try _d._decodeField(into: &_s.publishDate)
                             case .title:
-                                try _d._decodeField(into: &title)
+                                try _d._decodeField(into: &_s.title)
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
                             _c.hasMore = try _d._advanceObjectField(&_c)
                         }
-                        let _missingIdx: Int
-                        _check: do {
-                            guard let publishDate else {
-                            _missingIdx = 0
-                            break _check
-                }
-                guard let title else {
-                    _missingIdx = 1
-                    break _check
-                }
-                            return Post(publishDate: publishDate, title: title)
-                        }
-                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "date_published\0title")
+                        return try _s._finish()
                     }
                 }
 
                 @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Post {
-                    try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                        var publishDate: String?
-                        var title: String?
-                        var _codingField: JSONCodingFields?
-                        try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                            _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                        } andValue: { valueDecoder throws(CodingError.Decoding) in
-                            switch _codingField! {
-                            case .publishDate:
-                                publishDate = try valueDecoder.decode(String.self)
-                            case .title:
-                                title = try valueDecoder.decode(String.self)
-                            case .unknown:
-                                break
-                            }
-                        }
-                        let _missingIdx: Int
-                        _check: do {
-                            guard let publishDate else {
-                            _missingIdx = 0
-                            break _check
-                }
-                guard let title else {
-                    _missingIdx = 1
-                    break _check
-                }
-                            return Post(publishDate: publishDate, title: title)
-                        }
-                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "date_published\0title")
-                    }
+                    try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
                 }
             }
             """#,
@@ -528,11 +534,12 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case name
                     case locale
                     case unknown
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -546,35 +553,65 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                 #if _endian(little)
-                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                let _buf = _cmp.buffer
-                if let _base = _buf.baseAddress {
-                    switch _buf.count {
-                    case 4:
-                        if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
-                        return .name
-                    }
-                    case 6:
-                        if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x656c616361636f6c {
-                        return .locale
-                    }
-                    default:
+                switch _count {
+                case 4:
+                    if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                    return .name
+                }
+                case 6:
+                    if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x656c616361636f6c {
+                    return .locale
+                }
+                default:
                     break
-                    }
                 }
                 return .unknown
                 #else
-                return switch UTF8SpanComparator(key) {
-                case "name":
-                    .name
-                case "locale":
-                    .locale
-                default:
-                    .unknown
+                switch _count {
+                case 4:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "name", count: 4) {
+                    return .name
                 }
+                case 6:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "locale", count: 6) {
+                    return .locale
+                }
+                default:
+                    break
+                }
+                return .unknown
                 #endif
+                    }
+
+                    struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                        var name: String? = nil
+                var locale: String? = nil
+                        init() {
+                }
+
+                        @_optimize(size)
+                        @inline(never)
+                        mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                            switch field {
+                            case .name:
+                        name = try valueDecoder.decode(String.self)
+                    case .locale:
+                        locale = try valueDecoder.decode(String.self)
+                            case .unknown:
+                        break
+                            }
+                        }
+
+                        @_optimize(size)
+                        @inline(never)
+                        consuming func _finish() throws(CodingError.Decoding) -> Config {
+                            guard let name = self.name else {
+                        try CodingError._throwMissingRequiredField("name")
+                    }
+                    return Config(name: name, locale: self.locale ?? "en")
+                        }
                     }
                 }
             }
@@ -592,57 +629,34 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Config: JSONDecodable {
+                @inline(never)
                 static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Config {
                     try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                        var name: String?
-                        var locale: String?
+                        var _s = JSONCodingFields._DecodeState()
                         _spec: do {
-                            guard try _d._trySpecField("\"name\":", into: &name, cursor: &_c) else {
+                            guard try _d._trySpecField("\"name\":", into: &_s.name, cursor: &_c) else {
                     break _spec
                 }
-                _ = try _d._trySpecField("\"locale\":", into: &locale, cursor: &_c)
+                _ = try _d._trySpecField("\"locale\":", into: &_s.locale, cursor: &_c)
                         }
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self) {
                             case .name:
-                                try _d._decodeField(into: &name)
+                                try _d._decodeField(into: &_s.name)
                             case .locale:
-                                try _d._decodeField(into: &locale)
+                                try _d._decodeField(into: &_s.locale)
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
                             _c.hasMore = try _d._advanceObjectField(&_c)
                         }
-                        guard let name else {
-                try CodingError._throwMissingRequiredField("name")
-                        }
-                        return Config(name: name, locale: locale ?? "en")
+                        return try _s._finish()
                     }
                 }
 
                 @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Config {
-                    try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                        var name: String?
-                        var locale: String?
-                        var _codingField: JSONCodingFields?
-                        try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                            _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                        } andValue: { valueDecoder throws(CodingError.Decoding) in
-                            switch _codingField! {
-                            case .name:
-                                name = try valueDecoder.decode(String.self)
-                            case .locale:
-                                locale = try valueDecoder.decode(String.self)
-                            case .unknown:
-                                break
-                            }
-                        }
-                        guard let name else {
-                try CodingError._throwMissingRequiredField("name")
-                        }
-                        return Config(name: name, locale: locale ?? "en")
-                    }
+                    try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
                 }
             }
             """#,
@@ -665,10 +679,11 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case userName
                     case unknown
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -680,35 +695,62 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                 #if _endian(little)
-                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                let _buf = _cmp.buffer
-                if let _base = _buf.baseAddress {
-                    switch _buf.count {
-                    case 8:
-                        if _NewCodableMacroSupport.loadU64(_base) == 0x656d614e72657375 {
-                        return .userName
-                    }
-                    case 9:
-                        if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6d616e5f72657375) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x656d616e5f726573)) == 0 {
-                        return .userName
-                    }
-                    default:
+                switch _count {
+                case 8:
+                    if _NewCodableMacroSupport.loadU64(_base) == 0x656d614e72657375 {
+                    return .userName
+                }
+                case 9:
+                    if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6d616e5f72657375) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x656d616e5f726573)) == 0 {
+                    return .userName
+                }
+                default:
                     break
-                    }
                 }
                 return .unknown
                 #else
-                return switch UTF8SpanComparator(key) {
-                case "userName":
-                    .userName
-                case "user_name":
-                    .userName
-                default:
-                    .unknown
+                switch _count {
+                case 8:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "userName", count: 8) {
+                    return .userName
                 }
+                case 9:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "user_name", count: 9) {
+                    return .userName
+                }
+                default:
+                    break
+                }
+                return .unknown
                 #endif
+                    }
+
+                    struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                        var userName: String? = nil
+                        init() {
+                }
+
+                        @_optimize(size)
+                        @inline(never)
+                        mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                            switch field {
+                            case .userName:
+                        userName = try valueDecoder.decode(String.self)
+                            case .unknown:
+                        break
+                            }
+                        }
+
+                        @_optimize(size)
+                        @inline(never)
+                        consuming func _finish() throws(CodingError.Decoding) -> User {
+                            guard let userName = self.userName else {
+                        try CodingError._throwMissingRequiredField("userName")
+                    }
+                    return User(userName: userName)
+                        }
                     }
                 }
             }
@@ -725,45 +767,26 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User: JSONDecodable {
+                @inline(never)
                 static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> User {
                     try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                        var userName: String?
+                        var _s = JSONCodingFields._DecodeState()
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self) {
                             case .userName:
-                                try _d._decodeField(into: &userName)
+                                try _d._decodeField(into: &_s.userName)
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
                             _c.hasMore = try _d._advanceObjectField(&_c)
                         }
-                        guard let userName else {
-                try CodingError._throwMissingRequiredField("userName")
-                        }
-                        return User(userName: userName)
+                        return try _s._finish()
                     }
                 }
 
                 @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> User {
-                    try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                        var userName: String?
-                        var _codingField: JSONCodingFields?
-                        try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                            _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                        } andValue: { valueDecoder throws(CodingError.Decoding) in
-                            switch _codingField! {
-                            case .userName:
-                                userName = try valueDecoder.decode(String.self)
-                            case .unknown:
-                                break
-                            }
-                        }
-                        guard let userName else {
-                try CodingError._throwMissingRequiredField("userName")
-                        }
-                        return User(userName: userName)
-                    }
+                    try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
                 }
             }
             """#,
@@ -786,10 +809,11 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case userName
                     case unknown
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -801,35 +825,62 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                 #if _endian(little)
-                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                let _buf = _cmp.buffer
-                if let _base = _buf.baseAddress {
-                    switch _buf.count {
-                    case 8:
-                        if _NewCodableMacroSupport.loadU64(_base) == 0x656d616e72657375 {
-                        return .userName
-                    }
-                    case 9:
-                        if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6d616e5f72657375) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x656d616e5f726573)) == 0 {
-                        return .userName
-                    }
-                    default:
+                switch _count {
+                case 8:
+                    if _NewCodableMacroSupport.loadU64(_base) == 0x656d616e72657375 {
+                    return .userName
+                }
+                case 9:
+                    if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6d616e5f72657375) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x656d616e5f726573)) == 0 {
+                    return .userName
+                }
+                default:
                     break
-                    }
                 }
                 return .unknown
                 #else
-                return switch UTF8SpanComparator(key) {
-                case "user_name":
-                    .userName
-                case "username":
-                    .userName
-                default:
-                    .unknown
+                switch _count {
+                case 8:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "username", count: 8) {
+                    return .userName
                 }
+                case 9:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "user_name", count: 9) {
+                    return .userName
+                }
+                default:
+                    break
+                }
+                return .unknown
                 #endif
+                    }
+
+                    struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                        var userName: String? = nil
+                        init() {
+                }
+
+                        @_optimize(size)
+                        @inline(never)
+                        mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                            switch field {
+                            case .userName:
+                        userName = try valueDecoder.decode(String.self)
+                            case .unknown:
+                        break
+                            }
+                        }
+
+                        @_optimize(size)
+                        @inline(never)
+                        consuming func _finish() throws(CodingError.Decoding) -> User {
+                            guard let userName = self.userName else {
+                        try CodingError._throwMissingRequiredField("user_name")
+                    }
+                    return User(userName: userName)
+                        }
                     }
                 }
             }
@@ -846,45 +897,26 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User: JSONDecodable {
+                @inline(never)
                 static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> User {
                     try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                        var userName: String?
+                        var _s = JSONCodingFields._DecodeState()
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self) {
                             case .userName:
-                                try _d._decodeField(into: &userName)
+                                try _d._decodeField(into: &_s.userName)
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
                             _c.hasMore = try _d._advanceObjectField(&_c)
                         }
-                        guard let userName else {
-                try CodingError._throwMissingRequiredField("user_name")
-                        }
-                        return User(userName: userName)
+                        return try _s._finish()
                     }
                 }
 
                 @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> User {
-                    try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                        var userName: String?
-                        var _codingField: JSONCodingFields?
-                        try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                            _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                        } andValue: { valueDecoder throws(CodingError.Decoding) in
-                            switch _codingField! {
-                            case .userName:
-                                userName = try valueDecoder.decode(String.self)
-                            case .unknown:
-                                break
-                            }
-                        }
-                        guard let userName else {
-                try CodingError._throwMissingRequiredField("user_name")
-                        }
-                        return User(userName: userName)
-                    }
+                    try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
                 }
             }
             """#,
@@ -909,11 +941,12 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case name
                     case age
                     case unknown
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -927,35 +960,74 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                 #if _endian(little)
-                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                let _buf = _cmp.buffer
-                if let _base = _buf.baseAddress {
-                    switch _buf.count {
-                    case 3:
-                        if _NewCodableMacroSupport.loadU24(_base) == 0x656761 {
-                        return .age
-                    }
-                    case 4:
-                        if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
-                        return .name
-                    }
-                    default:
+                switch _count {
+                case 3:
+                    if _NewCodableMacroSupport.loadU24(_base) == 0x656761 {
+                    return .age
+                }
+                case 4:
+                    if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                    return .name
+                }
+                default:
                     break
-                    }
                 }
                 return .unknown
                 #else
-                return switch UTF8SpanComparator(key) {
-                case "name":
-                    .name
-                case "age":
-                    .age
-                default:
-                    .unknown
+                switch _count {
+                case 3:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "age", count: 3) {
+                    return .age
                 }
+                case 4:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "name", count: 4) {
+                    return .name
+                }
+                default:
+                    break
+                }
+                return .unknown
                 #endif
+                    }
+
+                    struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                        var name: String? = nil
+                var age: Int? = nil
+                        init() {
+                }
+
+                        @_optimize(size)
+                        @inline(never)
+                        mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                            switch field {
+                            case .name:
+                        name = try valueDecoder.decode(String.self)
+                    case .age:
+                        age = try valueDecoder.decode(Int.self)
+                            case .unknown:
+                        break
+                            }
+                        }
+
+                        @_optimize(size)
+                        @inline(never)
+                        consuming func _finish() throws(CodingError.Decoding) -> Person {
+                            let _missingIdx: Int
+                    _check: do {
+                        guard let name = self.name else {
+                        _missingIdx = 0
+                        break _check
+                }
+                guard let age = self.age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                        return Person(name: name, age: age)
+                    }
+                    try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
+                        }
                     }
                 }
             }
@@ -973,77 +1045,36 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONDecodable {
+                @inline(never)
                 public static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Person {
                     try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                        var name: String?
-                        var age: Int?
+                        var _s = JSONCodingFields._DecodeState()
                         _spec: do {
-                            guard try _d._trySpecField("\"name\":", into: &name, cursor: &_c) else {
+                            guard try _d._trySpecField("\"name\":", into: &_s.name, cursor: &_c) else {
                     break _spec
                 }
-                guard try _d._trySpecField("\"age\":", into: &age, cursor: &_c) else {
+                guard try _d._trySpecField("\"age\":", into: &_s.age, cursor: &_c) else {
                     break _spec
                 }
                         }
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self) {
                             case .name:
-                                try _d._decodeField(into: &name)
+                                try _d._decodeField(into: &_s.name)
                             case .age:
-                                try _d._decodeField(into: &age)
+                                try _d._decodeField(into: &_s.age)
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
                             _c.hasMore = try _d._advanceObjectField(&_c)
                         }
-                        let _missingIdx: Int
-                        _check: do {
-                            guard let name else {
-                            _missingIdx = 0
-                            break _check
-                }
-                guard let age else {
-                    _missingIdx = 1
-                    break _check
-                }
-                            return Person(name: name, age: age)
-                        }
-                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
+                        return try _s._finish()
                     }
                 }
 
                 @_optimize(size)
                 public static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Person {
-                    try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                        var name: String?
-                        var age: Int?
-                        var _codingField: JSONCodingFields?
-                        try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                            _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                        } andValue: { valueDecoder throws(CodingError.Decoding) in
-                            switch _codingField! {
-                            case .name:
-                                name = try valueDecoder.decode(String.self)
-                            case .age:
-                                age = try valueDecoder.decode(Int.self)
-                            case .unknown:
-                                break
-                            }
-                        }
-                        let _missingIdx: Int
-                        _check: do {
-                            guard let name else {
-                            _missingIdx = 0
-                            break _check
-                }
-                guard let age else {
-                    _missingIdx = 1
-                    break _check
-                }
-                            return Person(name: name, age: age)
-                        }
-                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
-                    }
+                    try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
                 }
             }
             """#,
@@ -1066,10 +1097,11 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case name
                     case unknown
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -1081,29 +1113,54 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                 #if _endian(little)
-                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                let _buf = _cmp.buffer
-                if let _base = _buf.baseAddress {
-                    switch _buf.count {
-                    case 4:
-                        if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
-                        return .name
-                    }
-                    default:
+                switch _count {
+                case 4:
+                    if _NewCodableMacroSupport.loadU32(_base) == 0x656d616e {
+                    return .name
+                }
+                default:
                     break
-                    }
                 }
                 return .unknown
                 #else
-                return switch UTF8SpanComparator(key) {
-                case "name":
-                    .name
-                default:
-                    .unknown
+                switch _count {
+                case 4:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "name", count: 4) {
+                    return .name
                 }
+                default:
+                    break
+                }
+                return .unknown
                 #endif
+                    }
+
+                    struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                        var name: String? = nil
+                        init() {
+                }
+
+                        @_optimize(size)
+                        @inline(never)
+                        mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                            switch field {
+                            case .name:
+                        name = try valueDecoder.decode(String.self)
+                            case .unknown:
+                        break
+                            }
+                        }
+
+                        @_optimize(size)
+                        @inline(never)
+                        consuming func _finish() throws(CodingError.Decoding) -> Person {
+                            guard let name = self.name else {
+                        try CodingError._throwMissingRequiredField("name")
+                    }
+                    return Person(name: name)
+                        }
                     }
                 }
             }
@@ -1120,45 +1177,26 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONDecodable {
+                @inline(never)
                 package static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Person {
                     try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                        var name: String?
+                        var _s = JSONCodingFields._DecodeState()
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self) {
                             case .name:
-                                try _d._decodeField(into: &name)
+                                try _d._decodeField(into: &_s.name)
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
                             _c.hasMore = try _d._advanceObjectField(&_c)
                         }
-                        guard let name else {
-                try CodingError._throwMissingRequiredField("name")
-                        }
-                        return Person(name: name)
+                        return try _s._finish()
                     }
                 }
 
                 @_optimize(size)
                 package static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Person {
-                    try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                        var name: String?
-                        var _codingField: JSONCodingFields?
-                        try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                            _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                        } andValue: { valueDecoder throws(CodingError.Decoding) in
-                            switch _codingField! {
-                            case .name:
-                                name = try valueDecoder.decode(String.self)
-                            case .unknown:
-                                break
-                            }
-                        }
-                        guard let name else {
-                try CodingError._throwMissingRequiredField("name")
-                        }
-                        return Person(name: name)
-                    }
+                    try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
                 }
             }
             """#,
@@ -1205,7 +1243,7 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Direction {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case north
                     case south
 
@@ -1220,35 +1258,35 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                         #if _endian(little)
-                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                        let _buf = _cmp.buffer
-                        if let _base = _buf.baseAddress {
-                            switch _buf.count {
-                            case 5:
-                                switch _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) {
-                                case 0x6874726f74726f6e:
-                                return .north
-                                case 0x6874756f74756f73:
-                                return .south
-                                default:
-                                break
-                                }
+                        switch _count {
+                        case 5:
+                            switch _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) {
+                            case 0x6874726f74726f6e:
+                            return .north
+                            case 0x6874756f74756f73:
+                            return .south
                             default:
                             break
                             }
-                        }
-                        try CodingError._throwUnknownKey(key)
-                        #else
-                        return switch UTF8SpanComparator(key) {
-                        case "north":
-                            .north
-                        case "south":
-                            .south
                         default:
-                            try CodingError._throwUnknownKey(key)
+                            break
                         }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
+                        #else
+                        switch _count {
+                        case 5:
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "north", count: 5) {
+                            return .north
+                        }
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "south", count: 5) {
+                            return .south
+                        }
+                        default:
+                            break
+                        }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
                         #endif
                     }
                 }
@@ -1305,7 +1343,7 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case circle
                     case point
 
@@ -1320,38 +1358,39 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                         #if _endian(little)
-                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                        let _buf = _cmp.buffer
-                        if let _base = _buf.baseAddress {
-                            switch _buf.count {
-                            case 5:
-                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x746e696f6e696f70 {
-                                return .point
-                            }
-                            case 6:
-                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x656c637263726963 {
-                                return .circle
-                            }
-                            default:
-                            break
-                            }
+                        switch _count {
+                        case 5:
+                            if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x746e696f6e696f70 {
+                            return .point
                         }
-                        try CodingError._throwUnknownKey(key)
-                        #else
-                        return switch UTF8SpanComparator(key) {
-                        case "circle":
-                            .circle
-                        case "point":
-                            .point
+                        case 6:
+                            if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x656c637263726963 {
+                            return .circle
+                        }
                         default:
-                            try CodingError._throwUnknownKey(key)
+                            break
                         }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
+                        #else
+                        switch _count {
+                        case 5:
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "point", count: 5) {
+                            return .point
+                        }
+                        case 6:
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "circle", count: 6) {
+                            return .circle
+                        }
+                        default:
+                            break
+                        }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
                         #endif
                     }
 
-                    enum CircleFields: JSONOptimizedCodingField {
+                    enum CircleFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                         case radius
 
                         @_optimize(size)
@@ -1363,28 +1402,27 @@ struct JSONCodableMacroTests {
                         }
 
                         @inline(never)
-                        static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CircleFields {
+                        static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> CircleFields {
                         #if _endian(little)
-                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                        let _buf = _cmp.buffer
-                        if let _base = _buf.baseAddress {
-                            switch _buf.count {
-                            case 6:
-                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x7375696469646172 {
-                                return .radius
-                            }
-                            default:
-                            break
-                            }
+                        switch _count {
+                        case 6:
+                            if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x7375696469646172 {
+                            return .radius
                         }
-                        try CodingError._throwUnknownKey(key)
-                        #else
-                        return switch UTF8SpanComparator(key) {
-                        case "radius":
-                            .radius
                         default:
-                            try CodingError._throwUnknownKey(key)
+                            break
                         }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
+                        #else
+                        switch _count {
+                        case 6:
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "radius", count: 6) {
+                            return .radius
+                        }
+                        default:
+                            break
+                        }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
                         #endif
                         }
 
@@ -1392,7 +1430,7 @@ struct JSONCodableMacroTests {
                         static func decode(from decoder: inout some JSONDictionaryDecoder & ~Escapable) throws(CodingError.Decoding) -> Shape {
                             var radius: Double?
                             var _field: CircleFields?
-                            try decoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
+                            try decoder._decodeEachFieldCompact { fieldDecoder throws(CodingError.Decoding) in
                                 _field = try fieldDecoder.decode(CircleFields.self)
                             } andValue: { valueDecoder throws(CodingError.Decoding) in
                                 switch _field! {
@@ -1462,7 +1500,7 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Shape {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case circle
                     case point
 
@@ -1477,38 +1515,39 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                         #if _endian(little)
-                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                        let _buf = _cmp.buffer
-                        if let _base = _buf.baseAddress {
-                            switch _buf.count {
-                            case 5:
-                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x746e696f6e696f70 {
-                                return .point
-                            }
-                            case 6:
-                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x656c637263726963 {
-                                return .circle
-                            }
-                            default:
-                            break
-                            }
+                        switch _count {
+                        case 5:
+                            if _NewCodableMacroSupport.loadPacked5to7(_base, count: 5) == 0x746e696f6e696f70 {
+                            return .point
                         }
-                        try CodingError._throwUnknownKey(key)
-                        #else
-                        return switch UTF8SpanComparator(key) {
-                        case "circle":
-                            .circle
-                        case "point":
-                            .point
+                        case 6:
+                            if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x656c637263726963 {
+                            return .circle
+                        }
                         default:
-                            try CodingError._throwUnknownKey(key)
+                            break
                         }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
+                        #else
+                        switch _count {
+                        case 5:
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "point", count: 5) {
+                            return .point
+                        }
+                        case 6:
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "circle", count: 6) {
+                            return .circle
+                        }
+                        default:
+                            break
+                        }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
                         #endif
                     }
 
-                    enum CircleFields: JSONOptimizedCodingField {
+                    enum CircleFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                         case radius
 
                         @_optimize(size)
@@ -1520,28 +1559,27 @@ struct JSONCodableMacroTests {
                         }
 
                         @inline(never)
-                        static func field(for key: UTF8Span) throws(CodingError.Decoding) -> CircleFields {
+                        static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> CircleFields {
                         #if _endian(little)
-                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                        let _buf = _cmp.buffer
-                        if let _base = _buf.baseAddress {
-                            switch _buf.count {
-                            case 6:
-                                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x7375696469646172 {
-                                return .radius
-                            }
-                            default:
-                            break
-                            }
+                        switch _count {
+                        case 6:
+                            if _NewCodableMacroSupport.loadPacked5to7(_base, count: 6) == 0x7375696469646172 {
+                            return .radius
                         }
-                        try CodingError._throwUnknownKey(key)
-                        #else
-                        return switch UTF8SpanComparator(key) {
-                        case "radius":
-                            .radius
                         default:
-                            try CodingError._throwUnknownKey(key)
+                            break
                         }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
+                        #else
+                        switch _count {
+                        case 6:
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "radius", count: 6) {
+                            return .radius
+                        }
+                        default:
+                            break
+                        }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
                         #endif
                         }
 
@@ -1549,7 +1587,7 @@ struct JSONCodableMacroTests {
                         static func decode(from decoder: inout some JSONDictionaryDecoder & ~Escapable) throws(CodingError.Decoding) -> Shape {
                             var radius: Double?
                             var _field: CircleFields?
-                            try decoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
+                            try decoder._decodeEachFieldCompact { fieldDecoder throws(CodingError.Decoding) in
                                 _field = try fieldDecoder.decode(CircleFields.self)
                             } andValue: { valueDecoder throws(CodingError.Decoding) in
                                 switch _field! {
@@ -1619,7 +1657,7 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case inProgress
                     case done
 
@@ -1634,34 +1672,35 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                         #if _endian(little)
-                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                        let _buf = _cmp.buffer
-                        if let _base = _buf.baseAddress {
-                            switch _buf.count {
-                            case 4:
-                                if _NewCodableMacroSupport.loadU32(_base) == 0x656e6f64 {
-                                return .done
-                            }
-                            case 11:
-                                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x72676f72705f6e69) | (_NewCodableMacroSupport.loadU64(_base, offset: 3) ^ 0x73736572676f7270)) == 0 {
-                                return .inProgress
-                            }
-                            default:
-                            break
-                            }
+                        switch _count {
+                        case 4:
+                            if _NewCodableMacroSupport.loadU32(_base) == 0x656e6f64 {
+                            return .done
                         }
-                        try CodingError._throwUnknownKey(key)
-                        #else
-                        return switch UTF8SpanComparator(key) {
-                        case "in_progress":
-                            .inProgress
-                        case "done":
-                            .done
+                        case 11:
+                            if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x72676f72705f6e69) | (_NewCodableMacroSupport.loadU64(_base, offset: 3) ^ 0x73736572676f7270)) == 0 {
+                            return .inProgress
+                        }
                         default:
-                            try CodingError._throwUnknownKey(key)
+                            break
                         }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
+                        #else
+                        switch _count {
+                        case 4:
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "done", count: 4) {
+                            return .done
+                        }
+                        case 11:
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "in_progress", count: 11) {
+                            return .inProgress
+                        }
+                        default:
+                            break
+                        }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
                         #endif
                     }
                 }
@@ -1718,7 +1757,7 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Status {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case inProgress
                     case done
 
@@ -1733,45 +1772,47 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                         #if _endian(little)
-                        let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                        let _buf = _cmp.buffer
-                        if let _base = _buf.baseAddress {
-                            switch _buf.count {
-                            case 4:
-                                if _NewCodableMacroSupport.loadU32(_base) == 0x656e6f64 {
-                                return .done
+                        switch _count {
+                        case 4:
+                            if _NewCodableMacroSupport.loadU32(_base) == 0x656e6f64 {
+                            return .done
+                        }
+                        case 11:
+                            switch _NewCodableMacroSupport.loadU64(_base) {
+                            case 0x72676f72705f6e69:
+                                if _NewCodableMacroSupport.loadU64(_base, offset: 3) == 0x73736572676f7270 {
+                                return .inProgress
                             }
-                            case 11:
-                                switch _NewCodableMacroSupport.loadU64(_base) {
-                                case 0x72676f72705f6e69:
-                                    if _NewCodableMacroSupport.loadU64(_base, offset: 3) == 0x73736572676f7270 {
-                                    return .inProgress
-                                }
-                                case 0x72676f72702d6e69:
-                                    if _NewCodableMacroSupport.loadU64(_base, offset: 3) == 0x73736572676f7270 {
-                                    return .inProgress
-                                }
-                                default:
-                                break
-                                }
+                            case 0x72676f72702d6e69:
+                                if _NewCodableMacroSupport.loadU64(_base, offset: 3) == 0x73736572676f7270 {
+                                return .inProgress
+                            }
                             default:
                             break
                             }
-                        }
-                        try CodingError._throwUnknownKey(key)
-                        #else
-                        return switch UTF8SpanComparator(key) {
-                        case "in_progress":
-                            .inProgress
-                        case "in-progress":
-                            .inProgress
-                        case "done":
-                            .done
                         default:
-                            try CodingError._throwUnknownKey(key)
+                            break
                         }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
+                        #else
+                        switch _count {
+                        case 4:
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "done", count: 4) {
+                            return .done
+                        }
+                        case 11:
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "in_progress", count: 11) {
+                            return .inProgress
+                        }
+                            if _NewCodableMacroSupport.rawBytesEqual(_base, "in-progress", count: 11) {
+                            return .inProgress
+                        }
+                        default:
+                            break
+                        }
+                        try CodingError._throwUnknownKey(rawBytes: _base, count: _count)
                         #endif
                     }
                 }
@@ -1831,10 +1872,11 @@ struct JSONCodableMacroTests {
 
         @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
         extension MyType {
-            enum JSONCodingFields: JSONOptimizedCodingField {
+            enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                 case foo
                 case unknown
 
+                @inline(never)
                 @_optimize(size)
                 var staticString: StaticString {
                     switch self {
@@ -1846,29 +1888,54 @@ struct JSONCodableMacroTests {
                 }
 
                 @inline(never)
-                static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
             #if _endian(little)
-            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-            let _buf = _cmp.buffer
-            if let _base = _buf.baseAddress {
-                switch _buf.count {
-                case 3:
-                    if _NewCodableMacroSupport.loadU24(_base) == 0x6f6f66 {
-                    return .foo
-                }
-                default:
+            switch _count {
+            case 3:
+                if _NewCodableMacroSupport.loadU24(_base) == 0x6f6f66 {
+                return .foo
+            }
+            default:
                 break
-                }
             }
             return .unknown
             #else
-            return switch UTF8SpanComparator(key) {
-            case "foo":
-                .foo
-            default:
-                .unknown
+            switch _count {
+            case 3:
+                if _NewCodableMacroSupport.rawBytesEqual(_base, "foo", count: 3) {
+                return .foo
             }
+            default:
+                break
+            }
+            return .unknown
             #endif
+                }
+
+                struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                    var foo: Date? = nil
+                    init() {
+            }
+
+                    @_optimize(size)
+                    @inline(never)
+                    mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                        switch field {
+                        case .foo:
+                    foo = try valueDecoder.decode(using: .dateFormat(.iso8601))
+                        case .unknown:
+                    break
+                        }
+                    }
+
+                    @_optimize(size)
+                    @inline(never)
+                    consuming func _finish() throws(CodingError.Decoding) -> MyType {
+                        guard let foo = self.foo else {
+                    try CodingError._throwMissingRequiredField("foo")
+                }
+                return MyType(foo: foo)
+                    }
                 }
             }
         }
@@ -1887,45 +1954,26 @@ struct JSONCodableMacroTests {
 
         @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
         extension MyType: JSONDecodable {
+            @inline(never)
             static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> MyType {
                 try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                    var foo: Date?
+                    var _s = JSONCodingFields._DecodeState()
                     while _c.hasMore {
                         switch try _d._readFieldKey(JSONCodingFields.self) {
                         case .foo:
-                            foo = try _d.decode(using: .dateFormat(.iso8601))
+                            _s.foo = try _d.decode(using: .dateFormat(.iso8601))
                         case .unknown:
                             try _d._skipUnknownValue(&_c)
                         }
                         _c.hasMore = try _d._advanceObjectField(&_c)
                     }
-                    guard let foo else {
-            try CodingError._throwMissingRequiredField("foo")
-                    }
-                    return MyType(foo: foo)
+                    return try _s._finish()
                 }
             }
 
             @_optimize(size)
             static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> MyType {
-                try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                    var foo: Date?
-                    var _codingField: JSONCodingFields?
-                    try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                        _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                    } andValue: { valueDecoder throws(CodingError.Decoding) in
-                        switch _codingField! {
-                        case .foo:
-                            foo = try valueDecoder.decode(using: .dateFormat(.iso8601))
-                        case .unknown:
-                            break
-                        }
-                    }
-                    guard let foo else {
-            try CodingError._throwMissingRequiredField("foo")
-                    }
-                    return MyType(foo: foo)
-                }
+                try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
             }
         }
         """#,
@@ -1949,10 +1997,11 @@ struct JSONCodableMacroTests {
 
         @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
         extension MyType {
-            enum JSONCodingFields: JSONOptimizedCodingField {
+            enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                 case timestamp
                 case unknown
 
+                @inline(never)
                 @_optimize(size)
                 var staticString: StaticString {
                     switch self {
@@ -1964,29 +2013,54 @@ struct JSONCodableMacroTests {
                 }
 
                 @inline(never)
-                static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
             #if _endian(little)
-            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-            let _buf = _cmp.buffer
-            if let _base = _buf.baseAddress {
-                switch _buf.count {
-                case 9:
-                    if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6d617473656d6974) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x706d617473656d69)) == 0 {
-                    return .timestamp
-                }
-                default:
+            switch _count {
+            case 9:
+                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6d617473656d6974) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x706d617473656d69)) == 0 {
+                return .timestamp
+            }
+            default:
                 break
-                }
             }
             return .unknown
             #else
-            return switch UTF8SpanComparator(key) {
-            case "timestamp":
-                .timestamp
-            default:
-                .unknown
+            switch _count {
+            case 9:
+                if _NewCodableMacroSupport.rawBytesEqual(_base, "timestamp", count: 9) {
+                return .timestamp
             }
+            default:
+                break
+            }
+            return .unknown
             #endif
+                }
+
+                struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                    var timestamp: Date? = nil
+                    init() {
+            }
+
+                    @_optimize(size)
+                    @inline(never)
+                    mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                        switch field {
+                        case .timestamp:
+                    timestamp = try valueDecoder.decode(using: .dateFormat(.iso8601(.init(includingFractionalSeconds: true))))
+                        case .unknown:
+                    break
+                        }
+                    }
+
+                    @_optimize(size)
+                    @inline(never)
+                    consuming func _finish() throws(CodingError.Decoding) -> MyType {
+                        guard let timestamp = self.timestamp else {
+                    try CodingError._throwMissingRequiredField("timestamp")
+                }
+                return MyType(timestamp: timestamp)
+                    }
                 }
             }
         }
@@ -2005,45 +2079,26 @@ struct JSONCodableMacroTests {
 
         @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
         extension MyType: JSONDecodable {
+            @inline(never)
             static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> MyType {
                 try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                    var timestamp: Date?
+                    var _s = JSONCodingFields._DecodeState()
                     while _c.hasMore {
                         switch try _d._readFieldKey(JSONCodingFields.self) {
                         case .timestamp:
-                            timestamp = try _d.decode(using: .dateFormat(.iso8601(.init(includingFractionalSeconds: true))))
+                            _s.timestamp = try _d.decode(using: .dateFormat(.iso8601(.init(includingFractionalSeconds: true))))
                         case .unknown:
                             try _d._skipUnknownValue(&_c)
                         }
                         _c.hasMore = try _d._advanceObjectField(&_c)
                     }
-                    guard let timestamp else {
-            try CodingError._throwMissingRequiredField("timestamp")
-                    }
-                    return MyType(timestamp: timestamp)
+                    return try _s._finish()
                 }
             }
 
             @_optimize(size)
             static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> MyType {
-                try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                    var timestamp: Date?
-                    var _codingField: JSONCodingFields?
-                    try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                        _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                    } andValue: { valueDecoder throws(CodingError.Decoding) in
-                        switch _codingField! {
-                        case .timestamp:
-                            timestamp = try valueDecoder.decode(using: .dateFormat(.iso8601(.init(includingFractionalSeconds: true))))
-                        case .unknown:
-                            break
-                        }
-                    }
-                    guard let timestamp else {
-            try CodingError._throwMissingRequiredField("timestamp")
-                    }
-                    return MyType(timestamp: timestamp)
-                }
+                try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
             }
         }
         """#,
@@ -2067,10 +2122,11 @@ struct JSONCodableMacroTests {
 
         @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
         extension MyType {
-            enum JSONCodingFields: JSONOptimizedCodingField {
+            enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                 case payload
                 case unknown
 
+                @inline(never)
                 @_optimize(size)
                 var staticString: StaticString {
                     switch self {
@@ -2082,29 +2138,54 @@ struct JSONCodableMacroTests {
                 }
 
                 @inline(never)
-                static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
             #if _endian(little)
-            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-            let _buf = _cmp.buffer
-            if let _base = _buf.baseAddress {
-                switch _buf.count {
-                case 7:
-                    if _NewCodableMacroSupport.loadPacked5to7(_base, count: 7) == 0x64616f6c6c796170 {
-                    return .payload
-                }
-                default:
+            switch _count {
+            case 7:
+                if _NewCodableMacroSupport.loadPacked5to7(_base, count: 7) == 0x64616f6c6c796170 {
+                return .payload
+            }
+            default:
                 break
-                }
             }
             return .unknown
             #else
-            return switch UTF8SpanComparator(key) {
-            case "payload":
-                .payload
-            default:
-                .unknown
+            switch _count {
+            case 7:
+                if _NewCodableMacroSupport.rawBytesEqual(_base, "payload", count: 7) {
+                return .payload
             }
+            default:
+                break
+            }
+            return .unknown
             #endif
+                }
+
+                struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                    var payload: Data? = nil
+                    init() {
+            }
+
+                    @_optimize(size)
+                    @inline(never)
+                    mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                        switch field {
+                        case .payload:
+                    payload = try valueDecoder.decode(using: .base64)
+                        case .unknown:
+                    break
+                        }
+                    }
+
+                    @_optimize(size)
+                    @inline(never)
+                    consuming func _finish() throws(CodingError.Decoding) -> MyType {
+                        guard let payload = self.payload else {
+                    try CodingError._throwMissingRequiredField("payload")
+                }
+                return MyType(payload: payload)
+                    }
                 }
             }
         }
@@ -2123,45 +2204,26 @@ struct JSONCodableMacroTests {
 
         @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
         extension MyType: JSONDecodable {
+            @inline(never)
             static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> MyType {
                 try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                    var payload: Data?
+                    var _s = JSONCodingFields._DecodeState()
                     while _c.hasMore {
                         switch try _d._readFieldKey(JSONCodingFields.self) {
                         case .payload:
-                            payload = try _d.decode(using: .base64)
+                            _s.payload = try _d.decode(using: .base64)
                         case .unknown:
                             try _d._skipUnknownValue(&_c)
                         }
                         _c.hasMore = try _d._advanceObjectField(&_c)
                     }
-                    guard let payload else {
-            try CodingError._throwMissingRequiredField("payload")
-                    }
-                    return MyType(payload: payload)
+                    return try _s._finish()
                 }
             }
 
             @_optimize(size)
             static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> MyType {
-                try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                    var payload: Data?
-                    var _codingField: JSONCodingFields?
-                    try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                        _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                    } andValue: { valueDecoder throws(CodingError.Decoding) in
-                        switch _codingField! {
-                        case .payload:
-                            payload = try valueDecoder.decode(using: .base64)
-                        case .unknown:
-                            break
-                        }
-                    }
-                    guard let payload else {
-            try CodingError._throwMissingRequiredField("payload")
-                    }
-                    return MyType(payload: payload)
-                }
+                try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
             }
         }
         """#,
@@ -2190,12 +2252,13 @@ struct JSONCodableMacroTests {
 
         @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
         extension MyType {
-            enum JSONCodingFields: JSONOptimizedCodingField {
+            enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                 case createdAt
                 case name
                 case data
                 case unknown
 
+                @inline(never)
                 @_optimize(size)
                 var staticString: StaticString {
                     switch self {
@@ -2211,42 +2274,89 @@ struct JSONCodableMacroTests {
                 }
 
                 @inline(never)
-                static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
             #if _endian(little)
-            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-            let _buf = _cmp.buffer
-            if let _base = _buf.baseAddress {
-                switch _buf.count {
-                case 4:
-                    switch _NewCodableMacroSupport.loadU32(_base) {
-                    case 0x656d616e:
-                    return .name
-                    case 0x61746164:
-                    return .data
-                    default:
-                    break
-                    }
-                case 9:
-                    if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x4164657461657263) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x7441646574616572)) == 0 {
-                    return .createdAt
-                }
+            switch _count {
+            case 4:
+                switch _NewCodableMacroSupport.loadU32(_base) {
+                case 0x656d616e:
+                return .name
+                case 0x61746164:
+                return .data
                 default:
                 break
                 }
+            case 9:
+                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x4164657461657263) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x7441646574616572)) == 0 {
+                return .createdAt
+            }
+            default:
+                break
             }
             return .unknown
             #else
-            return switch UTF8SpanComparator(key) {
-            case "createdAt":
-                .createdAt
-            case "name":
-                .name
-            case "data":
-                .data
-            default:
-                .unknown
+            switch _count {
+            case 4:
+                if _NewCodableMacroSupport.rawBytesEqual(_base, "name", count: 4) {
+                return .name
             }
+                if _NewCodableMacroSupport.rawBytesEqual(_base, "data", count: 4) {
+                return .data
+            }
+            case 9:
+                if _NewCodableMacroSupport.rawBytesEqual(_base, "createdAt", count: 9) {
+                return .createdAt
+            }
+            default:
+                break
+            }
+            return .unknown
             #endif
+                }
+
+                struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                    var createdAt: Date? = nil
+            var name: String? = nil
+            var data: Data? = nil
+                    init() {
+            }
+
+                    @_optimize(size)
+                    @inline(never)
+                    mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                        switch field {
+                        case .createdAt:
+                    createdAt = try valueDecoder.decode(using: .dateFormat(.iso8601))
+                case .name:
+                    name = try valueDecoder.decode(String.self)
+                case .data:
+                    data = try valueDecoder.decode(using: .base64)
+                        case .unknown:
+                    break
+                        }
+                    }
+
+                    @_optimize(size)
+                    @inline(never)
+                    consuming func _finish() throws(CodingError.Decoding) -> MyType {
+                        let _missingIdx: Int
+                _check: do {
+                    guard let createdAt = self.createdAt else {
+                    _missingIdx = 0
+                    break _check
+            }
+            guard let name = self.name else {
+                _missingIdx = 1
+                break _check
+            }
+            guard let data = self.data else {
+                _missingIdx = 2
+                break _check
+            }
+                    return MyType(createdAt: createdAt, name: name, data: data)
+                }
+                try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "createdAt\0name\0data")
+                    }
                 }
             }
         }
@@ -2269,83 +2379,30 @@ struct JSONCodableMacroTests {
 
         @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
         extension MyType: JSONDecodable {
+            @inline(never)
             static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> MyType {
                 try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                    var createdAt: Date?
-                    var name: String?
-                    var data: Data?
+                    var _s = JSONCodingFields._DecodeState()
                     while _c.hasMore {
                         switch try _d._readFieldKey(JSONCodingFields.self) {
                         case .createdAt:
-                            createdAt = try _d.decode(using: .dateFormat(.iso8601))
+                            _s.createdAt = try _d.decode(using: .dateFormat(.iso8601))
                         case .name:
-                            try _d._decodeField(into: &name)
+                            try _d._decodeField(into: &_s.name)
                         case .data:
-                            data = try _d.decode(using: .base64)
+                            _s.data = try _d.decode(using: .base64)
                         case .unknown:
                             try _d._skipUnknownValue(&_c)
                         }
                         _c.hasMore = try _d._advanceObjectField(&_c)
                     }
-                    let _missingIdx: Int
-                    _check: do {
-                        guard let createdAt else {
-                        _missingIdx = 0
-                        break _check
-            }
-            guard let name else {
-                _missingIdx = 1
-                break _check
-            }
-            guard let data else {
-                _missingIdx = 2
-                break _check
-            }
-                        return MyType(createdAt: createdAt, name: name, data: data)
-                    }
-                    try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "createdAt\0name\0data")
+                    return try _s._finish()
                 }
             }
 
             @_optimize(size)
             static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> MyType {
-                try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                    var createdAt: Date?
-                    var name: String?
-                    var data: Data?
-                    var _codingField: JSONCodingFields?
-                    try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                        _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                    } andValue: { valueDecoder throws(CodingError.Decoding) in
-                        switch _codingField! {
-                        case .createdAt:
-                            createdAt = try valueDecoder.decode(using: .dateFormat(.iso8601))
-                        case .name:
-                            name = try valueDecoder.decode(String.self)
-                        case .data:
-                            data = try valueDecoder.decode(using: .base64)
-                        case .unknown:
-                            break
-                        }
-                    }
-                    let _missingIdx: Int
-                    _check: do {
-                        guard let createdAt else {
-                        _missingIdx = 0
-                        break _check
-            }
-            guard let name else {
-                _missingIdx = 1
-                break _check
-            }
-            guard let data else {
-                _missingIdx = 2
-                break _check
-            }
-                        return MyType(createdAt: createdAt, name: name, data: data)
-                    }
-                    try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "createdAt\0name\0data")
-                }
+                try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
             }
         }
         """#,
@@ -2367,10 +2424,11 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension CodableByDictionaryWithLosslessKeyAndArrayValue {
-                enum JSONCodingFields: JSONOptimizedCodingField {
+                enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                     case schedule
                     case unknown
 
+                    @inline(never)
                     @_optimize(size)
                     var staticString: StaticString {
                         switch self {
@@ -2382,29 +2440,54 @@ struct JSONCodableMacroTests {
                     }
 
                     @inline(never)
-                    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                    static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
                 #if _endian(little)
-                let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-                let _buf = _cmp.buffer
-                if let _base = _buf.baseAddress {
-                    switch _buf.count {
-                    case 8:
-                        if _NewCodableMacroSupport.loadU64(_base) == 0x656c756465686373 {
-                        return .schedule
-                    }
-                    default:
+                switch _count {
+                case 8:
+                    if _NewCodableMacroSupport.loadU64(_base) == 0x656c756465686373 {
+                    return .schedule
+                }
+                default:
                     break
-                    }
                 }
                 return .unknown
                 #else
-                return switch UTF8SpanComparator(key) {
-                case "schedule":
-                    .schedule
-                default:
-                    .unknown
+                switch _count {
+                case 8:
+                    if _NewCodableMacroSupport.rawBytesEqual(_base, "schedule", count: 8) {
+                    return .schedule
                 }
+                default:
+                    break
+                }
+                return .unknown
                 #endif
+                    }
+
+                    struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                        var schedule: [UInt8: [Date]]? = nil
+                        init() {
+                }
+
+                        @_optimize(size)
+                        @inline(never)
+                        mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                            switch field {
+                            case .schedule:
+                        schedule = try valueDecoder.decode(using: .dictionary(key: .passthrough(), value: .array(.dateFormat(.iso8601))))
+                            case .unknown:
+                        break
+                            }
+                        }
+
+                        @_optimize(size)
+                        @inline(never)
+                        consuming func _finish() throws(CodingError.Decoding) -> CodableByDictionaryWithLosslessKeyAndArrayValue {
+                            guard let schedule = self.schedule else {
+                        try CodingError._throwMissingRequiredField("schedule")
+                    }
+                    return CodableByDictionaryWithLosslessKeyAndArrayValue(schedule: schedule)
+                        }
                     }
                 }
             }
@@ -2423,45 +2506,26 @@ struct JSONCodableMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension CodableByDictionaryWithLosslessKeyAndArrayValue: JSONDecodable {
+                @inline(never)
                 static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> CodableByDictionaryWithLosslessKeyAndArrayValue {
                     try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                        var schedule: [UInt8: [Date]]?
+                        var _s = JSONCodingFields._DecodeState()
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self) {
                             case .schedule:
-                                schedule = try _d.decode(using: .dictionary(key: .passthrough(), value: .array(.dateFormat(.iso8601))))
+                                _s.schedule = try _d.decode(using: .dictionary(key: .passthrough(), value: .array(.dateFormat(.iso8601))))
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
                             _c.hasMore = try _d._advanceObjectField(&_c)
                         }
-                        guard let schedule else {
-                try CodingError._throwMissingRequiredField("schedule")
-                        }
-                        return CodableByDictionaryWithLosslessKeyAndArrayValue(schedule: schedule)
+                        return try _s._finish()
                     }
                 }
 
                 @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> CodableByDictionaryWithLosslessKeyAndArrayValue {
-                    try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                        var schedule: [UInt8: [Date]]?
-                        var _codingField: JSONCodingFields?
-                        try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                            _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                        } andValue: { valueDecoder throws(CodingError.Decoding) in
-                            switch _codingField! {
-                            case .schedule:
-                                schedule = try valueDecoder.decode(using: .dictionary(key: .passthrough(), value: .array(.dateFormat(.iso8601))))
-                            case .unknown:
-                                break
-                            }
-                        }
-                        guard let schedule else {
-                try CodingError._throwMissingRequiredField("schedule")
-                        }
-                        return CodableByDictionaryWithLosslessKeyAndArrayValue(schedule: schedule)
-                    }
+                    try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
                 }
             }
             """#,
@@ -2496,13 +2560,14 @@ struct JSONCodableMacroTests {
 
         @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
         extension BadStrategies {
-            enum JSONCodingFields: JSONOptimizedCodingField {
+            enum JSONCodingFields: JSONOptimizedCodingField, _JSONRawKeyDecodingField {
                 case tooManyArray
                 case emptyArray
                 case emptyDict
                 case tooManyDict
                 case unknown
 
+                @inline(never)
                 @_optimize(size)
                 var staticString: StaticString {
                     switch self {
@@ -2520,47 +2585,104 @@ struct JSONCodableMacroTests {
                 }
 
                 @inline(never)
-                static func field(for key: UTF8Span) throws(CodingError.Decoding) -> JSONCodingFields {
+                static func _fieldRawBytes(_ _base: UnsafePointer<UInt8>, count _count: Int) throws(CodingError.Decoding) -> JSONCodingFields {
             #if _endian(little)
-            let _cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-            let _buf = _cmp.buffer
-            if let _base = _buf.baseAddress {
-                switch _buf.count {
-                case 9:
-                    if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6369447974706d65) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x746369447974706d)) == 0 {
-                    return .emptyDict
-                }
-                case 10:
-                    if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x7272417974706d65) | (_NewCodableMacroSupport.loadU64(_base, offset: 2) ^ 0x7961727241797470)) == 0 {
-                    return .emptyArray
-                }
-                case 11:
-                    if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x44796e614d6f6f74) | (_NewCodableMacroSupport.loadU64(_base, offset: 3) ^ 0x74636944796e614d)) == 0 {
-                    return .tooManyDict
-                }
-                case 12:
-                    if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x41796e614d6f6f74) | (_NewCodableMacroSupport.loadU64(_base, offset: 4) ^ 0x7961727241796e61)) == 0 {
-                    return .tooManyArray
-                }
-                default:
+            switch _count {
+            case 9:
+                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x6369447974706d65) | (_NewCodableMacroSupport.loadU64(_base, offset: 1) ^ 0x746369447974706d)) == 0 {
+                return .emptyDict
+            }
+            case 10:
+                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x7272417974706d65) | (_NewCodableMacroSupport.loadU64(_base, offset: 2) ^ 0x7961727241797470)) == 0 {
+                return .emptyArray
+            }
+            case 11:
+                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x44796e614d6f6f74) | (_NewCodableMacroSupport.loadU64(_base, offset: 3) ^ 0x74636944796e614d)) == 0 {
+                return .tooManyDict
+            }
+            case 12:
+                if ((_NewCodableMacroSupport.loadU64(_base) ^ 0x41796e614d6f6f74) | (_NewCodableMacroSupport.loadU64(_base, offset: 4) ^ 0x7961727241796e61)) == 0 {
+                return .tooManyArray
+            }
+            default:
                 break
-                }
             }
             return .unknown
             #else
-            return switch UTF8SpanComparator(key) {
-            case "tooManyArray":
-                .tooManyArray
-            case "emptyArray":
-                .emptyArray
-            case "emptyDict":
-                .emptyDict
-            case "tooManyDict":
-                .tooManyDict
-            default:
-                .unknown
+            switch _count {
+            case 9:
+                if _NewCodableMacroSupport.rawBytesEqual(_base, "emptyDict", count: 9) {
+                return .emptyDict
             }
+            case 10:
+                if _NewCodableMacroSupport.rawBytesEqual(_base, "emptyArray", count: 10) {
+                return .emptyArray
+            }
+            case 11:
+                if _NewCodableMacroSupport.rawBytesEqual(_base, "tooManyDict", count: 11) {
+                return .tooManyDict
+            }
+            case 12:
+                if _NewCodableMacroSupport.rawBytesEqual(_base, "tooManyArray", count: 12) {
+                return .tooManyArray
+            }
+            default:
+                break
+            }
+            return .unknown
             #endif
+                }
+
+                struct _DecodeState: _JSONStructDecodeState, ~Copyable {
+                    var tooManyArray: [Int]? = nil
+            var emptyArray: [Int]? = nil
+            var emptyDict: [Int: String]? = nil
+            var tooManyDict: [Int: String]? = nil
+                    init() {
+            }
+
+                    @_optimize(size)
+                    @inline(never)
+                    mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(field: JSONCodingFields, from valueDecoder: inout V) throws(CodingError.Decoding) {
+                        switch field {
+                        case .tooManyArray:
+                    tooManyArray = try valueDecoder.decode(using: [.losslessStringConversion, .pass])
+                case .emptyArray:
+                    emptyArray = try valueDecoder.decode(using: [])
+                case .emptyDict:
+                    emptyDict = try valueDecoder.decode(using: [:])
+                case .tooManyDict:
+                    tooManyDict = try valueDecoder.decode(using: [.losslessStringConversion : .pass, .pass : .losslessStringConversion])
+                        case .unknown:
+                    break
+                        }
+                    }
+
+                    @_optimize(size)
+                    @inline(never)
+                    consuming func _finish() throws(CodingError.Decoding) -> BadStrategies {
+                        let _missingIdx: Int
+                _check: do {
+                    guard let tooManyArray = self.tooManyArray else {
+                    _missingIdx = 0
+                    break _check
+            }
+            guard let emptyArray = self.emptyArray else {
+                _missingIdx = 1
+                break _check
+            }
+            guard let emptyDict = self.emptyDict else {
+                _missingIdx = 2
+                break _check
+            }
+            guard let tooManyDict = self.tooManyDict else {
+                _missingIdx = 3
+                break _check
+            }
+                    return BadStrategies(tooManyArray: tooManyArray, emptyArray: emptyArray, emptyDict: emptyDict, tooManyDict: tooManyDict)
+                }
+                try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "tooManyArray\0emptyArray\0emptyDict\0tooManyDict")
+                    }
                 }
             }
         }
@@ -2588,97 +2710,32 @@ struct JSONCodableMacroTests {
 
         @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
         extension BadStrategies: JSONDecodable {
+            @inline(never)
             static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> BadStrategies {
                 try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
-                    var tooManyArray: [Int]?
-                    var emptyArray: [Int]?
-                    var emptyDict: [Int: String]?
-                    var tooManyDict: [Int: String]?
+                    var _s = JSONCodingFields._DecodeState()
                     while _c.hasMore {
                         switch try _d._readFieldKey(JSONCodingFields.self) {
                         case .tooManyArray:
-                            tooManyArray = try _d.decode(using: [.losslessStringConversion, .pass])
+                            _s.tooManyArray = try _d.decode(using: [.losslessStringConversion, .pass])
                         case .emptyArray:
-                            emptyArray = try _d.decode(using: [])
+                            _s.emptyArray = try _d.decode(using: [])
                         case .emptyDict:
-                            emptyDict = try _d.decode(using: [:])
+                            _s.emptyDict = try _d.decode(using: [:])
                         case .tooManyDict:
-                            tooManyDict = try _d.decode(using: [.losslessStringConversion : .pass, .pass : .losslessStringConversion])
+                            _s.tooManyDict = try _d.decode(using: [.losslessStringConversion : .pass, .pass : .losslessStringConversion])
                         case .unknown:
                             try _d._skipUnknownValue(&_c)
                         }
                         _c.hasMore = try _d._advanceObjectField(&_c)
                     }
-                    let _missingIdx: Int
-                    _check: do {
-                        guard let tooManyArray else {
-                        _missingIdx = 0
-                        break _check
-            }
-            guard let emptyArray else {
-                _missingIdx = 1
-                break _check
-            }
-            guard let emptyDict else {
-                _missingIdx = 2
-                break _check
-            }
-            guard let tooManyDict else {
-                _missingIdx = 3
-                break _check
-            }
-                        return BadStrategies(tooManyArray: tooManyArray, emptyArray: emptyArray, emptyDict: emptyDict, tooManyDict: tooManyDict)
-                    }
-                    try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "tooManyArray\0emptyArray\0emptyDict\0tooManyDict")
+                    return try _s._finish()
                 }
             }
 
             @_optimize(size)
             static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> BadStrategies {
-                try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
-                    var tooManyArray: [Int]?
-                    var emptyArray: [Int]?
-                    var emptyDict: [Int: String]?
-                    var tooManyDict: [Int: String]?
-                    var _codingField: JSONCodingFields?
-                    try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
-                        _codingField = try fieldDecoder.decode(JSONCodingFields.self)
-                    } andValue: { valueDecoder throws(CodingError.Decoding) in
-                        switch _codingField! {
-                        case .tooManyArray:
-                            tooManyArray = try valueDecoder.decode(using: [.losslessStringConversion, .pass])
-                        case .emptyArray:
-                            emptyArray = try valueDecoder.decode(using: [])
-                        case .emptyDict:
-                            emptyDict = try valueDecoder.decode(using: [:])
-                        case .tooManyDict:
-                            tooManyDict = try valueDecoder.decode(using: [.losslessStringConversion : .pass, .pass : .losslessStringConversion])
-                        case .unknown:
-                            break
-                        }
-                    }
-                    let _missingIdx: Int
-                    _check: do {
-                        guard let tooManyArray else {
-                        _missingIdx = 0
-                        break _check
-            }
-            guard let emptyArray else {
-                _missingIdx = 1
-                break _check
-            }
-            guard let emptyDict else {
-                _missingIdx = 2
-                break _check
-            }
-            guard let tooManyDict else {
-                _missingIdx = 3
-                break _check
-            }
-                        return BadStrategies(tooManyArray: tooManyArray, emptyArray: emptyArray, emptyDict: emptyDict, tooManyDict: tooManyDict)
-                    }
-                    try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "tooManyArray\0emptyArray\0emptyDict\0tooManyDict")
-                }
+                try decoder._decodeStructCold(JSONCodingFields._DecodeState.self)
             }
         }
         """#,

@@ -53,6 +53,16 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -168,6 +178,16 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -274,6 +294,16 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -375,6 +405,16 @@ struct CommonDecodableMacroTests {
                         case .unknown:
                             fatalError()
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
                     }
 
                     @inline(never)
@@ -493,6 +533,16 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -587,6 +637,16 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -679,6 +739,16 @@ struct CommonDecodableMacroTests {
                         case .unknown:
                             fatalError()
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
                     }
 
                     @inline(never)
@@ -847,6 +917,16 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -962,6 +1042,16 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -1060,6 +1150,16 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -1149,6 +1249,16 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -1236,6 +1346,16 @@ struct CommonDecodableMacroTests {
                         case .unknown:
                             fatalError()
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
                     }
 
                     @inline(never)
@@ -1330,6 +1450,16 @@ struct CommonDecodableMacroTests {
                         case .unknown:
                             fatalError()
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
                     }
 
                     @inline(never)
@@ -1448,6 +1578,16 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -1544,6 +1684,16 @@ struct CommonDecodableMacroTests {
                         case .unknown:
                             fatalError()
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
                     }
 
                     @inline(never)
@@ -1655,6 +1805,16 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
+                    @_optimize(size)
+                    func matches(_ key: UTF8Span) -> Bool {
+                        _NewCodableMacroSupport.matchesCanonical(self.staticString, key)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -1749,6 +1909,11 @@ struct CommonDecodableMacroTests {
                         case .south:
                             "south"
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                     }
 
                     @inline(never)
@@ -1846,6 +2011,11 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -1894,6 +2064,11 @@ struct CommonDecodableMacroTests {
                             case .radius:
                                 "radius"
                             }
+                        }
+
+                        @_optimize(size)
+                        func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                            try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                         }
 
                         @inline(never)
@@ -2003,6 +2178,11 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -2051,6 +2231,11 @@ struct CommonDecodableMacroTests {
                             case ._0:
                                 "_0"
                             }
+                        }
+
+                        @_optimize(size)
+                        func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                            try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                         }
 
                         @inline(never)
@@ -2117,6 +2302,11 @@ struct CommonDecodableMacroTests {
                             case ._1:
                                 "_1"
                             }
+                        }
+
+                        @_optimize(size)
+                        func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                            try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                         }
 
                         @inline(never)
@@ -2236,6 +2426,11 @@ struct CommonDecodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
                     @inline(never)
                     @_optimize(size)
                     private static func _fieldCanonicalFallback(for key: UTF8Span) throws(CodingError.Decoding) -> CommonCodingFields {
@@ -2328,6 +2523,11 @@ struct CommonDecodableMacroTests {
                         case .done:
                             "done"
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                     }
 
                     @inline(never)

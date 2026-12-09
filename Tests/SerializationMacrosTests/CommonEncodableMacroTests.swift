@@ -55,6 +55,11 @@ struct CommonEncodableMacroTests {
                             "age"
                         }
                     }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
                 }
             }
 
@@ -102,6 +107,11 @@ struct CommonEncodableMacroTests {
                             "title"
                         }
                     }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
                 }
             }
 
@@ -148,6 +158,11 @@ struct CommonEncodableMacroTests {
                         case .rating:
                             "rating"
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                     }
                 }
             }
@@ -197,6 +212,11 @@ struct CommonEncodableMacroTests {
                             "name"
                         }
                     }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
                 }
             }
 
@@ -239,6 +259,11 @@ struct CommonEncodableMacroTests {
                         case .name:
                             "name"
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                     }
                 }
             }
@@ -326,6 +351,11 @@ struct CommonEncodableMacroTests {
                             "name"
                         }
                     }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
                 }
             }
 
@@ -371,6 +401,11 @@ struct CommonEncodableMacroTests {
                         case .age:
                             "age"
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                     }
                 }
             }
@@ -418,6 +453,11 @@ struct CommonEncodableMacroTests {
                         case .age:
                             "age"
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                     }
                 }
             }
@@ -470,6 +510,11 @@ struct CommonEncodableMacroTests {
                             "name"
                         }
                     }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
                 }
             }
 
@@ -511,6 +556,11 @@ struct CommonEncodableMacroTests {
                         case .name:
                             "name"
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                     }
                 }
             }
@@ -559,6 +609,11 @@ struct CommonEncodableMacroTests {
                         case .south:
                             "south"
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                     }
                 }
             }
@@ -610,6 +665,11 @@ struct CommonEncodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
                     enum CircleFields: StaticStringEncodingField {
                         case radius
 
@@ -619,6 +679,11 @@ struct CommonEncodableMacroTests {
                             case .radius:
                                 "radius"
                             }
+                        }
+
+                        @_optimize(size)
+                        func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                            try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                         }
                     }
                 }
@@ -673,6 +738,11 @@ struct CommonEncodableMacroTests {
                         }
                     }
 
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
+                    }
+
                     enum SingleFields: StaticStringEncodingField {
                         case _0
 
@@ -682,6 +752,11 @@ struct CommonEncodableMacroTests {
                             case ._0:
                                 "_0"
                             }
+                        }
+
+                        @_optimize(size)
+                        func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                            try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                         }
                     }
 
@@ -697,6 +772,11 @@ struct CommonEncodableMacroTests {
                             case ._1:
                                 "_1"
                             }
+                        }
+
+                        @_optimize(size)
+                        func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                            try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                         }
                     }
                 }
@@ -752,6 +832,11 @@ struct CommonEncodableMacroTests {
                         case .done:
                             "done"
                         }
+                    }
+
+                    @_optimize(size)
+                    func withUTF8Span<T: ~Copyable, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
+                        try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
                     }
                 }
             }

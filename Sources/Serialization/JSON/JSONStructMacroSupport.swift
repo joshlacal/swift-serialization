@@ -131,6 +131,59 @@ public extension JSONDictionaryDecoder where Self: ~Escapable {
     }
 }
 
+/// Internal protocol conformed to by macro-generated `JSONCodingFields._DecodeState` structs so
+/// cold generic `JSONDecodable.decode(from: inout some JSONDecoderProtocol)` dispatches through a
+/// single shared `_decodeStructCold` driver in `NewCodable` with zero per-struct closures.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+public protocol _JSONStructDecodeState: ~Copyable {
+    associatedtype Field: DecodingField
+    associatedtype Output: ~Copyable
+    init()
+    mutating func _decodeValue<V: JSONDecoderProtocol & ~Escapable>(
+        field: Field,
+        from valueDecoder: inout V
+    ) throws(CodingError.Decoding)
+    consuming func _finish() throws(CodingError.Decoding) -> Output
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+public extension JSONDecoderProtocol where Self: ~Escapable {
+#if hasFeature(Embedded)
+    @inlinable
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    mutating func _decodeStructCold<S: _JSONStructDecodeState & ~Copyable>(_: S.Type) throws(CodingError.Decoding) -> S.Output {
+        try self.decodeStruct { structDecoder throws(CodingError.Decoding) in
+            var state = S()
+            var field: S.Field?
+            try structDecoder._decodeEachFieldCompact { fieldDecoder throws(CodingError.Decoding) in
+                field = try fieldDecoder.decode(S.Field.self)
+            } andValue: { valueDecoder throws(CodingError.Decoding) in
+                try state._decodeValue(field: field!, from: &valueDecoder)
+            }
+            return try state._finish()
+        }
+    }
+#else
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    mutating func _decodeStructCold<S: _JSONStructDecodeState & ~Copyable>(_: S.Type) throws(CodingError.Decoding) -> S.Output {
+        try self.decodeStruct { structDecoder throws(CodingError.Decoding) in
+            var state = S()
+            var field: S.Field?
+            try structDecoder._decodeEachFieldCompact { fieldDecoder throws(CodingError.Decoding) in
+                field = try fieldDecoder.decode(S.Field.self)
+            } andValue: { valueDecoder throws(CodingError.Decoding) in
+                try state._decodeValue(field: field!, from: &valueDecoder)
+            }
+            return try state._finish()
+        }
+    }
+#endif
+}
+
 // MARK: - Packed Key Dispatch Helpers for Macro-Generated field(for:)
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
@@ -193,6 +246,14 @@ public enum _NewCodableMacroSupport {
         _ closure: (UTF8Span) throws(E) -> T
     ) throws(E) -> T {
         try staticString._withUTF8SpanOutlined(closure)
+    }
+
+    /// Outlined canonical Unicode `matches` helper callable from macro-generated `CommonCodingFields`
+    /// to avoid duplicating `UTF8SpanComparator` (~450 B) in every `DecodingField.matches` witness.
+    @inline(never)
+    @_optimize(size)
+    public static func matchesCanonical(_ staticString: StaticString, _ key: UTF8Span) -> Bool {
+        staticString ~= DecodingFieldUTF8SpanCanonicalEquivalenceComparator(key)
     }
 }
 
@@ -288,6 +349,55 @@ extension JSONParserDecoder {
         self.state.copyRelevantState(from: dict.innerParser.state)
     }
 
+    @usableFromInline
+    @inline(never)
+    @_lifetime(self: copy self)
+    internal mutating func _enterStructFast(
+        midContainer: Bool,
+        peekedMatchOffset: Int,
+        peekedJumpOffset: Int
+    ) throws(CodingError.Decoding) -> _JSONStructCursor {
+        let startPos = state.reader.readOffset
+        let endPos = state.reader.endOffset
+        #if _endian(little)
+        let isCompactOpenAndQuote = startPos &+ 1 < endPos
+            && state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: startPos, as: UInt16.self) == 0x227B
+        #else
+        let isCompactOpenAndQuote = startPos &+ 1 < endPos
+            && state.reader.bytes._loadByteUnchecked(startPos) == ._openbrace
+            && state.reader.bytes._loadByteUnchecked(startPos &+ 1) == ._quote
+        #endif
+        if _fastPath(!midContainer && state.depth < Self.maximumRecursionDepth && isCompactOpenAndQuote) {
+            state.depth &+= 1
+            state.reader.readOffset = startPos &+ 1
+            return _JSONStructCursor(peekedMatchOffset: -1, peekedJumpOffset: -1, hasMore: true)
+        }
+        return try _enterStructAndStartFieldsSlow(
+            midContainer: midContainer,
+            peekedMatchOffset: peekedMatchOffset,
+            peekedJumpOffset: peekedJumpOffset
+        )
+    }
+
+    @usableFromInline
+    @inline(never)
+    @_lifetime(self: copy self)
+    internal mutating func _exitStructFast(
+        midContainer: Bool,
+        cursor: inout _JSONStructCursor
+    ) throws(CodingError.Decoding) {
+        if !midContainer {
+            let closePos = state.reader.readOffset
+            let closeEnd = state.reader.endOffset
+            if _fastPath(closePos < closeEnd && state.reader.bytes._loadByteUnchecked(closePos) == ._closebrace) {
+                state.reader.readOffset = closePos &+ 1
+                state.depth &-= 1
+            } else {
+                try _finishStructSlow(&cursor)
+            }
+        }
+    }
+
     /// Zero-closure struct frame entry/exit used by `@JSONDecodable` concrete `JSONParserDecoder` methods.
     /// Avoids `InlineArray<1, CodingPathNode>` stack canaries, `DictionaryDecoder` copies, and
     /// per-struct `_finish()` closure specializations.
@@ -304,42 +414,13 @@ extension JSONParserDecoder {
             defer { state.currentTopCodingPathNode = savedParent }
 
             var inner = JSONParserDecoder(state: self.state)
-            var cursor: _JSONStructCursor
-            let startPos = inner.state.reader.readOffset
-            let endPos = inner.state.reader.endOffset
-            #if _endian(little)
-            let isCompactOpenAndQuote = startPos &+ 1 < endPos
-                && inner.state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: startPos, as: UInt16.self) == 0x227B
-            #else
-            let isCompactOpenAndQuote = startPos &+ 1 < endPos
-                && inner.state.reader.bytes._loadByteUnchecked(startPos) == ._openbrace
-                && inner.state.reader.bytes._loadByteUnchecked(startPos &+ 1) == ._quote
-            #endif
-            if _fastPath(!midContainer && inner.state.depth < Self.maximumRecursionDepth && isCompactOpenAndQuote) {
-                inner.state.depth &+= 1
-                inner.state.reader.readOffset = startPos &+ 1
-                cursor = _JSONStructCursor(peekedMatchOffset: -1, peekedJumpOffset: -1, hasMore: true)
-            } else {
-                cursor = try inner._enterStructAndStartFieldsSlow(
-                    midContainer: midContainer,
-                    peekedMatchOffset: peekedMatchOffset,
-                    peekedJumpOffset: peekedJumpOffset
-                )
-            }
-
+            var cursor = try inner._enterStructFast(
+                midContainer: midContainer,
+                peekedMatchOffset: peekedMatchOffset,
+                peekedJumpOffset: peekedJumpOffset
+            )
             let result = try body(&inner, &cursor)
-
-            if !midContainer {
-                let closePos = inner.state.reader.readOffset
-                let closeEnd = inner.state.reader.endOffset
-                if _fastPath(closePos < closeEnd && inner.state.reader.bytes._loadByteUnchecked(closePos) == ._closebrace) {
-                    inner.state.reader.readOffset = closePos &+ 1
-                    inner.state.depth &-= 1
-                } else {
-                    try inner._finishStructSlow(&cursor)
-                }
-            }
-
+            try inner._exitStructFast(midContainer: midContainer, cursor: &cursor)
             self.state.copyRelevantState(from: inner.state)
             return result
         }
@@ -544,13 +625,9 @@ extension JSONParserDecoder {
         let (start, count) = try _scanKeyAndColon()
         if _fastPath(count >= 0) {
             return try state.reader.bytes.withUnsafeBytes { rawBuf throws(CodingError.Decoding) in
-                guard let base = rawBuf.baseAddress else {
-                    return try F._fieldRawBytes(_NewCodableMacroSupport._emptyPtr, count: 0)
-                }
-                return try F._fieldRawBytes(
-                    base.assumingMemoryBound(to: UInt8.self).advanced(by: start),
-                    count: count
-                )
+                let ptr = rawBuf.baseAddress?.assumingMemoryBound(to: UInt8.self).advanced(by: start)
+                    ?? _NewCodableMacroSupport._emptyPtr
+                return try F._fieldRawBytes(ptr, count: count)
             }
         }
         return try _readFieldKeyEscapedSlow(F.self)
