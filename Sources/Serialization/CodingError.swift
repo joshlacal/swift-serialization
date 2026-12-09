@@ -297,14 +297,16 @@ extension CodingError {
 
     /// Throws a `dataCorrupted` error for a single missing required field.
     /// Outlined to avoid duplicating error construction across every macro-expanded type.
+    /// Preserves all UTF-8 bytes of `fieldName`, including embedded NUL bytes.
     @inline(never)
     @_optimize(size)
     public static func _throwMissingRequiredField(_ fieldName: StaticString) throws(CodingError.Decoding) -> Never {
-        try _throwMissingRequiredField(missingBit: 0, nulSeparatedNames: fieldName)
+        try _throwMissingRequiredField(missingBit: -1, nulSeparatedNames: fieldName)
     }
 
     /// Throws a `dataCorrupted` error for the required field at `missingBit` within a
-    /// NUL-delimited `StaticString` table of required field names.
+    /// NUL-delimited `StaticString` table of required field names. Passing `missingBit < 0`
+    /// treats `nulSeparatedNames` as a single literal field name (preserving embedded NULs).
     @inline(never)
     @_optimize(size)
     public static func _throwMissingRequiredField(
@@ -318,15 +320,19 @@ extension CodingError {
             var start = 0
             var current = 0
             var i = 0
-            while i < len {
-                if ptr[i] == 0 {
-                    if current == missingBit {
-                        break
+            if missingBit < 0 {
+                i = len
+            } else {
+                while i < len {
+                    if ptr[i] == 0 {
+                        if current == missingBit {
+                            break
+                        }
+                        current &+= 1
+                        start = i &+ 1
                     }
-                    current &+= 1
-                    start = i &+ 1
+                    i &+= 1
                 }
-                i &+= 1
             }
             let sliceLen = i &- start
             if sliceLen > 0 {
@@ -336,7 +342,7 @@ extension CodingError {
                 name = ""
             }
         } else {
-            name = missingBit == 0 ? nulSeparatedNames.withUTF8SpanForCodable { String(copying: $0) } : ""
+            name = missingBit <= 0 ? nulSeparatedNames.withUTF8SpanForCodable { String(copying: $0) } : ""
         }
         throw CodingError.dataCorrupted(debugDescription: "Missing required field '\(name)'")
     }
