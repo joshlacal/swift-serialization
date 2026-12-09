@@ -106,6 +106,9 @@ public protocol CommonDecoder: ~Escapable {
     
     @_lifetime(self: copy self)
     mutating func decode<Element: CommonDecodable>(_: [Element].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Element]
+
+    @_lifetime(self: copy self)
+    mutating func decodeInlineArray<let count: Int, Element: CommonDecodable & ~Copyable>(_: InlineArray<count, Element>.Type) throws(CodingError.Decoding) -> InlineArray<count, Element>
         
     @_lifetime(self: copy self)
     mutating func decode(_: Bool.Type) throws(CodingError.Decoding) -> Bool
@@ -243,6 +246,34 @@ extension CommonDecoder where Self: ~Escapable {
     @_lifetime(self: copy self)
     public mutating func decode<T: CommonDecodableWithContext & ~Copyable>(_ type: T.Type, context: T.CommonDecodingContext) throws(CodingError.Decoding) -> T where T.CommonDecodingContext: Copyable {
         try T.decode(from: &self, context: context)
+    }
+
+    @_optimize(size)
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func decodeInlineArray<let count: Int, Element: CommonDecodable & ~Copyable>(_: InlineArray<count, Element>.Type) throws(CodingError.Decoding) -> InlineArray<count, Element> {
+        if count == 0 {
+            try self.decodeArray { arrayDecoder throws(CodingError.Decoding) in
+                try arrayDecoder.decodeEachElement { _ throws(CodingError.Decoding) in
+                    try _throwInlineArrayTooManyElements(expected: 0)
+                }
+            }
+            return InlineArray<count, Element>({ _ in preconditionFailure() })
+        }
+        return try InlineArray<count, Element>(initializingWith: { outputSpan throws(CodingError.Decoding) in
+            try self.decodeArray { arrayDecoder throws(CodingError.Decoding) in
+                try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
+                    if _slowPath(outputSpan.freeCapacity == 0) {
+                        try _throwInlineArrayTooManyElements(expected: count)
+                    }
+                    let element = try elementDecoder.decode(Element.self)
+                    outputSpan.append(element)
+                }
+                if _slowPath(outputSpan.count != count) {
+                    try _throwInlineArrayTooFewElements(expected: count, actual: outputSpan.count)
+                }
+            }
+        })
     }
 }
 

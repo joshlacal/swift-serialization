@@ -209,28 +209,7 @@ extension InlineArray: CommonDecodable where Element: CommonDecodable & ~Copyabl
     @inline(__always)
     @_alwaysEmitIntoClient
     public static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> InlineArray<count, Element> {
-        if Self.count == 0 {
-            try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-                try arrayDecoder.decodeEachElement { _ throws(CodingError.Decoding) in
-                    try _throwInlineArrayTooManyElements(expected: 0)
-                }
-            }
-            return Self({ _ in preconditionFailure() })
-        }
-        return try .init(initializingWith: { outputSpan throws(CodingError.Decoding) in
-            try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-                try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
-                    if _slowPath(outputSpan.freeCapacity == 0) {
-                        try _throwInlineArrayTooManyElements(expected: Self.count)
-                    }
-                    let element = try elementDecoder.decode(Element.self)
-                    outputSpan.append(element)
-                }
-                if _slowPath(outputSpan.count != Self.count) {
-                    try _throwInlineArrayTooFewElements(expected: Self.count, actual: outputSpan.count)
-                }
-            }
-        })
+        try decoder.decodeInlineArray(Self.self)
     }
 }
 

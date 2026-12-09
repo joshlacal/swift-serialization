@@ -244,6 +244,9 @@ public protocol JSONDecoderProtocol: CommonDecoder & ~Escapable where
     
     @_lifetime(self: copy self)
     mutating func decode<Element: JSONDecodable>(_: [Element].Type, sizeHint: Int) throws(CodingError.Decoding) -> [Element]
+
+    @_lifetime(self: copy self)
+    mutating func decodeJSONInlineArray<let count: Int, Element: JSONDecodable & ~Copyable>(_: InlineArray<count, Element>.Type) throws(CodingError.Decoding) -> InlineArray<count, Element>
     
     @_lifetime(self: copy self)
     mutating func decode<Element: JSONDecodableWithContext>(_: [Element].Type, context: inout Element.JSONDecodingContext, sizeHint: Int) throws(CodingError.Decoding) -> [Element]
@@ -404,6 +407,34 @@ extension JSONDecoderProtocol where Self: ~Escapable {
     @_alwaysEmitIntoClient
     public mutating func decode<T: JSONDecodableWithContext & ~Copyable>(_ type: T.Type, context: T.JSONDecodingContext) throws(CodingError.Decoding) -> T where T.JSONDecodingContext: Copyable {
         try T.decode(from: &self, context: context)
+    }
+
+    @_lifetime(self: copy self)
+    @_optimize(size)
+    @inlinable
+    public mutating func decodeJSONInlineArray<let count: Int, Element: JSONDecodable & ~Copyable>(_: InlineArray<count, Element>.Type) throws(CodingError.Decoding) -> InlineArray<count, Element> {
+        if count == 0 {
+            try self.decodeArray { arrayDecoder throws(CodingError.Decoding) in
+                try arrayDecoder.decodeEachElement { _ throws(CodingError.Decoding) in
+                    try _throwInlineArrayTooManyElements(expected: 0)
+                }
+            }
+            return InlineArray<count, Element>({ _ in preconditionFailure() })
+        }
+        return try InlineArray<count, Element>(initializingWith: { outputSpan throws(CodingError.Decoding) in
+            try self.decodeArray { arrayDecoder throws(CodingError.Decoding) in
+                try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
+                    if _slowPath(outputSpan.freeCapacity == 0) {
+                        try _throwInlineArrayTooManyElements(expected: count)
+                    }
+                    let element = try elementDecoder.decode(Element.self)
+                    outputSpan.append(element)
+                }
+                if _slowPath(outputSpan.count != count) {
+                    try _throwInlineArrayTooFewElements(expected: count, actual: outputSpan.count)
+                }
+            }
+        })
     }
 
     @_lifetime(self: copy self)
@@ -652,28 +683,7 @@ extension InlineArray: JSONDecodable where Element: JSONDecodable & ~Copyable {
     @inline(__always)
     @_alwaysEmitIntoClient
     public static func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> InlineArray<count, Element> {
-        if Self.count == 0 {
-            try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-                try arrayDecoder.decodeEachElement { _ throws(CodingError.Decoding) in
-                    try _throwInlineArrayTooManyElements(expected: 0)
-                }
-            }
-            return Self({ _ in preconditionFailure() })
-        }
-        return try .init(initializingWith: { outputSpan throws(CodingError.Decoding) in
-            try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-                try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
-                    if _slowPath(outputSpan.freeCapacity == 0) {
-                        try _throwInlineArrayTooManyElements(expected: Self.count)
-                    }
-                    let element = try elementDecoder.decode(Element.self)
-                    outputSpan.append(element)
-                }
-                if _slowPath(outputSpan.count != Self.count) {
-                    try _throwInlineArrayTooFewElements(expected: Self.count, actual: outputSpan.count)
-                }
-            }
-        })
+        try decoder.decodeJSONInlineArray(Self.self)
     }
 }
 

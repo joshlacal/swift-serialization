@@ -760,6 +760,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         var hasNext: Bool
         
         @inlinable
+        @inline(__always)
         @_lifetime(copy parserState)
         init(parserState: ParserState, midContainer: Bool) throws(CodingError.Decoding) {
             self.innerParser = .init(state: parserState)
@@ -782,6 +783,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
         
         @inlinable
+        @inline(__always)
         @_lifetime(self: copy self)
         public mutating func decodeNext<T: ~Copyable>(_ closure: (inout JSONParserDecoder) throws(CodingError.Decoding) -> T) throws(CodingError.Decoding) -> T? {
             guard hasNext else {
@@ -789,6 +791,25 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             }
             self.innerParser.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
             let result = try closure(&innerParser)
+            let cur = self.innerParser.state.reader.readOffset
+            let end = self.innerParser.state.reader.endOffset
+            if _fastPath(cur < end) {
+                let sep = self.innerParser.state.reader.bytes._loadByteUnchecked(cur)
+                if _fastPath(sep == ._comma) {
+                    let nextPos = cur &+ 1
+                    if _fastPath(nextPos < end) {
+                        let next = self.innerParser.state.reader.bytes._loadByteUnchecked(nextPos)
+                        if _fastPath(next > ._space && next != ._closebracket) {
+                            self.innerParser.state.reader.readOffset = nextPos
+                            hasNext = true
+                            return result
+                        }
+                    }
+                } else if sep == ._closebracket {
+                    hasNext = false
+                    return result
+                }
+            }
             hasNext = try innerParser.prepareForArrayElementDecoding(first: false, consumingCloseBracket: false)
             return result
         }
@@ -1479,6 +1500,439 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
 
         return result
     }
+
+    // MARK: - Direct InlineArray Decoders (zero ArrayDecoder / closure overhead)
+
+    @usableFromInline
+    @inline(never)
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _decodeEmptyInlineArray() throws(CodingError.Decoding) {
+        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            try state._throwTooManyNestedContainersAtLocation()
+        }
+        state.depth += 1
+        defer { state.depth -= 1 }
+
+        let savedParent = state.currentTopCodingPathNode
+        var arrayNode: InlineArray = [
+            CodingPathNode.newArrayNode(withParent: savedParent)
+        ]
+        var nodeSpan = arrayNode.mutableSpan
+        let nodePtr = nodeSpan.withUnsafeMutableBufferPointer { $0.baseAddress! }
+        state.currentTopCodingPathNode = nodePtr
+        defer {
+            withExtendedLifetime(nodeSpan) {
+                state.currentTopCodingPathNode = savedParent
+            }
+        }
+
+        try parseArrayBeginningDecoding()
+        let firstByte = try state.consumeWhitespaceAndPeekDecoding()
+        if _fastPath(firstByte == ._closebracket) {
+            state.reader.moveReaderIndex(forwardBy: 1)
+            return
+        }
+        nodePtr.pointee.setArrayIndex(0)
+        do throws(CodingError.Decoding) {
+            try _throwInlineArrayTooManyElements(expected: 0)
+        } catch {
+            try state._rethrowWithCodingPath(error)
+        }
+    }
+
+    /// Straight-line register-returning decoder for 2-element `[Double, Double]` InlineArrays
+    /// (e.g. GeoJSON coordinates) — zero ArrayDecoder, zero OutputSpan loop, zero closures.
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _decodeDoublePair() throws(CodingError.Decoding) -> (Double, Double) {
+        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            try state._throwTooManyNestedContainersAtLocation()
+        }
+        state.depth += 1
+        defer { state.depth -= 1 }
+
+        let savedParent = state.currentTopCodingPathNode
+        var arrayNode: InlineArray = [
+            CodingPathNode.newArrayNode(withParent: savedParent)
+        ]
+        var nodeSpan = arrayNode.mutableSpan
+        let nodePtr = nodeSpan.withUnsafeMutableBufferPointer { $0.baseAddress! }
+        state.currentTopCodingPathNode = nodePtr
+        defer {
+            withExtendedLifetime(nodeSpan) {
+                state.currentTopCodingPathNode = savedParent
+            }
+        }
+
+        let end = state.reader.endOffset
+        let openPos = state.reader.readOffset
+        if _fastPath(openPos < end && state.reader.bytes._loadByteUnchecked(openPos) == ._openbracket) {
+            state.reader.readOffset = openPos &+ 1
+        } else {
+            try parseArrayBeginningDecoding()
+        }
+
+        let p0 = state.reader.readOffset
+        let firstByte: UInt8
+        if _fastPath(p0 < end) {
+            let b0 = state.reader.bytes._loadByteUnchecked(p0)
+            if _fastPath(b0 > ._space) {
+                firstByte = b0
+            } else {
+                firstByte = try state.consumeWhitespaceAndPeekDecoding()
+            }
+        } else {
+            try state._throwEOF()
+        }
+        if _slowPath(firstByte == ._closebracket) {
+            state.reader.moveReaderIndex(forwardBy: 1)
+            do throws(CodingError.Decoding) {
+                try _throwInlineArrayTooFewElements(expected: 2, actual: 0)
+            } catch {
+                try state._rethrowWithCodingPath(error)
+            }
+        }
+
+        do throws(CodingError.Decoding) {
+            nodePtr.pointee.setArrayIndex(0)
+            let d0 = try state._decodeDouble(firstByte: firstByte)
+
+            let c1 = state.reader.readOffset
+            let secondByte: UInt8
+            if _fastPath(c1 &+ 1 < end && state.reader.bytes._loadByteUnchecked(c1) == ._comma) {
+                let b1 = state.reader.bytes._loadByteUnchecked(c1 &+ 1)
+                if _fastPath(b1 > ._space && b1 != ._closebracket) {
+                    state.reader.readOffset = c1 &+ 1
+                    secondByte = b1
+                } else {
+                    guard let next = try state._advanceArrayAfterElementDecoding() else {
+                        try _throwInlineArrayTooFewElements(expected: 2, actual: 1)
+                    }
+                    secondByte = next
+                }
+            } else {
+                guard let next = try state._advanceArrayAfterElementDecoding() else {
+                    try _throwInlineArrayTooFewElements(expected: 2, actual: 1)
+                }
+                secondByte = next
+            }
+
+            nodePtr.pointee.setArrayIndex(1)
+            let d1 = try state._decodeDouble(firstByte: secondByte)
+
+            let c2 = state.reader.readOffset
+            if _fastPath(c2 < end && state.reader.bytes._loadByteUnchecked(c2) == ._closebracket) {
+                state.reader.readOffset = c2 &+ 1
+                return (d0, d1)
+            }
+            if try state._advanceArrayAfterElementDecoding() != nil {
+                nodePtr.pointee.setArrayIndex(2)
+                try _throwInlineArrayTooManyElements(expected: 2)
+            }
+            return (d0, d1)
+        } catch {
+            try state._rethrowWithCodingPath(error)
+        }
+    }
+
+    @inline(__always)
+    @_lifetime(self: copy self)
+    private mutating func _decodeFixedTrivialElements<T>(
+        into dst: UnsafeMutablePointer<T>,
+        count: Int,
+        decodeOne: (inout ParserState, UInt8) throws(CodingError.Decoding) -> T
+    ) throws(CodingError.Decoding) {
+        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            try state._throwTooManyNestedContainersAtLocation()
+        }
+        state.depth += 1
+        defer { state.depth -= 1 }
+
+        let savedParent = state.currentTopCodingPathNode
+        var arrayNode: InlineArray = [
+            CodingPathNode.newArrayNode(withParent: savedParent)
+        ]
+        var nodeSpan = arrayNode.mutableSpan
+        let nodePtr = nodeSpan.withUnsafeMutableBufferPointer { $0.baseAddress! }
+        state.currentTopCodingPathNode = nodePtr
+        defer {
+            withExtendedLifetime(nodeSpan) {
+                state.currentTopCodingPathNode = savedParent
+            }
+        }
+
+        try parseArrayBeginningDecoding()
+        var firstByte = try state.consumeWhitespaceAndPeekDecoding()
+        if _slowPath(firstByte == ._closebracket) {
+            state.reader.moveReaderIndex(forwardBy: 1)
+            do throws(CodingError.Decoding) {
+                try _throwInlineArrayTooFewElements(expected: count, actual: 0)
+            } catch {
+                try state._rethrowWithCodingPath(error)
+            }
+        }
+
+        let end = state.reader.endOffset
+        let lastIdx = count &- 1
+        do throws(CodingError.Decoding) {
+            var idx = 0
+            while true {
+                nodePtr.pointee.setArrayIndex(idx)
+                let val = try decodeOne(&state, firstByte)
+                dst.advanced(by: idx).initialize(to: val)
+
+                let cur = state.reader.readOffset
+                if _fastPath(idx < lastIdx) {
+                    if _fastPath(cur &+ 1 < end && state.reader.bytes._loadByteUnchecked(cur) == ._comma) {
+                        let next = state.reader.bytes._loadByteUnchecked(cur &+ 1)
+                        if _fastPath(next > ._space && next != ._closebracket) {
+                            state.reader.readOffset = cur &+ 1
+                            firstByte = next
+                            idx &+= 1
+                            continue
+                        }
+                    }
+                    guard let nextByte = try state._advanceArrayAfterElementDecoding() else {
+                        try _throwInlineArrayTooFewElements(expected: count, actual: idx &+ 1)
+                    }
+                    firstByte = nextByte
+                    idx &+= 1
+                } else {
+                    if _fastPath(cur < end && state.reader.bytes._loadByteUnchecked(cur) == ._closebracket) {
+                        state.reader.readOffset = cur &+ 1
+                        return
+                    }
+                    if try state._advanceArrayAfterElementDecoding() != nil {
+                        nodePtr.pointee.setArrayIndex(count)
+                        try _throwInlineArrayTooManyElements(expected: count)
+                    }
+                    return
+                }
+            }
+        } catch {
+            try state._rethrowWithCodingPath(error)
+        }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _decodeFixedDoubleElements(into dst: UnsafeMutablePointer<Double>, count: Int) throws(CodingError.Decoding) {
+        try _decodeFixedTrivialElements(into: dst, count: count) { state, firstByte throws(CodingError.Decoding) in
+            try state._decodeDouble(firstByte: firstByte)
+        }
+    }
+
+    @usableFromInline
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _decodeFixedFloatElements(into dst: UnsafeMutablePointer<Float>, count: Int) throws(CodingError.Decoding) {
+        try _decodeFixedTrivialElements(into: dst, count: count) { state, firstByte throws(CodingError.Decoding) in
+            try state._decodeFloat(firstByte: firstByte)
+        }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _decodeFixedUInt8Elements(into dst: UnsafeMutablePointer<UInt8>, count: Int) throws(CodingError.Decoding) {
+        try _decodeFixedTrivialElements(into: dst, count: count) { state, firstByte throws(CodingError.Decoding) in
+            try state.decodeUInt8(firstByte: firstByte)
+        }
+    }
+
+    @usableFromInline
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _decodeFixedInt64Elements(into dst: UnsafeMutablePointer<Int64>, count: Int) throws(CodingError.Decoding) {
+        try _decodeFixedTrivialElements(into: dst, count: count) { state, firstByte throws(CodingError.Decoding) in
+            try state._decodeInt64(firstByte: firstByte)
+        }
+    }
+
+    @usableFromInline
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _decodeFixedIntElements(into dst: UnsafeMutablePointer<Int>, count: Int) throws(CodingError.Decoding) {
+        try _decodeFixedTrivialElements(into: dst, count: count) { state, firstByte throws(CodingError.Decoding) in
+            #if _pointerBitWidth(_64)
+            return Int(truncatingIfNeeded: try state._decodeInt64(firstByte: firstByte))
+            #else
+            return try state._decodeSignedNarrow(Int.self, firstByte: firstByte)
+            #endif
+        }
+    }
+
+    @usableFromInline
+    @_optimize(size)
+    @_lifetime(self: copy self)
+    internal mutating func _decodeFixedInt32Elements(into dst: UnsafeMutablePointer<Int32>, count: Int) throws(CodingError.Decoding) {
+        try _decodeFixedTrivialElements(into: dst, count: count) { state, firstByte throws(CodingError.Decoding) in
+            let start = state.reader.readOffset
+            let v = try state._decodeInt64(firstByte: firstByte)
+            if _fastPath(v >= Int64(Int32.min) && v <= Int64(Int32.max)) {
+                return Int32(truncatingIfNeeded: v)
+            }
+            try state._throwNumberNotRepresentable(from: start, to: state.reader.readOffset)
+        }
+    }
+
+    @inlinable
+    @_lifetime(self: copy self)
+    internal mutating func _decodeInlineArrayDirect<let count: Int, Element: ~Copyable>(
+        _: InlineArray<count, Element>.Type,
+        decodeElement: (inout JSONParserDecoder) throws(CodingError.Decoding) -> Element
+    ) throws(CodingError.Decoding) -> InlineArray<count, Element> {
+        if count == 0 {
+            try _decodeEmptyInlineArray()
+            return InlineArray<count, Element>({ _ in preconditionFailure() })
+        }
+
+        #if !hasFeature(Embedded)
+        if Element.self == Double.self {
+            if count == 2 {
+                let (d0, d1) = try _decodeDoublePair()
+                return InlineArray<count, Element>(initializingWith: { outSpan in
+                    outSpan.withUnsafeMutableBufferPointer { buf, initializedCount in
+                        let dst = UnsafeMutableRawPointer(buf.baseAddress!).assumingMemoryBound(to: Double.self)
+                        dst.initialize(to: d0)
+                        dst.advanced(by: 1).initialize(to: d1)
+                        initializedCount = 2
+                    }
+                })
+            }
+            return try InlineArray<count, Element>(initializingWith: { outSpan throws(CodingError.Decoding) in
+                try outSpan.withUnsafeMutableBufferPointer { buf, initializedCount throws(CodingError.Decoding) in
+                    let dst = UnsafeMutableRawPointer(buf.baseAddress!).assumingMemoryBound(to: Double.self)
+                    try self._decodeFixedDoubleElements(into: dst, count: count)
+                    initializedCount = count
+                }
+            })
+        }
+        if Element.self == Float.self {
+            return try InlineArray<count, Element>(initializingWith: { outSpan throws(CodingError.Decoding) in
+                try outSpan.withUnsafeMutableBufferPointer { buf, initializedCount throws(CodingError.Decoding) in
+                    let dst = UnsafeMutableRawPointer(buf.baseAddress!).assumingMemoryBound(to: Float.self)
+                    try self._decodeFixedFloatElements(into: dst, count: count)
+                    initializedCount = count
+                }
+            })
+        }
+        if Element.self == UInt8.self {
+            return try InlineArray<count, Element>(initializingWith: { outSpan throws(CodingError.Decoding) in
+                try outSpan.withUnsafeMutableBufferPointer { buf, initializedCount throws(CodingError.Decoding) in
+                    let dst = UnsafeMutableRawPointer(buf.baseAddress!).assumingMemoryBound(to: UInt8.self)
+                    try self._decodeFixedUInt8Elements(into: dst, count: count)
+                    initializedCount = count
+                }
+            })
+        }
+        if Element.self == Int64.self {
+            return try InlineArray<count, Element>(initializingWith: { outSpan throws(CodingError.Decoding) in
+                try outSpan.withUnsafeMutableBufferPointer { buf, initializedCount throws(CodingError.Decoding) in
+                    let dst = UnsafeMutableRawPointer(buf.baseAddress!).assumingMemoryBound(to: Int64.self)
+                    try self._decodeFixedInt64Elements(into: dst, count: count)
+                    initializedCount = count
+                }
+            })
+        }
+        if Element.self == Int.self {
+            return try InlineArray<count, Element>(initializingWith: { outSpan throws(CodingError.Decoding) in
+                try outSpan.withUnsafeMutableBufferPointer { buf, initializedCount throws(CodingError.Decoding) in
+                    let dst = UnsafeMutableRawPointer(buf.baseAddress!).assumingMemoryBound(to: Int.self)
+                    try self._decodeFixedIntElements(into: dst, count: count)
+                    initializedCount = count
+                }
+            })
+        }
+        if Element.self == Int32.self {
+            return try InlineArray<count, Element>(initializingWith: { outSpan throws(CodingError.Decoding) in
+                try outSpan.withUnsafeMutableBufferPointer { buf, initializedCount throws(CodingError.Decoding) in
+                    let dst = UnsafeMutableRawPointer(buf.baseAddress!).assumingMemoryBound(to: Int32.self)
+                    try self._decodeFixedInt32Elements(into: dst, count: count)
+                    initializedCount = count
+                }
+            })
+        }
+        #endif
+
+        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            try state._throwTooManyNestedContainersAtLocation()
+        }
+        state.depth += 1
+        defer { state.depth -= 1 }
+
+        let savedParent = state.currentTopCodingPathNode
+        var arrayNode: InlineArray = [
+            CodingPathNode.newArrayNode(withParent: savedParent)
+        ]
+        var nodeSpan = arrayNode.mutableSpan
+        let nodePtr = nodeSpan.withUnsafeMutableBufferPointer { $0.baseAddress! }
+        state.currentTopCodingPathNode = nodePtr
+        defer {
+            withExtendedLifetime(nodeSpan) {
+                state.currentTopCodingPathNode = savedParent
+            }
+        }
+
+        try parseArrayBeginningDecoding()
+        let firstByte = try state.consumeWhitespaceAndPeekDecoding()
+        if _slowPath(firstByte == ._closebracket) {
+            state.reader.moveReaderIndex(forwardBy: 1)
+            do throws(CodingError.Decoding) {
+                try _throwInlineArrayTooFewElements(expected: count, actual: 0)
+            } catch {
+                try state._rethrowWithCodingPath(error)
+            }
+        }
+
+        let end = state.reader.endOffset
+        let lastIdx = count &- 1
+        return try InlineArray<count, Element>(initializingWith: { outSpan throws(CodingError.Decoding) in
+            do throws(CodingError.Decoding) {
+                var idx = 0
+                while true {
+                    nodePtr.pointee.setArrayIndex(idx)
+                    outSpan.append(try decodeElement(&self))
+
+                    let cur = state.reader.readOffset
+                    if _fastPath(idx < lastIdx) {
+                        if _fastPath(cur &+ 1 < end && state.reader.bytes._loadByteUnchecked(cur) == ._comma) {
+                            let next = state.reader.bytes._loadByteUnchecked(cur &+ 1)
+                            if _fastPath(next > ._space && next != ._closebracket) {
+                                state.reader.readOffset = cur &+ 1
+                                idx &+= 1
+                                continue
+                            }
+                        }
+                        guard try state._advanceArrayAfterElementDecoding() != nil else {
+                            try _throwInlineArrayTooFewElements(expected: count, actual: idx &+ 1)
+                        }
+                        idx &+= 1
+                    } else {
+                        if _fastPath(cur < end && state.reader.bytes._loadByteUnchecked(cur) == ._closebracket) {
+                            state.reader.readOffset = cur &+ 1
+                            return
+                        }
+                        if try state._advanceArrayAfterElementDecoding() != nil {
+                            nodePtr.pointee.setArrayIndex(count)
+                            try _throwInlineArrayTooManyElements(expected: count)
+                        }
+                        return
+                    }
+                }
+            } catch {
+                try state._rethrowWithCodingPath(error)
+            }
+        })
+    }
+
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func decodeJSONInlineArray<let count: Int, Element: JSONDecodable & ~Copyable>(_: InlineArray<count, Element>.Type) throws(CodingError.Decoding) -> InlineArray<count, Element> {
+        try _decodeInlineArrayDirect(InlineArray<count, Element>.self) { decoder throws(CodingError.Decoding) in
+            try decoder.decode(Element.self)
+        }
+    }
     
     @inlinable
     @_lifetime(self: copy self)
@@ -2142,6 +2596,14 @@ extension JSONParserDecoder: CommonDecoder {
         }
         #endif
         return try _decodeArray(sizeHint: sizeHint) { decoder throws(CodingError.Decoding) in
+            try decoder.decode(Element.self)
+        }
+    }
+
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func decodeInlineArray<let count: Int, Element: CommonDecodable & ~Copyable>(_: InlineArray<count, Element>.Type) throws(CodingError.Decoding) -> InlineArray<count, Element> {
+        try _decodeInlineArrayDirect(InlineArray<count, Element>.self) { decoder throws(CodingError.Decoding) in
             try decoder.decode(Element.self)
         }
     }
