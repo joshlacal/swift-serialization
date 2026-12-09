@@ -609,6 +609,7 @@ extension String: CodingStringKeyRepresentable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension Int: CodingStringKeyRepresentable {
+    @frozen
     public struct KeyDecodingVisitor: DecodingStringVisitor {
         public typealias DecodedValue = Int
         
@@ -687,13 +688,22 @@ extension Int: CodingStringKeyRepresentable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension String {
+    @frozen
     public struct Visitor: DecodingStringVisitor {
         public typealias DecodedValue = String
+
+        @inlinable
+        @inline(__always)
+        public init() {}
         
+        @inlinable
+        @inline(__always)
         public func visitString(_ string: String) throws(CodingError.Decoding) -> DecodedValue {
             return string
         }
         
+        @inlinable
+        @inline(__always)
         public func visitUTF8Bytes(_ buffer: UTF8Span) throws(CodingError.Decoding) -> String {
             String(copying: buffer)
         }
@@ -812,45 +822,95 @@ struct FloatingPointVisitor<DecodedValue: BinaryFloatingPoint>: DecodingNumberVi
     }
 }
 
+@usableFromInline
+@inline(never)
+@_optimize(size)
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+internal func _formatUInt64Decimal(
+    _ magnitude: UInt64,
+    isNegative: Bool,
+    into bufferEnd: UnsafeMutablePointer<UInt8>
+) -> Int {
+    let digits: StaticString = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+    let lut = digits.utf8Start
+    var p = bufferEnd
+    var v = magnitude
+    while v >= 100 {
+        let q = v / 100
+        let r = Int(v &- q &* 100) &<< 1
+        p = p.advanced(by: -2)
+        p[0] = lut[r]
+        p[1] = lut[r &+ 1]
+        v = q
+    }
+    if v >= 10 {
+        let r = Int(v) &<< 1
+        p = p.advanced(by: -2)
+        p[0] = lut[r]
+        p[1] = lut[r &+ 1]
+    } else {
+        p = p.advanced(by: -1)
+        p[0] = UInt8(truncatingIfNeeded: v) &+ 48
+    }
+    if isNegative {
+        p = p.advanced(by: -1)
+        p[0] = 0x2D // '-'
+    }
+    return p.distance(to: bufferEnd)
+}
+
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension BinaryInteger {
     
     // Copied from EmbeddedSwift's version of `.description` and simplified down for Base 10 only.
     // NOTE: Public only as a stand-in for an equivalent stdlib API; external integer-string types
     // need it for full coverage. Open question: drop once the stdlib exposes one.
-@inlinable
-    @inline(never)
+    @inlinable
     public func withDecimalDescriptionSpan<T, E>(_ closure: (Span<UInt8>) throws(E) -> T) throws(E) -> T {
         if self == (0 as Self) {
-            let array: InlineArray<1, UInt8> = [UInt8(("0" as Unicode.Scalar).value)]
+            let array: InlineArray<1, UInt8> = [0x30]
             return try closure(array.span)
         }
-        
-        return try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 40) { buffer throws(E) in
-            func _ascii(_ digit: UInt8) -> UTF8.CodeUnit {
-                UInt8(("0" as Unicode.Scalar).value) + digit
+
+        var buffer = InlineArray<40, UInt8>(repeating: 0)
+        let isNegative = Self.isSigned && self < (0 as Self)
+        let length: Int
+        if self.bitWidth <= 64 {
+            let mag = UInt64(truncatingIfNeeded: self.magnitude)
+            var mutSpan = buffer.mutableSpan
+            length = mutSpan.withUnsafeMutableBufferPointer { buf in
+                _formatUInt64Decimal(mag, isNegative: isNegative, into: buf.baseAddress!.advanced(by: 40))
             }
-            let isNegative = Self.isSigned && self < (0 as Self)
-            var value = magnitude
-            
-            var index = buffer.count&-1
-            while value != 0 {
-                let (quotient, remainder) = value.quotientAndRemainder(dividingBy: 10)
-                buffer[index] = _ascii(UInt8(truncatingIfNeeded: remainder))
-                index -= 1
+        } else {
+            var value = self.magnitude
+            var index = 39
+            while value >= 100 {
+                let (quotient, remainder) = value.quotientAndRemainder(dividingBy: 100)
+                let rem = UInt8(truncatingIfNeeded: remainder)
+                buffer[index] = 0x30 &+ (rem % 10)
+                buffer[index &- 1] = 0x30 &+ (rem / 10)
+                index &-= 2
                 value = quotient
             }
-            if isNegative {
-                buffer[index] = UInt8(("-" as Unicode.Scalar).value)
-                index -= 1
+            let rem = UInt8(truncatingIfNeeded: value)
+            if rem >= 10 {
+                buffer[index] = 0x30 &+ (rem % 10)
+                buffer[index &- 1] = 0x30 &+ (rem / 10)
+                index &-= 2
+            } else {
+                buffer[index] = 0x30 &+ rem
+                index &-= 1
             }
-            let length = buffer.count &- (index &+ 1)
-            
-            return try closure(buffer.span.extracting(last: length))
+            if isNegative {
+                buffer[index] = 0x2D
+                index &-= 1
+            }
+            length = 39 &- index
         }
-
+        return try closure(buffer.span.extracting(last: length))
     }
     
+    @inlinable
     public func withDecimalDescriptionUTF8Span<T, E>(_ closure: (UTF8Span) throws(E) -> T) throws(E) -> T {
         try withDecimalDescriptionSpan { (rawSpan) throws(E) -> T in
             try closure(UTF8Span(unchecked: rawSpan, isKnownASCII: true))
@@ -861,9 +921,11 @@ extension BinaryInteger {
 
 // NOTE: Open API question: store components in a `UniqueArray` once that type is public.
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@frozen
 public struct CodingPath: Sendable {
     public var components: [Component]
     
+    @inlinable
     public init(_ components: [Component]) {
         self.components = components
     }
@@ -871,12 +933,14 @@ public struct CodingPath: Sendable {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath: CustomStringConvertible, CustomDebugStringConvertible {
+    @_optimize(size)
     public var description: String {
         components.reduce(into: "") {
             $0.append($1.pathDescription(asFirst: $0.isEmpty))
         }
     }
     
+    @_optimize(size)
     public var debugDescription: String {
         description
     }
@@ -884,6 +948,7 @@ extension CodingPath: CustomStringConvertible, CustomDebugStringConvertible {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath {
+    @frozen
     public enum Component: Sendable {
         case stringKey(String)
         case integerKey(Int)
@@ -920,6 +985,7 @@ extension CodingPath {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath.Component: CustomStringConvertible, CustomDebugStringConvertible {
+    @_optimize(size)
     public var description: String {
         switch self {
         case .stringKey(let string): string
@@ -928,6 +994,7 @@ extension CodingPath.Component: CustomStringConvertible, CustomDebugStringConver
         }
     }
     
+    @_optimize(size)
     public var debugDescription: String {
         description
     }
@@ -935,6 +1002,7 @@ extension CodingPath.Component: CustomStringConvertible, CustomDebugStringConver
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath.Component {
+    @_optimize(size)
     internal func pathDescription(asFirst: Bool) -> String {
         switch self {
         case .stringKey(let string): (asFirst ? "" : ".") + string
@@ -948,6 +1016,7 @@ extension CodingPath.Component {
 extension CodingPath {
     /// Converts the coding path components to an array of `CodingKey` values
     /// for use with traditional `Decoder` APIs.
+    @_optimize(size)
     public func toCodingKeys() -> [any CodingKey] {
         components.map { component in
             switch component {
@@ -1053,14 +1122,34 @@ internal struct JSONBase64ByteIterator<B64ByteIterator: JSONByteIterator & ~Copy
     }
 
     @inline(never)
+    @_optimize(size)
     static func _invalidBase64(_ description: String) -> CodingError.Decoding {
         CodingError.dataCorrupted(debugDescription: "Invalid base64: \(description)")
+    }
+
+    /// Formats an invalid Base64 byte using pure UTF-8 / hex without touching `Character`
+    /// (avoiding Embedded Swift Unicode grapheme-breaking table bloat).
+    @inline(never)
+    @_optimize(size)
+    static func _unexpectedBase64Byte(_ byte: UInt8) -> CodingError.Decoding {
+        if byte >= 0x20 && byte < 0x7F {
+            let single: InlineArray<1, UInt8> = [byte]
+            let ch = String(copying: UTF8Span(unchecked: single.span, isKnownASCII: true))
+            return CodingError.dataCorrupted(debugDescription: "Invalid base64: unexpected character '\(ch)'")
+        }
+        let hex: StaticString = "0123456789abcdef"
+        let pair: InlineArray<2, UInt8> = [
+            hex.utf8Start[Int(byte &>> 4)],
+            hex.utf8Start[Int(byte & 0x0F)],
+        ]
+        let hexStr = String(copying: UTF8Span(unchecked: pair.span, isKnownASCII: true))
+        return CodingError.dataCorrupted(debugDescription: "Invalid base64: unexpected byte 0x\(hexStr)")
     }
 
     @_lifetime(self: copy self)
     mutating func processByte(_ base64Char: UInt8) throws(CodingError.Decoding) -> UInt8? {
         guard base64Char < base64Decode.utf8CodeUnitCount else {
-            throw Self._invalidBase64("unexpected byte 0x\(String(base64Char, radix: 16))")
+            throw Self._unexpectedBase64Byte(base64Char)
         }
         let value = base64Decode.utf8Start[Int(base64Char)]
         if value & 0x40 == 0x40 {       // Input byte is either '=' or an invalid value.
@@ -1071,7 +1160,7 @@ internal struct JSONBase64ByteIterator<B64ByteIterator: JSONByteIterator & ~Copy
                 }
                 return nil
             }
-            throw Self._invalidBase64("unexpected character '\(Character(Unicode.Scalar(base64Char)))'")
+            throw Self._unexpectedBase64Byte(base64Char)
         }
 
         // Padding found in the middle of the sequence is invalid.
