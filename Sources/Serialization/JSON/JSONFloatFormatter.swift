@@ -256,9 +256,11 @@ internal enum JSONFloatFormatter {
     }
 
     /// Formats positive decimal `(digits, exp10)` directly into `dst` (at least 35 bytes available)
-    /// and returns the number of bytes written.
-    @inline(__always)
-    private static func formatDecimal(
+    /// and returns `signLen + writtenBytes`. Used by cold double path and `writeFiniteFloat`.
+    @inline(never)
+    @_optimize(size)
+    private static func formatDecimalGeneral(
+        signLen: Int,
         digits: UInt64,
         exp10 initialExp10: Int,
         fixedMaxExp: Int,
@@ -266,25 +268,26 @@ internal enum JSONFloatFormatter {
     ) -> Int {
         let table = UnsafeRawPointer(JSONWriter.digitPairsTable.utf8Start)
         let start = dst.advanced(by: 1)
-        var p: UnsafeMutableRawPointer
         var exp10 = initialExp10
-
+        let top: UInt32
+        let lo: UInt32
         if digits >= 100_000_000 {
             let hi64 = digits / 100_000_000
-            let lo = UInt32(truncatingIfNeeded: digits &- hi64 &* 100_000_000)
-            let hi = UInt32(truncatingIfNeeded: hi64)
+            top = UInt32(truncatingIfNeeded: hi64)
+            lo = UInt32(truncatingIfNeeded: digits &- hi64 &* 100_000_000)
             if lo == 0 {
                 exp10 &+= 8
-                p = writeUpTo9(hi, at: start, table: table)
-            } else {
-                p = writeUpTo9(hi, at: start, table: table)
-                let hi4 = UInt32(truncatingIfNeeded: (UInt64(lo) &* 1_759_218_605) &>> 44)
-                let lo4 = lo &- hi4 &* 10_000
-                p = write4Padded(hi4, at: p, table: table)
-                p = write4Padded(lo4, at: p, table: table)
             }
         } else {
-            p = writeUpTo9(UInt32(truncatingIfNeeded: digits), at: start, table: table)
+            top = UInt32(truncatingIfNeeded: digits)
+            lo = 0
+        }
+        var p = writeUpTo9(top, at: start, table: table)
+        if lo != 0 {
+            let hi4 = UInt32(truncatingIfNeeded: (UInt64(lo) &* 1_759_218_605) &>> 44)
+            let lo4 = lo &- hi4 &* 10_000
+            p = write4Padded(hi4, at: p, table: table)
+            p = write4Padded(lo4, at: p, table: table)
         }
 
         let totalLen = start.distance(to: p)
@@ -296,31 +299,36 @@ internal enum JSONFloatFormatter {
         }
         let sigLen = start.distance(to: p)
 
-        // Layout in-place in `dst`:
-        // Digits currently live in `dst[1 ..< 1 + sigLen]`.
-        if _fastPath(sciExp >= 0 && sciExp < fixedMaxExp) {
+        return formatDecimalColdTail(
+            signLen: signLen,
+            dst: dst,
+            sigLen: sigLen,
+            sciExp: sciExp,
+            fixedMaxExp: fixedMaxExp
+        )
+    }
+
+    /// Cold tail-callable formatter for all decimal layouts outside the hot 1..3-int-digit fractional
+    /// path (`sciExp ∈ 0...2 && sciExp + 1 < sigLen`): covers `intDigits >= 4`, exact integers
+    /// (`intDigits >= sigLen`), `|v| < 1` fixed (`-4 <= sciExp < 0`), and scientific notation.
+    /// Digits must already be written at `dst[1 ..< 1 + sigLen]`.
+    @inline(never)
+    @_optimize(size)
+    private static func formatDecimalColdTail(
+        signLen: Int,
+        dst: UnsafeMutableRawPointer,
+        sigLen: Int,
+        sciExp: Int,
+        fixedMaxExp: Int
+    ) -> Int {
+        if sciExp >= 0 && sciExp < fixedMaxExp {
             let intDigits = sciExp &+ 1
             if intDigits < sigLen {
-                // Hottest case: fixed-point fractional >= 1 (e.g. 43.420273, -122.4194155).
-                // Shift only `intDigits` bytes left by 1, then place '.' at `dst[intDigits]`.
-                if _fastPath(intDigits <= 3) {
-                    if intDigits == 2 {
-                        let w = dst.loadUnaligned(fromByteOffset: 1, as: UInt16.self)
-                        dst.storeBytes(of: w, toByteOffset: 0, as: UInt16.self)
-                    } else if intDigits == 1 {
-                        dst.storeBytes(of: dst.load(fromByteOffset: 1, as: UInt8.self), toByteOffset: 0, as: UInt8.self)
-                    } else {
-                        let w = dst.loadUnaligned(fromByteOffset: 1, as: UInt16.self)
-                        dst.storeBytes(of: w, toByteOffset: 0, as: UInt16.self)
-                        dst.storeBytes(of: dst.load(fromByteOffset: 3, as: UInt8.self), toByteOffset: 2, as: UInt8.self)
-                    }
-                } else {
-                    for i in 0..<intDigits {
-                        dst.storeBytes(of: dst.load(fromByteOffset: i &+ 1, as: UInt8.self), toByteOffset: i, as: UInt8.self)
-                    }
+                for i in 0..<intDigits {
+                    dst.storeBytes(of: dst.load(fromByteOffset: i &+ 1, as: UInt8.self), toByteOffset: i, as: UInt8.self)
                 }
                 dst.storeBytes(of: UInt8(ascii: "."), toByteOffset: intDigits, as: UInt8.self)
-                return sigLen &+ 1
+                return signLen &+ sigLen &+ 1
             } else {
                 // Fixed-point integer (omits trailing `.0`).
                 for i in 0..<sigLen {
@@ -329,26 +337,10 @@ internal enum JSONFloatFormatter {
                 for i in sigLen..<intDigits {
                     dst.storeBytes(of: UInt8(ascii: "0"), toByteOffset: i, as: UInt8.self)
                 }
-                return intDigits
+                return signLen &+ intDigits
             }
         }
 
-        return formatSmallOrScientific(
-            dst: dst,
-            sigLen: sigLen,
-            sciExp: sciExp,
-            table: table
-        )
-    }
-
-    /// Cold path for `|v| < 1` fixed (`-4 <= sciExp < 0`) and scientific notation (`sciExp < -4 || sciExp >= fixedMaxExp`).
-    @inline(never)
-    private static func formatSmallOrScientific(
-        dst: UnsafeMutableRawPointer,
-        sigLen: Int,
-        sciExp: Int,
-        table: UnsafeRawPointer
-    ) -> Int {
         if sciExp >= -4 && sciExp < 0 {
             let leadZeros = -1 &- sciExp // 0...3
             let prefixLen = 2 &+ leadZeros // 2...5
@@ -362,10 +354,11 @@ internal enum JSONFloatFormatter {
             for z in 0..<leadZeros {
                 dst.storeBytes(of: UInt8(ascii: "0"), toByteOffset: 2 &+ z, as: UInt8.self)
             }
-            return prefixLen &+ sigLen
+            return signLen &+ prefixLen &+ sigLen
         }
 
         // Scientific notation: `d[.dddd]e[+-]dd[d]`
+        let table = UnsafeRawPointer(JSONWriter.digitPairsTable.utf8Start)
         dst.storeBytes(of: dst.load(fromByteOffset: 1, as: UInt8.self), toByteOffset: 0, as: UInt8.self)
         var pos: Int
         if sigLen > 1 {
@@ -386,50 +379,31 @@ internal enum JSONFloatFormatter {
         pos &+= 2
         if absExp < 100 {
             storePair(absExp, at: dst.advanced(by: pos), table: table)
-            return pos &+ 2
+            return signLen &+ pos &+ 2
         } else {
             let hundreds = absExp / 100
             let rem = absExp &- hundreds &* 100
             dst.storeBytes(of: UInt8(ascii: "0") &+ UInt8(truncatingIfNeeded: hundreds), toByteOffset: pos, as: UInt8.self)
             storePair(rem, at: dst.advanced(by: pos &+ 1), table: table)
-            return pos &+ 3
+            return signLen &+ pos &+ 3
         }
     }
 
-    // MARK: - Public Entry Points
-
-    /// Formats a finite `Double` directly into `dst` (caller must guarantee at least 36 bytes available)
-    /// and returns the number of ASCII bytes written.
-    @usableFromInline
-    internal static func writeFiniteDouble(_ value: Double, into dst: UnsafeMutableRawPointer) -> Int {
-        let bits = value.bitPattern
-        let neg = (bits &>> 63) != 0
-        let mag = bits & 0x7FFF_FFFF_FFFF_FFFF
-        if _slowPath(mag == 0) {
-            if neg {
-                dst.storeBytes(of: UInt8(ascii: "-"), toByteOffset: 0, as: UInt8.self)
-                dst.storeBytes(of: UInt8(ascii: "0"), toByteOffset: 1, as: UInt8.self)
-                return 2
-            } else {
-                dst.storeBytes(of: UInt8(ascii: "0"), toByteOffset: 0, as: UInt8.self)
-                return 1
-            }
-        }
-
-        var writePtr = dst
-        var signLen = 0
-        if neg {
-            writePtr.storeBytes(of: UInt8(ascii: "-"), as: UInt8.self)
-            writePtr = writePtr.advanced(by: 1)
-            signLen = 1
-        }
+    /// Cold tail-callable path for subnormal `Double`s (`rawExp == 0`) and decimal exponents
+    /// outside the fast `e ∈ 0...26` `pow5Norm` range.
+    @inline(never)
+    @_optimize(size)
+    private static func writeFiniteDoubleCold(bits: UInt64, into dst: UnsafeMutableRawPointer) -> Int {
+        let signLen = Int(bits &>> 63)
+        dst.storeBytes(of: UInt8(ascii: "-"), as: UInt8.self)
+        let writePtr = dst.advanced(by: signLen)
 
         let rawExp = Int(bits &>> 52) & 0x7FF
         let mant = bits & 0x000F_FFFF_FFFF_FFFF
         let c: UInt64
         let q: Int
         let lowerCloser: Bool
-        if _fastPath(rawExp != 0) {
+        if rawExp != 0 {
             c = (1 &<< 52) | mant
             q = rawExp &- 1075
             lowerCloser = (mant == 0) && (rawExp > 1)
@@ -451,7 +425,7 @@ internal enum JSONFloatFormatter {
         let vb: UInt64
         let vbl: UInt64
         let vbr: UInt64
-        if _fastPath(e >= 0 && e <= 26) {
+        if UInt(bitPattern: e) <= 26 {
             let g1 = pow5Norm[e]
             vb = ropFast(g1: g1, cp: cb &<< h)
             vbl = ropFast(g1: g1, cp: cbl &<< h)
@@ -464,40 +438,136 @@ internal enum JSONFloatFormatter {
         }
 
         let (digits, exp10) = selectDecimal(vb: vb, vbl: vbl, vbr: vbr, acceptBounds: acceptBounds, k: k)
-        return signLen &+ formatDecimal(digits: digits, exp10: exp10, fixedMaxExp: 16, into: writePtr)
+        return formatDecimalGeneral(signLen: signLen, digits: digits, exp10: exp10, fixedMaxExp: 16, into: writePtr)
     }
 
-    /// Out-of-line decimal formatting wrapper for `Float` so `formatDecimal` is only inlined once (for `Double`).
+    // MARK: - Public Entry Points
+
+    /// Formats a finite `Double` directly into `dst` (caller must guarantee at least 36 bytes available)
+    /// and returns the number of ASCII bytes written.
+    ///
+    /// Structured as a true leaf function on the hot path (normal doubles with `e ∈ 0...26` and
+    /// 1..3 integer digits): zero callee-save spills, zero stack frame, and direct tail calls (`b`)
+    /// to cold subnormal / general-exponent / scientific formatters.
+    @usableFromInline
     @inline(never)
-    private static func formatDecimalForFloat(digits: UInt64, exp10: Int, into dst: UnsafeMutableRawPointer) -> Int {
-        formatDecimal(digits: digits, exp10: exp10, fixedMaxExp: 8, into: dst)
+    internal static func writeFiniteDouble(_ value: Double, into dst: UnsafeMutableRawPointer) -> Int {
+        let bits = value.bitPattern
+        let mag = bits & 0x7FFF_FFFF_FFFF_FFFF
+        if _slowPath(mag == 0) {
+            let signLen = Int(bits &>> 63)
+            dst.storeBytes(of: UInt8(ascii: "-"), toByteOffset: 0, as: UInt8.self)
+            dst.storeBytes(of: UInt8(ascii: "0"), toByteOffset: signLen, as: UInt8.self)
+            return 1 &+ signLen
+        }
+
+        let rawExp = Int(bits &>> 52) & 0x7FF
+        if _slowPath(rawExp == 0) {
+            return writeFiniteDoubleCold(bits: bits, into: dst)
+        }
+
+        let mant = bits & 0x000F_FFFF_FFFF_FFFF
+        let c = (1 &<< 52) | mant
+        let q = rawExp &- 1075
+        let lowerCloser = (mant == 0) && (rawExp > 1)
+        let acceptBounds = (c & 1) == 0
+        let cb = c &<< 2
+        let cbl = cb &- (lowerCloser ? 1 : 2)
+        let cbr = cb &+ 2
+        let k = lowerCloser ? floorLog10Pow2MinusLog10_4Over3(q) : floorLog10Pow2(q)
+        let e = 0 &- k
+        if _slowPath(UInt(bitPattern: e) > 26) {
+            return writeFiniteDoubleCold(bits: bits, into: dst)
+        }
+
+        let r = floorLog2Pow10(e)
+        let h = UInt64(q &+ r &+ 2)
+        let g1 = pow5Norm[e]
+        let vb = ropFast(g1: g1, cp: cb &<< h)
+        let vbl = ropFast(g1: g1, cp: cbl &<< h)
+        let vbr = ropFast(g1: g1, cp: cbr &<< h)
+        let (digits, initialExp10) = selectDecimal(vb: vb, vbl: vbl, vbr: vbr, acceptBounds: acceptBounds, k: k)
+
+        let signLen = Int(bits &>> 63)
+        dst.storeBytes(of: UInt8(ascii: "-"), as: UInt8.self)
+        let writePtr = dst.advanced(by: signLen)
+
+        let table = UnsafeRawPointer(JSONWriter.digitPairsTable.utf8Start)
+        let start = writePtr.advanced(by: 1)
+        var exp10 = initialExp10
+        let top: UInt32
+        let lo: UInt32
+        if _fastPath(digits >= 100_000_000) {
+            let hi64 = digits / 100_000_000
+            top = UInt32(truncatingIfNeeded: hi64)
+            lo = UInt32(truncatingIfNeeded: digits &- hi64 &* 100_000_000)
+            if _slowPath(lo == 0) {
+                exp10 &+= 8
+            }
+        } else {
+            top = UInt32(truncatingIfNeeded: digits)
+            lo = 0
+        }
+        var p = writeUpTo9(top, at: start, table: table)
+        if _fastPath(lo != 0) {
+            let hi4 = UInt32(truncatingIfNeeded: (UInt64(lo) &* 1_759_218_605) &>> 44)
+            let lo4 = lo &- hi4 &* 10_000
+            p = write4Padded(hi4, at: p, table: table)
+            p = write4Padded(lo4, at: p, table: table)
+        }
+
+        let totalLen = start.distance(to: p)
+        let sciExp = exp10 &+ totalLen &- 1
+
+        // Trim trailing '0' bytes backwards (keep at least 1 digit).
+        while p > start.advanced(by: 1) && p.load(fromByteOffset: -1, as: UInt8.self) == UInt8(ascii: "0") {
+            p = p.advanced(by: -1)
+        }
+        let sigLen = start.distance(to: p)
+
+        let intDigits = sciExp &+ 1
+        if _fastPath(UInt(bitPattern: sciExp) <= 2 && intDigits < sigLen) {
+            if intDigits == 2 {
+                let w = writePtr.loadUnaligned(fromByteOffset: 1, as: UInt16.self)
+                writePtr.storeBytes(of: w, toByteOffset: 0, as: UInt16.self)
+            } else if intDigits == 1 {
+                writePtr.storeBytes(of: writePtr.load(fromByteOffset: 1, as: UInt8.self), toByteOffset: 0, as: UInt8.self)
+            } else {
+                let w = writePtr.loadUnaligned(fromByteOffset: 1, as: UInt16.self)
+                writePtr.storeBytes(of: w, toByteOffset: 0, as: UInt16.self)
+                writePtr.storeBytes(of: writePtr.load(fromByteOffset: 3, as: UInt8.self), toByteOffset: 2, as: UInt8.self)
+            }
+            writePtr.storeBytes(of: UInt8(ascii: "."), toByteOffset: intDigits, as: UInt8.self)
+            return signLen &+ sigLen &+ 1
+        }
+
+        return formatDecimalColdTail(
+            signLen: signLen,
+            dst: writePtr,
+            sigLen: sigLen,
+            sciExp: sciExp,
+            fixedMaxExp: 16
+        )
     }
 
     /// Formats a finite `Float` directly into `dst` (caller must guarantee at least 36 bytes available)
     /// and returns the number of ASCII bytes written.
     @usableFromInline
+    @inline(never)
+    @_optimize(size)
     internal static func writeFiniteFloat(_ value: Float, into dst: UnsafeMutableRawPointer) -> Int {
         let bits = value.bitPattern
-        let neg = (bits &>> 31) != 0
         let mag = bits & 0x7FFF_FFFF
         if _slowPath(mag == 0) {
-            if neg {
-                dst.storeBytes(of: UInt8(ascii: "-"), toByteOffset: 0, as: UInt8.self)
-                dst.storeBytes(of: UInt8(ascii: "0"), toByteOffset: 1, as: UInt8.self)
-                return 2
-            } else {
-                dst.storeBytes(of: UInt8(ascii: "0"), toByteOffset: 0, as: UInt8.self)
-                return 1
-            }
+            let signLen = Int(bits &>> 31)
+            dst.storeBytes(of: UInt8(ascii: "-"), toByteOffset: 0, as: UInt8.self)
+            dst.storeBytes(of: UInt8(ascii: "0"), toByteOffset: signLen, as: UInt8.self)
+            return 1 &+ signLen
         }
 
-        var writePtr = dst
-        var signLen = 0
-        if neg {
-            writePtr.storeBytes(of: UInt8(ascii: "-"), as: UInt8.self)
-            writePtr = writePtr.advanced(by: 1)
-            signLen = 1
-        }
+        let signLen = Int(bits &>> 31)
+        dst.storeBytes(of: UInt8(ascii: "-"), as: UInt8.self)
+        let writePtr = dst.advanced(by: signLen)
 
         let rawExp = Int(bits &>> 23) & 0xFF
         let mant = UInt64(bits & 0x007F_FFFF)
@@ -526,7 +596,7 @@ internal enum JSONFloatFormatter {
         let vb: UInt64
         let vbl: UInt64
         let vbr: UInt64
-        if _fastPath(e >= 0 && e <= 26) {
+        if _fastPath(UInt(bitPattern: e) <= 26) {
             let g1 = pow5Norm[e]
             vb = ropFast(g1: g1, cp: cb &<< h)
             vbl = ropFast(g1: g1, cp: cbl &<< h)
@@ -539,6 +609,6 @@ internal enum JSONFloatFormatter {
         }
 
         let (digits, exp10) = selectDecimal(vb: vb, vbl: vbl, vbr: vbr, acceptBounds: acceptBounds, k: k)
-        return signLen &+ formatDecimalForFloat(digits: digits, exp10: exp10, into: writePtr)
+        return formatDecimalGeneral(signLen: signLen, digits: digits, exp10: exp10, fixedMaxExp: 8, into: writePtr)
     }
 }
