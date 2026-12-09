@@ -200,11 +200,7 @@ extension Array: JSONEncodable where Element: JSONEncodable {
     @inline(__always)
     @_alwaysEmitIntoClient
     public func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-        try encoder.encodeArray { arrayEncoder throws(CodingError.Encoding) in
-            for element in self {
-                try arrayEncoder.encode(element)
-            }
-        }
+        try encoder.encode(self)
     }
 }
 

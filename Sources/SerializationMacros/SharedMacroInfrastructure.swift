@@ -1480,6 +1480,10 @@ private func generateStructGuardAndReturn(
     """
 }
 
+private let fusedSpecPrimitiveTypes: Set<String> = [
+    "String", "Int", "Int64", "Int32", "UInt64", "UInt32", "Bool", "Double",
+]
+
 func makeDecodableExtension(
     for typeName: TokenSyntax,
     with properties: [DetailedStoredProperty],
@@ -1494,6 +1498,131 @@ func makeDecodableExtension(
             \(raw: accessLevelPrefix)static func decode(from decoder: inout \(raw: expansion.decoderType)) throws(CodingError.Decoding) -> \(typeName) {
                 try decoder.decodeStruct { _ throws(CodingError.Decoding) in
                     \(typeName)()
+                }
+            }
+        }
+        """
+    } else if expansion.isJSONFormat {
+        let varDeclarations = properties.map {
+            "var \($0.name): \($0.typeName)?"
+        }.joined(separator: "\n")
+
+        let switchCases = properties.map { prop -> String in
+            let valueProducer: String
+            if let strat = prop.decodingStrategy {
+                valueProducer = "valueDecoder.decode(using: \(strat.strategy))"
+            } else if prop.isOptional {
+                valueProducer = "valueDecoder.decode(\(prop.typeName)?.self)"
+            } else {
+                valueProducer = "valueDecoder.decode(\(prop.typeName).self)"
+            }
+            return "case .\(prop.name): \(prop.name) = try \(valueProducer)"
+        }.joined(separator: "\n")
+
+        let pullSwitchCases = properties.map { prop -> String in
+            if prop.decodingStrategy == nil {
+                if !prop.isOptional && fusedSpecPrimitiveTypes.contains(prop.typeName) {
+                    return "case .\(prop.name): try _d._decodeField(into: &\(prop.name))"
+                }
+                if prop.isOptional && prop.typeName == "String" {
+                    return "case .\(prop.name): try _d._decodeOptionalField(into: &\(prop.name))"
+                }
+            }
+            let valueProducer: String
+            if let strat = prop.decodingStrategy {
+                valueProducer = "_d.decode(using: \(strat.strategy))"
+            } else if prop.isOptional {
+                valueProducer = "_d.decode(\(prop.typeName)?.self)"
+            } else {
+                valueProducer = "_d.decode(\(prop.typeName).self)"
+            }
+            return "case .\(prop.name): \(prop.name) = try \(valueProducer)"
+        }.joined(separator: "\n")
+
+        let guardAndReturn = generateStructGuardAndReturn(for: typeName, properties: properties)
+        let switchExpr = peerInfo.multiFormat ? "_codingField!.base" : "_codingField!"
+        let pullSwitchExpr = peerInfo.multiFormat
+            ? "try _d._readFieldKey(\(expansion.fieldTypeName).self).base"
+            : "try _d._readFieldKey(\(expansion.fieldTypeName).self)"
+
+        let canSpeculate = properties.count >= 2
+            && properties.count <= 32
+            && properties.allSatisfy { isJSONSafeKey($0.key) && $0.decodingStrategy == nil }
+            && properties.contains { fusedSpecPrimitiveTypes.contains($0.typeName) }
+
+        let specBlock: String
+        if canSpeculate {
+            let specLines = properties.map { prop -> String in
+                let keyLit = swiftStringLiteral("\"\(prop.key)\":")
+                if !prop.isOptional && fusedSpecPrimitiveTypes.contains(prop.typeName) {
+                    if prop.isRequired {
+                        return "guard try _d._trySpecField(\(keyLit), into: &\(prop.name), cursor: &_c) else { break _spec }"
+                    } else {
+                        return "_ = try _d._trySpecField(\(keyLit), into: &\(prop.name), cursor: &_c)"
+                    }
+                } else if prop.isOptional && prop.typeName == "String" {
+                    return "_ = try _d._trySpecOptionalField(\(keyLit), into: &\(prop.name), cursor: &_c)"
+                } else {
+                    let decodeCall = prop.isOptional
+                        ? "_d.decode(\(prop.typeName)?.self)"
+                        : "_d.decode(\(prop.typeName).self)"
+                    if prop.isRequired {
+                        return """
+                        guard _d._tryMatchSpecKey(\(keyLit), cursor: _c) else { break _spec }
+                        \(prop.name) = try \(decodeCall)
+                        _c.hasMore = try _d._advanceObjectField(&_c)
+                        """
+                    } else {
+                        return """
+                        if _d._tryMatchSpecKey(\(keyLit), cursor: _c) {
+                            \(prop.name) = try \(decodeCall)
+                            _c.hasMore = try _d._advanceObjectField(&_c)
+                        }
+                        """
+                    }
+                }
+            }.joined(separator: "\n")
+            specBlock = """
+            _spec: do {
+                \(specLines)
+            }
+            """
+        } else {
+            specBlock = ""
+        }
+
+        let concreteBodyPrefix = specBlock.isEmpty ? varDeclarations : "\(varDeclarations)\n\(specBlock)"
+
+        decl = """
+        extension \(typeName): \(raw: expansion.decodableProtocolName) {
+            \(raw: accessLevelPrefix)static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> \(typeName) {
+                try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
+                    \(raw: concreteBodyPrefix)
+                    while _c.hasMore {
+                        switch \(raw: pullSwitchExpr) {
+                        \(raw: pullSwitchCases)
+                        case .unknown: try _d._skipUnknownValue(&_c)
+                        }
+                        _c.hasMore = try _d._advanceObjectField(&_c)
+                    }
+                    \(raw: guardAndReturn)
+                }
+            }
+
+            @_optimize(size)
+            \(raw: accessLevelPrefix)static func decode(from decoder: inout \(raw: expansion.decoderType)) throws(CodingError.Decoding) -> \(typeName) {
+                try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
+                    \(raw: varDeclarations)
+                    var _codingField: \(raw: expansion.fieldTypeName)?
+                    try structDecoder.decodeEachField { fieldDecoder throws(CodingError.Decoding) in
+                        _codingField = try fieldDecoder.decode(\(raw: expansion.fieldTypeName).self)
+                    } andValue: { valueDecoder throws(CodingError.Decoding) in
+                        switch \(raw: switchExpr) {
+                        \(raw: switchCases)
+                        case .unknown: break
+                        }
+                    }
+                    \(raw: guardAndReturn)
                 }
             }
         }

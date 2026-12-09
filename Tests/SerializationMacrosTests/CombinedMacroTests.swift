@@ -135,6 +135,46 @@ struct CombinedMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONDecodable {
+                static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Person {
+                    try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
+                        var name: String?
+                        var age: Int?
+                        _spec: do {
+                            guard try _d._trySpecField("\"name\":", into: &name, cursor: &_c) else {
+                    break _spec
+                }
+                guard try _d._trySpecField("\"age\":", into: &age, cursor: &_c) else {
+                    break _spec
+                }
+                        }
+                        while _c.hasMore {
+                            switch try _d._readFieldKey(JSONCodingFields.self).base {
+                            case .name:
+                                try _d._decodeField(into: &name)
+                            case .age:
+                                try _d._decodeField(into: &age)
+                            case .unknown:
+                                try _d._skipUnknownValue(&_c)
+                            }
+                            _c.hasMore = try _d._advanceObjectField(&_c)
+                        }
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Person(name: name, age: age)
+                        }
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
+                    }
+                }
+
+                @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
                         var name: String?
@@ -425,6 +465,46 @@ struct CombinedMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONDecodable {
+                static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Person {
+                    try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
+                        var name: String?
+                        var age: Int?
+                        _spec: do {
+                            guard try _d._trySpecField("\"name\":", into: &name, cursor: &_c) else {
+                    break _spec
+                }
+                guard try _d._trySpecField("\"age\":", into: &age, cursor: &_c) else {
+                    break _spec
+                }
+                        }
+                        while _c.hasMore {
+                            switch try _d._readFieldKey(JSONCodingFields.self).base {
+                            case .name:
+                                try _d._decodeField(into: &name)
+                            case .age:
+                                try _d._decodeField(into: &age)
+                            case .unknown:
+                                try _d._skipUnknownValue(&_c)
+                            }
+                            _c.hasMore = try _d._advanceObjectField(&_c)
+                        }
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Person(name: name, age: age)
+                        }
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
+                    }
+                }
+
+                @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
                         var name: String?
@@ -749,6 +829,46 @@ struct CombinedMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: JSONDecodable {
+                static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Item {
+                    try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
+                        var name: String?
+                        var value: Int?
+                        _spec: do {
+                            guard try _d._trySpecField("\"name\":", into: &name, cursor: &_c) else {
+                    break _spec
+                }
+                guard try _d._trySpecField("\"value\":", into: &value, cursor: &_c) else {
+                    break _spec
+                }
+                        }
+                        while _c.hasMore {
+                            switch try _d._readFieldKey(JSONCodingFields.self).base {
+                            case .name:
+                                try _d._decodeField(into: &name)
+                            case .value:
+                                try _d._decodeField(into: &value)
+                            case .unknown:
+                                try _d._skipUnknownValue(&_c)
+                            }
+                            _c.hasMore = try _d._advanceObjectField(&_c)
+                        }
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let value else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Item(name: name, value: value)
+                        }
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0value")
+                    }
+                }
+
+                @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Item {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
                         var name: String?
@@ -948,6 +1068,46 @@ struct CombinedMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: JSONDecodable {
+                static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Post {
+                    try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
+                        var publishDate: String?
+                        var title: String?
+                        _spec: do {
+                            guard try _d._trySpecField("\"date_published\":", into: &publishDate, cursor: &_c) else {
+                    break _spec
+                }
+                guard try _d._trySpecField("\"title\":", into: &title, cursor: &_c) else {
+                    break _spec
+                }
+                        }
+                        while _c.hasMore {
+                            switch try _d._readFieldKey(JSONCodingFields.self).base {
+                            case .publishDate:
+                                try _d._decodeField(into: &publishDate)
+                            case .title:
+                                try _d._decodeField(into: &title)
+                            case .unknown:
+                                try _d._skipUnknownValue(&_c)
+                            }
+                            _c.hasMore = try _d._advanceObjectField(&_c)
+                        }
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let publishDate else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let title else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Post(publishDate: publishDate, title: title)
+                        }
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "date_published\0title")
+                    }
+                }
+
+                @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Post {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
                         var publishDate: String?
@@ -1679,6 +1839,38 @@ struct CombinedMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Event: JSONDecodable {
+                static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Event {
+                    try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
+                        var timestamp: Date?
+                        var name: String?
+                        while _c.hasMore {
+                            switch try _d._readFieldKey(JSONCodingFields.self).base {
+                            case .timestamp:
+                                timestamp = try _d.decode(using: .dateFormat(.iso8601))
+                            case .name:
+                                try _d._decodeField(into: &name)
+                            case .unknown:
+                                try _d._skipUnknownValue(&_c)
+                            }
+                            _c.hasMore = try _d._advanceObjectField(&_c)
+                        }
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let timestamp else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let name else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Event(timestamp: timestamp, name: name)
+                        }
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "timestamp\0name")
+                    }
+                }
+
+                @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Event {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
                         var timestamp: Date?
@@ -1889,6 +2081,26 @@ struct CombinedMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Schedule: JSONDecodable {
+                static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Schedule {
+                    try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
+                        var events: [(Int, [Date])]?
+                        while _c.hasMore {
+                            switch try _d._readFieldKey(JSONCodingFields.self).base {
+                            case .events:
+                                events = try _d.decode(using: .dictionary(key: .losslessStringConversion(), value: .array(.dateFormat(.iso8601))))
+                            case .unknown:
+                                try _d._skipUnknownValue(&_c)
+                            }
+                            _c.hasMore = try _d._advanceObjectField(&_c)
+                        }
+                        guard let events else {
+                try CodingError._throwMissingRequiredField("events")
+                        }
+                        return Schedule(events: events)
+                    }
+                }
+
+                @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Schedule {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
                         var events: [(Int, [Date])]?
@@ -2058,6 +2270,46 @@ struct CombinedMacroTests {
 
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONDecodable {
+                static func decode(from decoder: inout JSONParserDecoder) throws(CodingError.Decoding) -> Person {
+                    try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
+                        var name: String?
+                        var age: Int?
+                        _spec: do {
+                            guard try _d._trySpecField("\"name\":", into: &name, cursor: &_c) else {
+                    break _spec
+                }
+                guard try _d._trySpecField("\"age\":", into: &age, cursor: &_c) else {
+                    break _spec
+                }
+                        }
+                        while _c.hasMore {
+                            switch try _d._readFieldKey(JSONCodingFields.self) {
+                            case .name:
+                                try _d._decodeField(into: &name)
+                            case .age:
+                                try _d._decodeField(into: &age)
+                            case .unknown:
+                                try _d._skipUnknownValue(&_c)
+                            }
+                            _c.hasMore = try _d._advanceObjectField(&_c)
+                        }
+                        let _missingIdx: Int
+                        _check: do {
+                            guard let name else {
+                            _missingIdx = 0
+                            break _check
+                }
+                guard let age else {
+                    _missingIdx = 1
+                    break _check
+                }
+                            return Person(name: name, age: age)
+                        }
+                        try CodingError._throwMissingRequiredField(missingBit: _missingIdx, nulSeparatedNames: "name\0age")
+                    }
+                }
+
+                @_optimize(size)
                 static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Person {
                     try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
                         var name: String?

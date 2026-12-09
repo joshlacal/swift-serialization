@@ -879,4 +879,158 @@ struct Wave2MacroHillclimbTests {
         let errEmpty = #expect(throws: CodingError.Encoding.self) { _ = try encodeJSONString(emptyKeyBad) }
         #expect(errEmpty?.codingPath != nil)
     }
+
+    // MARK: - Wave 3E: Zero-Closure Speculative Wire-Order Macro Decode Edge Cases
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Wave 3E: Zero-closure speculative wire-order decode edge cases, peekField Mode 1 & 2, and JSONPrimitiveDecoder parity")
+    func speculativeWireOrderDecodeEdgeCases() throws {
+        // 1. Exact wire order (compact & pretty-printed with `: ` and `,\n  "`)
+        let full = SpecWireOrderFixture(
+            leadOpt: "first", id: 9001, midOpt: "middle", count: 7, score: 3.25, flag: true, nested: [1, 2, 3], tailOpt: "last"
+        )
+        let compactFull = try encodeJSONString(full)
+        var prettyOpts = NewJSONEncoder.Options()
+        prettyOpts.pretty = true
+        let prettyFull = try encodeJSONString(full, options: prettyOpts)
+        #expect(try decodeJSON(SpecWireOrderFixture.self, from: compactFull) == full)
+        #expect(try decodeJSON(SpecWireOrderFixture.self, from: prettyFull) == full)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: compactFull) == full)
+
+        // 2. Omitted optionals at start, middle, and end + omitted @CodableDefault (speculative path stays engaged!)
+        let omittedJSON = #"{"id":123,"score":1.5,"flag":false,"nested":[9]}"#
+        let expectedOmitted = SpecWireOrderFixture(
+            leadOpt: nil, id: 123, midOpt: nil, count: 42, score: 1.5, flag: false, nested: [9], tailOpt: nil
+        )
+        #expect(try decodeJSON(SpecWireOrderFixture.self, from: omittedJSON) == expectedOmitted)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: omittedJSON) == expectedOmitted)
+
+        // 3. Explicit null on optional String? fields vs non-optional @CodableDefault rejecting null
+        let explicitNulls = #"{"leadOpt":null,"id":5,"midOpt":null,"count":10,"score":0.5,"flag":true,"nested":[],"tailOpt":null}"#
+        let expectedNulls = SpecWireOrderFixture(
+            leadOpt: nil, id: 5, midOpt: nil, count: 10, score: 0.5, flag: true, nested: [], tailOpt: nil
+        )
+        #expect(try decodeJSON(SpecWireOrderFixture.self, from: explicitNulls) == expectedNulls)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: explicitNulls) == expectedNulls)
+
+        let nullOnNonOptionalDefault = #"{"id":5,"count":null,"score":0.5,"flag":true,"nested":[]}"#
+        #expect(throws: CodingError.Decoding.self) { _ = try decodeJSON(SpecWireOrderFixture.self, from: nullOnNonOptionalDefault) }
+        #expect(throws: CodingError.Decoding.self) { _ = try decodeViaPrimitive(SpecWireOrderFixture.self, from: nullOnNonOptionalDefault) }
+
+        // 4. Duplicate key AFTER full speculative match (streaming parser is last-wins, matching decodeEachField;
+        //    JSONPrimitive object storage deduplicates first-wins)
+        let dupAfter = #"{"id":1,"count":2,"score":1.0,"flag":false,"nested":[1],"id":999,"tailOpt":"dup"}"#
+        let expectedDupAfter = SpecWireOrderFixture(
+            leadOpt: nil, id: 999, midOpt: nil, count: 2, score: 1.0, flag: false, nested: [1], tailOpt: "dup"
+        )
+        #expect(try decodeJSON(SpecWireOrderFixture.self, from: dupAfter) == expectedDupAfter)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: dupAfter).id == 1)
+
+        // 5. Duplicate key in the MIDDLE of speculative sequence
+        let dupMid = #"{"id":1,"id":2,"score":2.5,"flag":true,"nested":[4,5]}"#
+        let expectedDupMid = SpecWireOrderFixture(
+            leadOpt: nil, id: 2, midOpt: nil, count: 42, score: 2.5, flag: true, nested: [4, 5], tailOpt: nil
+        )
+        #expect(try decodeJSON(SpecWireOrderFixture.self, from: dupMid) == expectedDupMid)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: dupMid).id == 1)
+
+        // 6. Leading, interspersed, and trailing unknown keys (with nested objects/arrays) + trailing comma
+        let unknowns = #"{"extraLead":{"a":[1,2]},"id":77,"extraMid":[true,null],"score":4.0,"flag":true,"nested":[],"extraTail":"bye",}"#
+        let expectedUnknowns = SpecWireOrderFixture(
+            leadOpt: nil, id: 77, midOpt: nil, count: 42, score: 4.0, flag: true, nested: [], tailOpt: nil
+        )
+        #expect(try decodeJSON(SpecWireOrderFixture.self, from: unknowns) == expectedUnknowns)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: unknowns) == expectedUnknowns)
+
+        // 7. @DecodableAlias, escaped wire key (`\u0069d`), and whitespace before colon (`"id" : 88`)
+        let viaAlias = #"{"old_id":55,"score":1.25,"flag":false,"nested":[]}"#
+        #expect(try decodeJSON(SpecWireOrderFixture.self, from: viaAlias).id == 55)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: viaAlias).id == 55)
+
+        let escapedKey = #"{"\u0069d":66,"score" : 2.0 , "flag" : true , "nested" : [ 3 ] }"#
+        let expectedEscaped = SpecWireOrderFixture(
+            leadOpt: nil, id: 66, midOpt: nil, count: 42, score: 2.0, flag: true, nested: [3], tailOpt: nil
+        )
+        #expect(try decodeJSON(SpecWireOrderFixture.self, from: escapedKey) == expectedEscaped)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: escapedKey) == expectedEscaped)
+
+        // 8. peekField Mode 1 (withWrappingDecoder) & Mode 2 (withWrappingDecoderSkippingPeekedField):
+        //    $type at leading, middle, and trailing positions!
+        for mode in ["keep", "skip"] {
+            let lead = #"{"$type":"\#(mode)","id":10,"score":1.5,"flag":true,"nested":[1]}"#
+            let mid = #"{"id":10,"$type":"\#(mode)","score":1.5,"flag":true,"nested":[1]}"#
+            let trail = #"{"id":10,"score":1.5,"flag":true,"nested":[1],"$type":"\#(mode)"}"#
+            let expectedPayload = SpecWireOrderFixture(
+                leadOpt: nil, id: 10, midOpt: nil, count: 42, score: 1.5, flag: true, nested: [1], tailOpt: nil
+            )
+            for doc in [lead, mid, trail] {
+                let w = try decodeJSON(PeekedUnionWrapper.self, from: doc)
+                #expect(w.discriminator == mode)
+                #expect(w.payload == expectedPayload)
+                let wp = try decodeViaPrimitive(PeekedUnionWrapper.self, from: doc)
+                #expect(wp == w)
+            }
+        }
+
+        // 9. Exact codingPath on value type-mismatch inside speculative fast path
+        let badScore = #"{"id":1,"score":"not-a-double","flag":true,"nested":[]}"#
+        let errBad = #expect(throws: CodingError.Decoding.self) {
+            _ = try decodeJSON(SpecWireOrderFixture.self, from: badScore)
+        }
+        #expect(errBad?.codingPath?.description.contains("score") == true)
+
+        // 10. Malformed object syntax rejected cleanly
+        for malformed in [
+            "{,}",
+            #"{"id":1,x":2,"score":1.0,"flag":true,"nested":[]}"#,
+            #"{"id":1 "score":1.0,"flag":true,"nested":[]}"#,
+            #"{"id":1,"score":1.0"#,
+        ] {
+            #expect(throws: CodingError.Decoding.self) {
+                _ = try decodeJSON(SpecWireOrderFixture.self, from: malformed)
+            }
+        }
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONCodable
+private struct SpecWireOrderFixture: Equatable {
+    let leadOpt: String?
+    @DecodableAlias("identifier", "old_id")
+    let id: Int64
+    let midOpt: String?
+    @CodableDefault(42)
+    let count: Int
+    let score: Double
+    let flag: Bool
+    let nested: [Int]
+    let tailOpt: String?
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct PeekedUnionWrapper: JSONDecodable, Equatable {
+    let discriminator: String
+    let payload: SpecWireOrderFixture
+    let skipPeeked: Bool
+
+    static func decode<D: JSONDecoderProtocol & ~Escapable>(from decoder: inout D) throws(CodingError.Decoding) -> PeekedUnionWrapper {
+        try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
+            guard let disc = try structDecoder.peekField(key: "$type", decodeValue: { v throws(CodingError.Decoding) in try v.decode(String.self) }) else {
+                throw CodingError.dataCorrupted(debugDescription: "Missing $type")
+            }
+            let payload: SpecWireOrderFixture
+            if disc == "skip" {
+                payload = try structDecoder.withWrappingDecoderSkippingPeekedField { d throws(CodingError.Decoding) in
+                    try d.decode(SpecWireOrderFixture.self)
+                }
+                return PeekedUnionWrapper(discriminator: disc, payload: payload, skipPeeked: true)
+            } else {
+                payload = try structDecoder.withWrappingDecoder { d throws(CodingError.Decoding) in
+                    try d.decode(SpecWireOrderFixture.self)
+                }
+                return PeekedUnionWrapper(discriminator: disc, payload: payload, skipPeeked: false)
+            }
+        }
+    }
 }

@@ -670,4 +670,172 @@ struct Wave2EncoderHillclimbTests {
             }
         }
     }
+
+    // MARK: - 7. Wave 3E: Direct Compact InlineArray Encoders & Lazy ArrayEncoder CodingPath
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    private struct MixedArrayEncoderCodingPathFixture: JSONEncodable {
+        func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
+            try encoder.encodeArray { arrayEncoder throws(CodingError.Encoding) in
+                try arrayEncoder.encode(1.5 as Double)
+                try arrayEncoder.encodeElement { elem throws(CodingError.Encoding) in
+                    try elem.encode("mid")
+                }
+                try arrayEncoder.encode(Double.nan)
+            }
+        }
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    private struct DeepInlineArrayEmitter: JSONEncodable {
+        let wrapperDepth: Int
+        func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
+            func nest(_ remaining: Int, _ enc: inout JSONDirectEncoder) throws(CodingError.Encoding) {
+                if remaining == 0 {
+                    let arr: InlineArray<2, Double> = [1.25, -2.5]
+                    try enc.encode(arr)
+                } else {
+                    try enc.encodeArray { a throws(CodingError.Encoding) in
+                        try a.encodeElement { child throws(CodingError.Encoding) in
+                            try nest(remaining - 1, &child)
+                        }
+                    }
+                }
+            }
+            try nest(wrapperDepth, &encoder)
+        }
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Wave 3E: Direct compact & pretty InlineArray encoders (lengths 0, 1, 2, 16), NaN codingPath, depth 512/513, mixed ArrayEncoder")
+    func directInlineArrayEncodersAndLazyArrayPath() throws {
+        var prettyOpts = NewJSONEncoder.Options()
+        prettyOpts.pretty = true
+
+        // Top-level lengths 0, 1, 2, 16 across Double, Float, Int, Int64, UInt64, UInt8 (compact + pretty)
+        let d0: InlineArray<0, Double> = []
+        let d1: InlineArray<1, Double> = [3.5]
+        let d2: InlineArray<2, Double> = [-65.613616999999977, 43.420273000000009]
+        let d16: InlineArray<16, Double> = [0, 1, -1, 0.5, 1.25, -2.5, 3.75, 100, -100, 1e10, 1e-5, 42.125, -0.0, 99.9, 0.1, 7.25]
+        #expect(try encodeJSON(d0) == "[]")
+        #expect(try encodeJSON(d0, options: prettyOpts) == "[]")
+        #expect(try encodeJSON(d1) == "[3.5]")
+        #expect(try encodeJSON(d2) == "[-65.61361699999998,43.42027300000001]" || (try NewJSONDecoder().decode([Double].self, from: Data(encodeJSON(d2).utf8).bytes)) == [-65.613616999999977, 43.420273000000009])
+        let d16JSON = try encodeJSON(d16)
+        let d16Pretty = try encodeJSON(d16, options: prettyOpts)
+        let d16Decoded = try NewJSONDecoder().decode([Double].self, from: Data(d16JSON.utf8).bytes)
+        let d16PrettyDecoded = try NewJSONDecoder().decode([Double].self, from: Data(d16Pretty.utf8).bytes)
+        #expect(d16Decoded.count == 16 && d16PrettyDecoded.count == 16)
+        for idx in 0..<16 {
+            #expect(d16Decoded[idx].bitPattern == d16[idx].bitPattern)
+            #expect(d16PrettyDecoded[idx].bitPattern == d16[idx].bitPattern)
+        }
+
+        let f0: InlineArray<0, Float> = []
+        let f2: InlineArray<2, Float> = [1.5, -0.25]
+        #expect(try encodeJSON(f0) == "[]")
+        #expect(try encodeJSON(f2) == "[1.5,-0.25]")
+        #expect(try NewJSONDecoder().decode([Float].self, from: Data(encodeJSON(f2, options: prettyOpts).utf8).bytes) == [1.5, -0.25])
+
+        let i0: InlineArray<0, Int> = []
+        let i1: InlineArray<1, Int> = [-42]
+        let i16: InlineArray<16, Int> = [0, 1, -1, 10, -10, 999, -999, 10000, -10000, Int.max, Int.min, 7, 8, 9, 123456, -654321]
+        #expect(try encodeJSON(i0) == "[]")
+        #expect(try encodeJSON(i1) == "[-42]")
+        #expect(try NewJSONDecoder().decode([Int].self, from: Data(encodeJSON(i16).utf8).bytes) == [0, 1, -1, 10, -10, 999, -999, 10000, -10000, Int.max, Int.min, 7, 8, 9, 123456, -654321])
+        #expect(try NewJSONDecoder().decode([Int].self, from: Data(encodeJSON(i16, options: prettyOpts).utf8).bytes) == [0, 1, -1, 10, -10, 999, -999, 10000, -10000, Int.max, Int.min, 7, 8, 9, 123456, -654321])
+
+        let i64: InlineArray<2, Int64> = [Int64.min, Int64.max]
+        let u64: InlineArray<2, UInt64> = [0, UInt64.max]
+        let u8: InlineArray<4, UInt8> = [0xDE, 0xAD, 0xBE, 0xEF]
+        let u8Empty: InlineArray<0, UInt8> = []
+        #expect(try encodeJSON(i64) == "[\(Int64.min),\(Int64.max)]")
+        #expect(try encodeJSON(u64) == "[0,\(UInt64.max)]")
+        let u8Encoded = try encodeJSON(u8)
+        let u8EmptyEncoded = try encodeJSON(u8Empty)
+        #expect(u8Encoded == "[222,173,190,239]")
+        #expect(u8EmptyEncoded == "[]")
+
+        // Struct preformatted fields with InlineArray (compact & pretty)
+        let s = InlineArrayStructFixture(
+            d0: [],
+            d2: [1.5, -2.25],
+            f3: [0.5, 1.0, -3.5],
+            i4: [1, -2, 3, -4],
+            i64_2: [Int64.min, 42],
+            u64_2: [7, UInt64.max],
+            b4: [1, 2, 3, 4]
+        )
+        let sCompact = try encodeJSON(s)
+        let sPretty = try encodeJSON(s, options: prettyOpts)
+        #expect(sCompact == #"{"d0":[],"d2":[1.5,-2.25],"f3":[0.5,1,-3.5],"i4":[1,-2,3,-4],"i64_2":[-9223372036854775808,42],"u64_2":[7,18446744073709551615],"b4":[1,2,3,4]}"#)
+        let sDec = try NewJSONDecoder().decode(InlineArrayStructFixture.self, from: Data(sPretty.utf8).bytes)
+        #expect(sDec.d2[0] == 1.5 && sDec.d2[1] == -2.25)
+        #expect(sDec.i4[3] == -4 && sDec.u64_2[1] == UInt64.max && sDec.b4[3] == 4)
+
+        // Non-conforming float inside InlineArray preserves exact codingPath index
+        let badInlineD: InlineArray<3, Double> = [1.0, 2.0, .nan]
+        do {
+            _ = try encodeJSON(badInlineD)
+            Issue.record("Expected NaN in InlineArray<3, Double> to throw")
+        } catch {
+            let comps = error.codingPath?.components ?? []
+            #expect(comps.count == 1)
+            if case .index(let idx) = comps.first { #expect(idx == 2) } else { Issue.record("Expected index 2") }
+        }
+        let badInlineF: InlineArray<2, Float> = [.infinity, 1.0]
+        do {
+            _ = try encodeJSON(badInlineF)
+            Issue.record("Expected infinity in InlineArray<2, Float> to throw")
+        } catch {
+            let comps = error.codingPath?.components ?? []
+            #expect(comps.count == 1)
+            if case .index(let idx) = comps.first { #expect(idx == 0) } else { Issue.record("Expected index 0") }
+        }
+
+        // Mixed ArrayEncoder (`encode(Double)` + `encodeElement` + `encode(Double.nan)`) preserves index 2 without double-pushing node
+        do {
+            _ = try encodeJSON(MixedArrayEncoderCodingPathFixture())
+            Issue.record("Expected NaN at index 2 in mixed ArrayEncoder to throw")
+        } catch {
+            let comps = error.codingPath?.components ?? []
+            #expect(comps.count == 1)
+            if case .index(let idx) = comps.first { #expect(idx == 2) } else { Issue.record("Expected index 2, got \(comps)") }
+        }
+
+        // Depth boundary for InlineArray: 511 outer wrappers + 1 InlineArray = depth 512 succeeds; 512 outer + 1 = 513 throws
+        let ok512: Result<String, CodingError.Encoding> = runOnLargeStack {
+            do throws(CodingError.Encoding) {
+                return .success(try encodeJSON(DeepInlineArrayEmitter(wrapperDepth: 511)))
+            } catch {
+                return .failure(error)
+            }
+        }
+        switch ok512 {
+        case .success(let str): #expect(str.contains("[1.25,-2.5]"))
+        case .failure(let err): Issue.record("Expected depth-511 InlineArray to succeed, got \(err)")
+        }
+        let fail512: Result<String, CodingError.Encoding> = runOnLargeStack {
+            do throws(CodingError.Encoding) {
+                return .success(try encodeJSON(DeepInlineArrayEmitter(wrapperDepth: 512)))
+            } catch {
+                return .failure(error)
+            }
+        }
+        if case .success = fail512 {
+            Issue.record("Expected depth-512 InlineArray to throw CodingError.Encoding")
+        }
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONCodable
+private struct InlineArrayStructFixture {
+    let d0: InlineArray<0, Double>
+    let d2: InlineArray<2, Double>
+    let f3: InlineArray<3, Float>
+    let i4: InlineArray<4, Int>
+    let i64_2: InlineArray<2, Int64>
+    let u64_2: InlineArray<2, UInt64>
+    let b4: InlineArray<4, UInt8>
 }

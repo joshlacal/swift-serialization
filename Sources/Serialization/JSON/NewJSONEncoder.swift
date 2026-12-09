@@ -1663,6 +1663,31 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         if let caught { throw caught }
     }
 
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode<Element: JSONEncodable>(_ array: [Element]) throws(CodingError.Encoding) {
+        try encodeArray { arrayEncoder throws(CodingError.Encoding) in
+            for element in array {
+                try arrayEncoder.encode(element)
+            }
+        }
+    }
+
+    @inline(__always)
+    @_alwaysEmitIntoClient
+    @_lifetime(self: copy self)
+    public mutating func encode<Element: JSONEncodable & CommonEncodable>(_ array: [Element]) throws(CodingError.Encoding) {
+        try encodeArray { arrayEncoder throws(CodingError.Encoding) in
+            for element in array {
+                @_transparent func asJSON<TAsJSON: JSONEncodable & ~Copyable>(_ jsonValue: borrowing TAsJSON) throws(CodingError.Encoding) {
+                    try arrayEncoder.encode(jsonValue)
+                }
+                try asJSON(element)
+            }
+        }
+    }
+
     @inlinable
     @_lifetime(self: copy self)
     public mutating func encode<Key: CodingStringKeyRepresentable, Value: JSONEncodable>(_ dictionary: [Key:Value]) throws(CodingError.Encoding) -> Void {
