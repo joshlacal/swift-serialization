@@ -110,6 +110,136 @@ private struct PeekFirstOnly: JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave2EmptyObject: Equatable {}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave2PrettyRecord: Equatable {
+    let id: Int
+    let name: String
+    let score: Double
+    let active: Bool
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct Wave2SmallPoint: Equatable, CommonDecodable, JSONDecodable {
+    let x: Double
+    let y: Double
+    static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Wave2SmallPoint {
+        try decoder.decodeStruct { s throws(CodingError.Decoding) in
+            var x: Double?
+            var y: Double?
+            try s.decodeEachKeyAndValue { key, val throws(CodingError.Decoding) in
+                if key == "x" { x = try val.decode(Double.self) }
+                else if key == "y" { y = try val.decode(Double.self) }
+                return false
+            }
+            guard let x, let y else {
+                throw CodingError.dataCorrupted(debugDescription: "Missing x or y")
+            }
+            return Wave2SmallPoint(x: x, y: y)
+        }
+    }
+    static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Wave2SmallPoint {
+        try decoder.decodeStruct { s throws(CodingError.Decoding) in
+            var x: Double?
+            var y: Double?
+            try s.decodeEachKeyAndValue { key, val throws(CodingError.Decoding) in
+                if key == "x" { x = try val.decode(Double.self) }
+                else if key == "y" { y = try val.decode(Double.self) }
+                return false
+            }
+            guard let x, let y else {
+                throw CodingError.dataCorrupted(debugDescription: "Missing x or y")
+            }
+            return Wave2SmallPoint(x: x, y: y)
+        }
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct Wave2NonCopyableInt: ~Copyable, CommonDecodable, JSONDecodable {
+    let value: Int
+    static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Wave2NonCopyableInt {
+        Wave2NonCopyableInt(value: try decoder.decode(Int.self))
+    }
+    static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Wave2NonCopyableInt {
+        Wave2NonCopyableInt(value: try decoder.decode(Int.self))
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave2DoublePairHolder {
+    let coords: InlineArray<2, Double>
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave2ByteBufHolder {
+    let buf: InlineArray<1024, UInt8>
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave2Int32QuadHolder {
+    let vals: InlineArray<4, Int32>
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave2Float16Holder {
+    let vals: InlineArray<16, Float>
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave2EmptyInlineHolder {
+    let empty: InlineArray<0, Int>
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave2StringQuadHolder {
+    let items: InlineArray<4, String>
+}
+
+/// Wrapper for recursive depth-limit testing with any leaf JSONDecodable at the bottom.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct Wave2NestedArray<Leaf: JSONDecodable & ~Copyable>: ~Copyable, JSONDecodable {
+    static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Wave2NestedArray<Leaf> {
+        // Consumes `{"n": ...}` until `"leaf"` is reached, then decodes `Leaf`.
+        try decoder.decodeStruct { s throws(CodingError.Decoding) in
+            try s.decodeEachKeyAndValue { key, val throws(CodingError.Decoding) in
+                if key == "n" {
+                    _ = try val.decode(Wave2NestedArray<Leaf>.self)
+                } else if key == "leaf" {
+                    _ = try val.decode(Leaf.self)
+                }
+                return false
+            }
+            return Wave2NestedArray<Leaf>()
+        }
+    }
+}
+
+private final class Wave2StackBox<T>: @unchecked Sendable { var value: T? }
+
+private func wave2OnLargeStack<T>(_ body: @escaping @Sendable () -> T) -> T {
+    let box = Wave2StackBox<T>()
+    let done = DispatchSemaphore(value: 0)
+    let thread = Thread {
+        box.value = body()
+        done.signal()
+    }
+    thread.stackSize = 64 << 20
+    thread.start()
+    done.wait()
+    return box.value!
+}
+
 #if canImport(Darwin) || canImport(Glibc)
 /// Allocates a 2-page region with a `PROT_NONE` guard page as the second page, copies `bytes`
 /// flush against the end of the first page (so `bytes.count` bytes precede an unreadable page),
@@ -150,12 +280,12 @@ private func withGuardPageBuffer<R, E: Error>(
 @Suite("Wave 2 Decoder Hillclimb Correctness & Safety")
 struct Wave2DecoderHillclimbTests {
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-    private func decode<T: JSONDecodable>(_: T.Type, _ json: String) throws(CodingError.Decoding) -> T {
+    private func decode<T: JSONDecodable & ~Copyable>(_: T.Type, _ json: String) throws(CodingError.Decoding) -> T {
         try NewJSONDecoder().decode(T.self, from: Data(json.utf8).bytes)
     }
 
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-    private func decodeBytes<T: JSONDecodable>(_: T.Type, _ bytes: [UInt8]) throws(CodingError.Decoding) -> T {
+    private func decodeBytes<T: JSONDecodable & ~Copyable>(_: T.Type, _ bytes: [UInt8]) throws(CodingError.Decoding) -> T {
         let span = bytes.span.bytes
         return try NewJSONDecoder().decode(T.self, from: span)
     }
@@ -953,5 +1083,557 @@ struct Wave2DecoderHillclimbTests {
                 _ = try Wave2BytesBox.decode(from: &primDec)
             }
         }
+    }
+
+    // MARK: 8. Direct InlineArray Fast Paths, ~Copyable Elements, CodingPath & Depth Limits
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Direct InlineArray fast paths: all element types, Common/JSON/Primitive parity, pretty & trailing comma, ~Copyable")
+    func directInlineArrayFastPathsAndParity() throws {
+        // 0-element InlineArray (compact, pretty)
+        for json in ["[]", "[\n    \n]"] {
+            let j0 = try decode(InlineArray<0, Int>.self, json)
+            let c0 = try decode(CommonOnlyBox<InlineArray<0, Int>>.self, json).value
+            #expect(j0.count == 0 && c0.count == 0)
+        }
+        do {
+            var pd = JSONPrimitiveDecoder(value: .array([]))
+            let p0 = try pd.decode(InlineArray<0, Int>.self)
+            #expect(p0.count == 0)
+        }
+
+        // 1-element Double (hits _decodeFixedDoubleElements)
+        for json in ["[42.25]", "[\n  42.25,\n]"] {
+            #expect(try decode(InlineArray<1, Double>.self, json)[0] == 42.25)
+            #expect(try decode(CommonOnlyBox<InlineArray<1, Double>>.self, json).value[0] == 42.25)
+        }
+
+        // 2-element Double (hits straight-line _decodeDoublePair)
+        for json in ["[-65.613616999999977,43.420273000000009]",
+                     "[\n    -65.613616999999977,\n    43.420273000000009\n]",
+                     "[-65.613616999999977, 43.420273000000009, ]"] {
+            let j2 = try decode(InlineArray<2, Double>.self, json)
+            let c2 = try decode(CommonOnlyBox<InlineArray<2, Double>>.self, json).value
+            #expect(j2[0] == -65.613616999999977 && j2[1] == 43.420273000000009)
+            #expect(c2[0] == j2[0] && c2[1] == j2[1])
+        }
+        do {
+            var pd = JSONPrimitiveDecoder(value: try decode(JSONPrimitive.self, "[-65.613616999999977, 43.420273000000009]"))
+            let p2 = try pd.decode(InlineArray<2, Double>.self)
+            #expect(p2[0] == -65.613616999999977 && p2[1] == 43.420273000000009)
+        }
+
+        // 4-element Double, Int, Int64, Int32
+        let d4JSON = "[1.5, -2.5, 0.0, 1e10]"
+        let d4 = try decode(InlineArray<4, Double>.self, d4JSON)
+        let d4c = try decode(CommonOnlyBox<InlineArray<4, Double>>.self, d4JSON).value
+        #expect([d4[0], d4[1], d4[2], d4[3]] == [1.5, -2.5, 0.0, 1e10])
+        #expect([d4c[0], d4c[1], d4c[2], d4c[3]] == [1.5, -2.5, 0.0, 1e10])
+
+        let i4JSON = "[\(Int.min), -1, 0, \(Int.max)]"
+        let i4 = try decode(InlineArray<4, Int>.self, i4JSON)
+        let i4c = try decode(CommonOnlyBox<InlineArray<4, Int>>.self, i4JSON).value
+        let expectedInt4: [Int] = [Int.min, -1, 0, Int.max]
+        #expect([i4[0], i4[1], i4[2], i4[3]] == expectedInt4)
+        #expect([i4c[0], i4c[1], i4c[2], i4c[3]] == expectedInt4)
+
+        let i64JSON = "[\(Int64.min), -9999999999, 42, \(Int64.max), ]"
+        let i64 = try decode(InlineArray<4, Int64>.self, i64JSON)
+        let i64c = try decode(CommonOnlyBox<InlineArray<4, Int64>>.self, i64JSON).value
+        #expect([i64[0], i64[1], i64[2], i64[3]] == [Int64.min, -9999999999, 42, Int64.max])
+        #expect([i64c[0], i64c[1], i64c[2], i64c[3]] == [Int64.min, -9999999999, 42, Int64.max])
+
+        let i32JSON = "[\(Int32.min), -1, 123456, \(Int32.max)]"
+        let i32 = try decode(InlineArray<4, Int32>.self, i32JSON)
+        let i32c = try decode(CommonOnlyBox<InlineArray<4, Int32>>.self, i32JSON).value
+        #expect([i32[0], i32[1], i32[2], i32[3]] == [Int32.min, -1, 123456, Int32.max])
+        #expect([i32c[0], i32c[1], i32c[2], i32c[3]] == [Int32.min, -1, 123456, Int32.max])
+        do {
+            var pd = JSONPrimitiveDecoder(value: try decode(JSONPrimitive.self, i32JSON))
+            let p32 = try pd.decode(InlineArray<4, Int32>.self)
+            #expect([p32[0], p32[1], p32[2], p32[3]] == [Int32.min, -1, 123456, Int32.max])
+        }
+
+        // 16-element Float (with pretty whitespace + trailing comma)
+        let f16Expected: [Float] = (0..<16).map { Float($0) * 0.5 - 3.25 }
+        let f16JSON = "[\n  " + f16Expected.map { "\($0)" }.joined(separator: ",\n  ") + ",\n]"
+        let f16 = try decode(InlineArray<16, Float>.self, f16JSON)
+        let f16c = try decode(CommonOnlyBox<InlineArray<16, Float>>.self, f16JSON).value
+        for i in 0..<16 {
+            #expect(f16[i] == f16Expected[i] && f16c[i] == f16Expected[i])
+        }
+
+        // 1024-element UInt8
+        let u8Expected: [UInt8] = (0..<1024).map { UInt8($0 & 0xFF) }
+        let u8JSON = "[" + u8Expected.map(String.init).joined(separator: ",") + "]"
+        let u8 = try decode(InlineArray<1024, UInt8>.self, u8JSON)
+        let u8c = try decode(CommonOnlyBox<InlineArray<1024, UInt8>>.self, u8JSON).value
+        for i in 0..<1024 {
+            #expect(u8[i] == u8Expected[i] && u8c[i] == u8Expected[i])
+        }
+
+        // Nested InlineArray<4, InlineArray<4, Double>>
+        let matJSON = "[[1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16]]"
+        let mat = try decode(InlineArray<4, InlineArray<4, Double>>.self, matJSON)
+        for r in 0..<4 {
+            for c in 0..<4 {
+                #expect(mat[r][c] == Double(r * 4 + c + 1))
+            }
+        }
+
+        // Struct element InlineArray<3, Wave2SmallPoint> (hits generic direct loop)
+        let ptsJSON = #"[{"x":1.0,"y":2.0}, {"x":-3.5,"y":4.5}, {"x":0,"y":9.25}, ]"#
+        let pts = try decode(InlineArray<3, Wave2SmallPoint>.self, ptsJSON)
+        let ptsc = try decode(CommonOnlyBox<InlineArray<3, Wave2SmallPoint>>.self, ptsJSON).value
+        let expectedPts = [Wave2SmallPoint(x: 1, y: 2), Wave2SmallPoint(x: -3.5, y: 4.5), Wave2SmallPoint(x: 0, y: 9.25)]
+        for i in 0..<3 {
+            #expect(pts[i] == expectedPts[i] && ptsc[i] == expectedPts[i])
+        }
+
+        // ~Copyable element InlineArray<2, Wave2NonCopyableInt> (JSON, Common, Primitive)
+        let nc = try decode(InlineArray<2, Wave2NonCopyableInt>.self, "[77, -88]")
+        #expect(nc[0].value == 77 && nc[1].value == -88)
+        let ncc = try decode(InlineArray<2, Wave2NonCopyableInt>.self, "[\n    77,\n    -88,\n]")
+        #expect(ncc[0].value == 77 && ncc[1].value == -88)
+        do {
+            var pd = JSONPrimitiveDecoder(value: try decode(JSONPrimitive.self, "[77, -88]"))
+            let ncp = try pd.decode(InlineArray<2, Wave2NonCopyableInt>.self)
+            #expect(ncp[0].value == 77 && ncp[1].value == -88)
+        }
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Direct InlineArray error paths, exact codingPath, depth 512/513, partial-init cleanup, and guard page")
+    func directInlineArrayErrorsDepthAndGuardPage() throws {
+        func expectPath<T: JSONDecodable>(_ type: T.Type, _ json: String, expectedPath: String) {
+            do {
+                _ = try decode(type, json)
+                Issue.record("Expected error for \(json)")
+            } catch {
+                #expect(error.codingPath?.description == expectedPath,
+                        "For \(json), got codingPath '\(error.codingPath?.description ?? "nil")' expected '\(expectedPath)' (\(error.debugDescription))")
+            }
+        }
+
+        // Too-few elements -> codingPath points at the array field itself
+        expectPath(Wave2DoublePairHolder.self, #"{"coords":[]}"#, expectedPath: "coords")
+        expectPath(Wave2DoublePairHolder.self, #"{"coords":[1.0]}"#, expectedPath: "coords")
+        expectPath(Wave2DoublePairHolder.self, #"{"coords":[1.0, ]}"#, expectedPath: "coords")
+        expectPath(Wave2Int32QuadHolder.self, #"{"vals":[]}"#, expectedPath: "vals")
+        expectPath(Wave2Int32QuadHolder.self, #"{"vals":[1,2,3]}"#, expectedPath: "vals")
+        expectPath(Wave2StringQuadHolder.self, #"{"items":["alpha","beta"]}"#, expectedPath: "items")
+
+        // Too-many elements -> codingPath points at offending index `count`
+        expectPath(Wave2EmptyInlineHolder.self, #"{"empty":[1]}"#, expectedPath: "empty[0]")
+        expectPath(Wave2DoublePairHolder.self, #"{"coords":[1.0,2.0,3.0]}"#, expectedPath: "coords[2]")
+        expectPath(Wave2Int32QuadHolder.self, #"{"vals":[1,2,3,4,5]}"#, expectedPath: "vals[4]")
+        expectPath(Wave2StringQuadHolder.self, #"{"items":["a","b","c","d","e"]}"#, expectedPath: "items[4]")
+        let tooMany1025 = #"{"buf":["# + Array(repeating: "0", count: 1025).joined(separator: ",") + "]}"
+        expectPath(Wave2ByteBufHolder.self, tooMany1025, expectedPath: "buf[1024]")
+
+        // Element mismatch / overflow -> exact index 0, 1, 2, 3, 15, 1023
+        expectPath(Wave2DoublePairHolder.self, #"{"coords":["bad",2.0]}"#, expectedPath: "coords[0]")
+        expectPath(Wave2DoublePairHolder.self, #"{"coords":[1.0,"bad"]}"#, expectedPath: "coords[1]")
+        expectPath(Wave2Int32QuadHolder.self, #"{"vals":[1,2,3,2147483648]}"#, expectedPath: "vals[3]")
+        expectPath(Wave2Int32QuadHolder.self, #"{"vals":[1,2,-2147483649,4]}"#, expectedPath: "vals[2]")
+        let badFloat15 = #"{"vals":["# + Array(repeating: "1.0", count: 15).joined(separator: ",") + #","bad"]}"#
+        expectPath(Wave2Float16Holder.self, badFloat15, expectedPath: "vals[15]")
+        let overflowU8At1023 = #"{"buf":["# + Array(repeating: "1", count: 1023).joined(separator: ",") + ",256]}"
+        expectPath(Wave2ByteBufHolder.self, overflowU8At1023, expectedPath: "buf[1023]")
+        // Non-trivial String element failure midway (ASan verifies initialized elements 0 & 1 are freed)
+        expectPath(Wave2StringQuadHolder.self, #"{"items":["heap-string-0123456789","heap-string-abcdefghij",123,"tail"]}"#, expectedPath: "items[2]")
+
+        // Recursion depth: 511 outer objects + 1 leaf InlineArray = 512 total containers (PASS),
+        // 512 outer objects + 1 leaf InlineArray = 513 total containers (THROW).
+        // outerObjects=510 -> 511 nested structs + 1 InlineArray = depth 512 (allowed)
+        // outerObjects=511 -> 512 nested structs + 1 InlineArray = depth 513 (throws)
+        // Run on a large-stack thread because 512 nested Debug/ASan frames exceed Swift Testing's 512 KiB worker stack.
+        let depthErrors: [String] = wave2OnLargeStack {
+            func nestedJSON(outerObjects: Int, leafJSON: String) -> String {
+                String(repeating: #"{"n":"#, count: outerObjects)
+                    + #"{"leaf":"# + leafJSON + "}"
+                    + String(repeating: "}", count: outerObjects)
+            }
+            var failures: [String] = []
+            func checkDepth<Leaf: JSONDecodable & ~Copyable>(_ type: Leaf.Type, label: String, leafJSON: String) {
+                let d512 = nestedJSON(outerObjects: 510, leafJSON: leafJSON)
+                do {
+                    _ = try NewJSONDecoder().decode(Wave2NestedArray<Leaf>.self, from: Data(d512.utf8).bytes)
+                } catch {
+                    failures.append("\(label) depth 512 failed: \(error)")
+                }
+                let d513 = nestedJSON(outerObjects: 511, leafJSON: leafJSON)
+                do {
+                    _ = try NewJSONDecoder().decode(Wave2NestedArray<Leaf>.self, from: Data(d513.utf8).bytes)
+                    failures.append("\(label) depth 513 unexpectedly succeeded")
+                } catch {
+                    if !error.debugDescription.contains("Too many nested") {
+                        failures.append("\(label) depth 513 wrong error: \(error)")
+                    }
+                }
+            }
+            checkDepth(InlineArray<0, Int>.self, label: "InlineArray<0, Int>", leafJSON: "[]")
+            checkDepth(InlineArray<2, Double>.self, label: "InlineArray<2, Double>", leafJSON: "[1.0,2.0]")
+            checkDepth(InlineArray<4, Int32>.self, label: "InlineArray<4, Int32>", leafJSON: "[1,2,3,4]")
+            return failures
+        }
+        #expect(depthErrors.isEmpty, "\(depthErrors.joined(separator: "; "))")
+
+        #if canImport(Darwin) || canImport(Glibc)
+        let decoder = NewJSONDecoder()
+        for payload in ["[1.5,-2.5]", "[\n  1.5,\n  -2.5\n]", "[1.5, -2.5, ]"] {
+            let pair = try withGuardPageBuffer(Array(payload.utf8)) { span throws(CodingError.Decoding) in
+                try decoder.decode(InlineArray<2, Double>.self, from: span)
+            }
+            #expect(pair[0] == 1.5 && pair[1] == -2.5)
+        }
+        for bad in ["[", "[1.5", "[1.5,", "[1.5,-2.5", "[1.5,-2.5,"] {
+            #expect(throws: CodingError.Decoding.self) {
+                _ = try withGuardPageBuffer(Array(bad.utf8)) { span throws(CodingError.Decoding) in
+                    try decoder.decode(InlineArray<2, Double>.self, from: span)
+                }
+            }
+        }
+        let u8Bytes = Array(("[" + (0..<1024).map { String($0 & 0xFF) }.joined(separator: ",") + "]").utf8)
+        let u8GP = try withGuardPageBuffer(u8Bytes) { span throws(CodingError.Decoding) in
+            try decoder.decode(InlineArray<1024, UInt8>.self, from: span)
+        }
+        #expect(u8GP[0] == 0 && u8GP[255] == 255 && u8GP[1023] == 255)
+        #endif
+    }
+
+    // MARK: 9. 16B SWAR Space-Run Whitespace & Outlined Pretty Separators
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("16B SWAR whitespace skipper: 0..64 spaces after \\n, mixed \\r\\n\\t, control rejection, and guard page")
+    func swarPrettyWhitespaceAndGuardPage() throws {
+        let spaceCounts = [0, 1, 2, 7, 8, 9, 15, 16, 17, 23, 24, 28, 31, 32, 33, 48, 64]
+        let decoder = NewJSONDecoder()
+
+        for n in spaceCounts {
+            let indent = "\n" + String(repeating: " ", count: n)
+            let objJSON = "{\(indent)\"id\"\(indent):\(indent)42,\(indent)\"name\"\(indent):\(indent)\"pretty-\(n)\",\(indent)\"score\"\(indent):\(indent)3.5,\(indent)\"active\"\(indent):\(indent)true\(indent)}"
+            let expected = Wave2PrettyRecord(id: 42, name: "pretty-\(n)", score: 3.5, active: true)
+            #expect(try decode(Wave2PrettyRecord.self, objJSON) == expected)
+
+            let dictJSON = "{\(indent)\"a\"\(indent):\(indent)1,\(indent)\"b\"\(indent):\(indent)2,\(indent)}"
+            #expect(try decode([String: Int].self, dictJSON) == ["a": 1, "b": 2])
+
+            let arrJSON = "[\(indent)1.25,\(indent)2.5,\(indent)3.75\(indent)]"
+            #expect(try decode([Double].self, arrJSON) == [1.25, 2.5, 3.75])
+
+            #if canImport(Darwin) || canImport(Glibc)
+            let decodedObj = try withGuardPageBuffer(Array(objJSON.utf8)) { span throws(CodingError.Decoding) in
+                try decoder.decode(Wave2PrettyRecord.self, from: span)
+            }
+            #expect(decodedObj == expected)
+
+            // Trailing spaces after \n running flush into guard page (unterminated -> throws without fault)
+            let unterminatedObj = "{\(indent)\"id\": 1,\(indent)"
+            #expect(throws: CodingError.Decoding.self) {
+                _ = try withGuardPageBuffer(Array(unterminatedObj.utf8)) { span throws(CodingError.Decoding) in
+                    try decoder.decode(Wave2PrettyRecord.self, from: span)
+                }
+            }
+            let unterminatedArr = "[1.0,\(indent)"
+            #expect(throws: CodingError.Decoding.self) {
+                _ = try withGuardPageBuffer(Array(unterminatedArr.utf8)) { span throws(CodingError.Decoding) in
+                    try decoder.decode([Double].self, from: span)
+                }
+            }
+            #endif
+        }
+
+        // Mixed \r\n\t + blank lines
+        let mixedWS = "\r\n   \t\r\n\n    {\r\n\t  \"id\"\t:\r\n  7 ,\n\n   \"name\" : \"ok\",\r\n\t\"score\": 1.0,\n  \"active\": false \r\n\t } \r\n   "
+        #expect(try decode(Wave2PrettyRecord.self, mixedWS) == Wave2PrettyRecord(id: 7, name: "ok", score: 1.0, active: false))
+
+        // Non-whitespace control bytes immediately after \n + k spaces MUST throw (never swallowed by SWAR space mask)
+        for ctrl: UInt8 in [0x00, 0x01, 0x0B, 0x0C, 0x1F] {
+            for spaces in [0, 7, 8, 15, 16, 24, 32] {
+                var bytes: [UInt8] = [UInt8(ascii: "["), UInt8(ascii: "\n")]
+                bytes.append(contentsOf: repeatElement(UInt8(ascii: " "), count: spaces))
+                bytes.append(ctrl)
+                bytes.append(contentsOf: Array("1]".utf8))
+                #expect(throws: CodingError.Decoding.self, "Control byte 0x\(String(ctrl, radix: 16)) after \(spaces) spaces") {
+                    _ = try decodeBytes([Int].self, bytes)
+                }
+                #if canImport(Darwin) || canImport(Glibc)
+                #expect(throws: CodingError.Decoding.self) {
+                    _ = try withGuardPageBuffer(bytes) { span throws(CodingError.Decoding) in
+                        try decoder.decode([Int].self, from: span)
+                    }
+                }
+                #endif
+            }
+        }
+    }
+
+    // MARK: 10. BinaryInteger.withDecimalDescriptionSpan & UTF8Span Stack LUT
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("withDecimalDescriptionSpan & withDecimalDescriptionUTF8Span match String(v) across 8..128-bit integers")
+    func decimalDescriptionSpanExactness() {
+        func verify<I: BinaryInteger>(_ value: I) {
+            let expected = String(value)
+            let fromSpan: String = value.withDecimalDescriptionSpan { span in
+                var bytes = [UInt8]()
+                bytes.reserveCapacity(span.count)
+                for i in 0..<span.count {
+                    bytes.append(span[i])
+                }
+                return String(decoding: bytes, as: UTF8.self)
+            }
+            let fromUTF8: String = value.withDecimalDescriptionUTF8Span { utf8 in
+                String(copying: utf8)
+            }
+            #expect(fromSpan == expected, "Span mismatch for \(I.self)(\(expected)): got '\(fromSpan)'")
+            #expect(fromUTF8 == expected, "UTF8Span mismatch for \(I.self)(\(expected)): got '\(fromUTF8)'")
+        }
+
+        for v in [0, 1, -1, 9, -9, 10, -10, 99, -99, 100, -100, 999, -999, 1000, -1000, 9999, 10000, 99999, 100000, Int.min, Int.max] {
+            verify(v)
+        }
+        for v: Int8 in [Int8.min, -100, -10, -1, 0, 1, 10, 100, Int8.max] { verify(v) }
+        for v: Int16 in [Int16.min, -1000, -1, 0, 1, 1000, Int16.max] { verify(v) }
+        for v: Int32 in [Int32.min, -1_000_000, -1, 0, 1, 1_000_000, Int32.max] { verify(v) }
+        for v: Int64 in [Int64.min, Int64.min + 1, -1_000_000_000_000, -1, 0, 1, 1_000_000_000_000, Int64.max - 1, Int64.max] { verify(v) }
+        for v: UInt8 in [0, 1, 9, 10, 99, 100, UInt8.max] { verify(v) }
+        for v: UInt16 in [0, 1, 9999, UInt16.max] { verify(v) }
+        for v: UInt32 in [0, 1, 999_999_999, UInt32.max] { verify(v) }
+        for v: UInt64 in [0, 1, 9, 10, 99, 100, 999_999_999_999_999_999, UInt64.max - 1, UInt64.max] { verify(v) }
+
+        // 128-bit boundaries (Int128.min is 40 bytes: '-' + 39 digits — exact fit for InlineArray<40, UInt8>)
+        let i128Cases: [Int128] = [
+            Int128.min, Int128.min + 1,
+            Int128(Int64.min) - 1, Int128(Int64.min), -100, -10, -1,
+            0, 1, 10, 100, Int128(Int64.max), Int128(Int64.max) + 1,
+            Int128.max - 1, Int128.max,
+        ]
+        for v in i128Cases { verify(v) }
+
+        let u128Cases: [UInt128] = [
+            0, 1, 9, 10, 99, 100,
+            UInt128(UInt64.max), UInt128(UInt64.max) + 1,
+            UInt128.max - 1, UInt128.max,
+        ]
+        for v in u128Cases { verify(v) }
+
+        var rng = SplitMix64(seed: 0xDEC1_AA41_1280_0001)
+        for _ in 0..<100 {
+            let lo = rng.next()
+            let hi = rng.next()
+            verify(lo)
+            verify(Int64(bitPattern: lo))
+            verify((UInt128(hi) << 64) | UInt128(lo))
+            verify(Int128(bitPattern: (UInt128(hi) << 64) | UInt128(lo)))
+        }
+    }
+
+    // MARK: 11. SIMD16 + 6B CJK SWAR validateUTF8FastOffset Exhaustive RFC 3629 Tests
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("SIMD16 + 6B CJK SWAR UTF-8 validator: valid CJK/mixed bursts and exhaustive RFC 3629 invalid edges (decode + skip + guard page)")
+    func cjkSWARAndRFC3629UTF8Validation() throws {
+        let decoder = NewJSONDecoder()
+        let cjkUnit = Array("日本語東京漢字世界猫鳥花山川海空月星風雨".map(String.init))
+
+        // 11a. Valid CJK bursts 1...40 chars across ASCII prefix alignments 0...17
+        for prefixLen in [0, 1, 7, 15, 16, 17] {
+            let prefix = String(repeating: "a", count: prefixLen)
+            for count in [1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 20, 40] {
+                var s = prefix
+                for i in 0..<count { s.append(cjkUnit[i % cjkUnit.count]) }
+                let jsonStr = "\"\(s)\""
+                #expect(try decode(String.self, jsonStr) == s)
+                // Also exercise skipped-field UTF-8 validation path
+                let skipJSON = "{\"ignored\":\(jsonStr)}"
+                #expect(try decode(Wave2EmptyObject.self, skipJSON) == Wave2EmptyObject())
+                #if canImport(Darwin) || canImport(Glibc)
+                if count <= 8 || count == 40 {
+                    let gp = try withGuardPageBuffer(Array(jsonStr.utf8)) { span throws(CodingError.Decoding) in
+                        try decoder.decode(String.self, from: span)
+                    }
+                    #expect(gp == s)
+                    let gpSkip = try withGuardPageBuffer(Array(skipJSON.utf8)) { span throws(CodingError.Decoding) in
+                        try decoder.decode(Wave2EmptyObject.self, from: span)
+                    }
+                    #expect(gpSkip == Wave2EmptyObject())
+                }
+                #endif
+            }
+        }
+
+        // 11b. Valid RFC 3629 boundary scalars (2B min/max, E0 min/max, ED max pre-surrogate, EE min post-surrogate, EF max, 4B F0/F1..F3/F4)
+        let validBoundaryScalars = "\u{0080}\u{07FF}\u{0800}\u{0FFF}\u{1000}\u{D7FF}\u{E000}\u{FFFF}\u{10000}\u{1F680}\u{10FFFF}"
+        let mixedValid = "0123456789abcdef" + validBoundaryScalars + "日本語東京漢字世界" + "éßΩ" + validBoundaryScalars
+        #expect(try decode(String.self, "\"\(mixedValid)\"") == mixedValid)
+        #expect(try decode(Wave2EmptyObject.self, "{\"skip\":\"\(mixedValid)\"}") == Wave2EmptyObject())
+
+        // 11c. Exhaustive RFC 3629 invalid sequences (both decoded and skipped, with guard page)
+        let invalidSeqs: [(String, [UInt8])] = [
+            ("stray cont 0x80", [0x80]),
+            ("stray cont 0xBF", [0xBF]),
+            ("overlong 2B C0 80", [0xC0, 0x80]),
+            ("overlong 2B C0 AF", [0xC0, 0xAF]),
+            ("overlong 2B C1 BF", [0xC1, 0xBF]),
+            ("trunc 2B C2", [0xC2]),
+            ("bad 2B cont low", [0xC2, 0x7F]),
+            ("bad 2B cont high", [0xC2, 0xC0]),
+            ("overlong 3B E0 80 80", [0xE0, 0x80, 0x80]),
+            ("overlong 3B E0 9F BF", [0xE0, 0x9F, 0xBF]),
+            ("surrogate U+D800", [0xED, 0xA0, 0x80]),
+            ("surrogate mid", [0xED, 0xAD, 0xBF]),
+            ("surrogate low start", [0xED, 0xB0, 0x80]),
+            ("surrogate U+DFFF", [0xED, 0xBF, 0xBF]),
+            ("trunc 3B E4", [0xE4]),
+            ("trunc 3B E4 B8", [0xE4, 0xB8]),
+            ("overlong 4B F0 80 80 80", [0xF0, 0x80, 0x80, 0x80]),
+            ("overlong 4B F0 8F BF BF", [0xF0, 0x8F, 0xBF, 0xBF]),
+            ("above U+10FFFF F4 90", [0xF4, 0x90, 0x80, 0x80]),
+            ("above U+10FFFF F4 BF", [0xF4, 0xBF, 0xBF, 0xBF]),
+            ("invalid lead F5", [0xF5, 0x80, 0x80, 0x80]),
+            ("invalid lead FE", [0xFE]),
+            ("invalid lead FF", [0xFF]),
+            ("trunc 4B F0", [0xF0]),
+            ("trunc 4B F0 9F", [0xF0, 0x9F]),
+            ("trunc 4B F0 9F 98", [0xF0, 0x9F, 0x98]),
+        ]
+        for (label, seq) in invalidSeqs {
+            for prefix in [[UInt8](), Array("日本語東京".utf8), Array("0123456789abcdef".utf8)] {
+                var strBytes: [UInt8] = [0x22]
+                strBytes.append(contentsOf: prefix)
+                strBytes.append(contentsOf: seq)
+                strBytes.append(0x22)
+
+                var skipBytes = Array("{\"x\":".utf8)
+                skipBytes.append(contentsOf: strBytes)
+                skipBytes.append(UInt8(ascii: "}"))
+
+                #expect(throws: CodingError.Decoding.self, "String should reject \(label)") {
+                    _ = try decodeBytes(String.self, strBytes)
+                }
+                #expect(throws: CodingError.Decoding.self, "Skip should reject \(label)") {
+                    _ = try decodeBytes(Wave2EmptyObject.self, skipBytes)
+                }
+                #if canImport(Darwin) || canImport(Glibc)
+                #expect(throws: CodingError.Decoding.self, "GuardPage String should reject \(label)") {
+                    _ = try withGuardPageBuffer(strBytes) { span throws(CodingError.Decoding) in
+                        try decoder.decode(String.self, from: span)
+                    }
+                }
+                #endif
+            }
+        }
+
+        // 11d. Corrupted continuation byte at EVERY non-lead position inside a 15-byte (5×3B) CJK burst
+        let cjkBase = Array("日本語東京".utf8) // 15 bytes = two 6B SWAR steps + 3B tail
+        #expect(cjkBase.count == 15)
+        for pos in 0..<cjkBase.count where pos % 3 != 0 {
+            for badByte: UInt8 in [0x41, 0x7F, 0xC0, 0xE3, 0xFF] {
+                var mutated = cjkBase
+                mutated[pos] = badByte
+                var jsonBytes: [UInt8] = [0x22]
+                jsonBytes.append(contentsOf: mutated)
+                jsonBytes.append(0x22)
+                #expect(throws: CodingError.Decoding.self, "Corrupted CJK byte 0x\(String(badByte, radix: 16)) at offset \(pos)") {
+                    _ = try decodeBytes(String.self, jsonBytes)
+                }
+                var skipBytes = Array("{\"k\":".utf8)
+                skipBytes.append(contentsOf: jsonBytes)
+                skipBytes.append(UInt8(ascii: "}"))
+                #expect(throws: CodingError.Decoding.self, "Skip corrupted CJK byte at offset \(pos)") {
+                    _ = try decodeBytes(Wave2EmptyObject.self, skipBytes)
+                }
+            }
+        }
+    }
+
+    // MARK: 12. parGPR 2x8B Float Fraction SWAR & Inline Eisel-Lemire Boundary Tests
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("parGPR 2x8B float fraction SWAR & inline Eisel-Lemire: bit-exact across int/frac grids, edge budgets, and guard page")
+    func parGPRFloatFractionSWARAndGuardPage() throws {
+        let intParts = ["0", "1", "7", "42", "123", "1234", "9999", "12345", "12345678", "1234567890123456", "1234567890123456789", "1234567890123456789012345"]
+        let fracDigitsSource = "1415926535897932384626433"
+        let fracLens = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20]
+
+        for intPart in intParts {
+            for sign in ["", "-"] {
+                let sInt = sign + intPart
+                if let expD = Double(sInt) {
+                    let decD = try decode(Double.self, sInt)
+                    #expect(decD.bitPattern == expD.bitPattern, "Int-as-Double mismatch for \(sInt)")
+                }
+                for flen in fracLens {
+                    let frac = String(fracDigitsSource.prefix(flen))
+                    let s = "\(sign)\(intPart).\(frac)"
+                    let expD = Double(s)!
+                    let decD = try decode(Double.self, s)
+                    #expect(decD.bitPattern == expD.bitPattern, "Double mismatch for \(s): got \(decD) vs \(expD)")
+
+                    let expF = Float(s)!
+                    let decF = try decode(Float.self, s)
+                    #expect(decF.bitPattern == expF.bitPattern, "Float mismatch for \(s): got \(decF) vs \(expF)")
+                }
+            }
+        }
+
+        // Targeted budget==15 / budget==16 / leading-zero / Canada coords / Eisel-Lemire midpoint & slow-lo cases
+        let targetedFloats = [
+            "-65.613616999999977",
+            "43.420273000000009",
+            "-122.41941550000001",
+            "1234.567890123456789",       // 4 int + 15+ frac (budget == 15, nd1 == 0, 7-digit c1 cap)
+            "1234.56789012345678901234",  // 4 int + 20 frac (truncation into remaining fraction digits)
+            "123.4567890123456789",       // 3 int + 16 frac (budget == 16, nd1 == 0)
+            "12.34567890123456789",       // 2 int + 17 frac (budget == 17)
+            "1.234567890123456789",       // 1 int + 18 frac (budget == 18)
+            "0.00000000000000000012345678901234567",
+            "0.0000000000000000000000000000000000000001",
+            "9999.999999999999999",
+            "9999.9999999999999999",
+            "18014398509481984.0",        // 2^54 exact
+            "9007199254740993.0",         // 2^53 + 1 midpoint
+            "2.2250738585072014e-308",    // Double.leastNormalMagnitude
+            "2.2250738585072011e-308",    // subnormal/normal boundary
+            "5e-324",                     // Double.leastNonzeroMagnitude
+            "1.7976931348623157e308",     // Double.greatestFiniteMagnitude
+            "1.17549435e-38",             // Float.leastNormalMagnitude
+            "1.401298464e-45",            // Float.leastNonzeroMagnitude
+            "3.40282347e38",              // Float.greatestFiniteMagnitude
+            // Eisel-Lemire near-ambiguous half-ULP values forcing slow-lo / strtod fallback
+            "1.448997445238699",
+            "3.14159265358979323846",
+            "0.07031250000000001",
+            "7.2057594037927936e16",
+            // Just above exact half of Double.leastNonzeroMagnitude (2^-1075 + eps -> rounds up to 5e-324)
+            "2.47032822920623272088284396434110686182529901307162382212792841250337753635104375932649918180817996189898282347722858865463328355177969898199387398005390939063150356595155702263922908583924491051844359318028499365361525003193704576782492193656236698636584807570015857692699037063119282795585513329278343384093519780155312465972635795746227664652728272200563740064854999770965994704540208281662262378573934507363390079677619305775067401763246736009689513405355374585166611342237666786041621596804619144672918403005300575308490487653917113865916462395249126236538818796362393732804238910186723484976682350898633885879256283027559956575244555072551893136908362547791869486679949683240497058210285131854513962138377228261454376934125320985913276672363281251e-324",
+        ]
+        for s in targetedFloats {
+            let expD = Double(s)!
+            let decD = try decode(Double.self, s)
+            #expect(decD.bitPattern == expD.bitPattern, "Targeted Double mismatch for \(s)")
+        }
+        // Exact half of Double.leastNonzeroMagnitude (2^-1075) rounds to 0.0 -> rejected as non-zero underflow
+        let exactHalfMinSubnormal = "2.4703282292062327208828439643411068618252990130716238221279284125033775363510437593264991818081799618989828234772285886546332835517796989819938739800539093906315035659515570226392290858392449105184435931802849936536152500319370457678249219365623669863658480757001585769269903706311928279558551332927834338409351978015531246597263579574622766465272827220056374006485499977096599470454020828166226237857393450736339007967761930577506740176324673600968951340535537458516661134223766678604162159680461914467291840300530057530849048765391711386591646239524912623653881879636239373280423891018672348497668235089863388587925628302755995657524455507255189313690836254779186948667994968324049705821028513185451396213837722826145437693412532098591327667236328125e-324"
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try decode(Double.self, exactHalfMinSubnormal)
+        }
+
+        // Guard page: fractional floats of length 1...20 flush against PROT_NONE
+        #if canImport(Darwin) || canImport(Glibc)
+        let decoder = NewJSONDecoder()
+        for intPart in ["1", "123", "1234", "12345"] {
+            for flen in 1...20 {
+                let s = "-\(intPart)." + String(fracDigitsSource.prefix(flen))
+                let expD = Double(s)!
+                let decD = try withGuardPageBuffer(Array(s.utf8)) { span throws(CodingError.Decoding) in
+                    try decoder.decode(Double.self, from: span)
+                }
+                #expect(decD.bitPattern == expD.bitPattern, "GuardPage Double mismatch for \(s)")
+            }
+        }
+        #endif
     }
 }

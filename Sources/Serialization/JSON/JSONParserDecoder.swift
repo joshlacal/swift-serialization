@@ -1612,12 +1612,14 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                     secondByte = b1
                 } else {
                     guard let next = try state._advanceArrayAfterElementDecoding() else {
+                        nodePtr.pointee.setArrayIndex(-1)
                         try _throwInlineArrayTooFewElements(expected: 2, actual: 1)
                     }
                     secondByte = next
                 }
             } else {
                 guard let next = try state._advanceArrayAfterElementDecoding() else {
+                    nodePtr.pointee.setArrayIndex(-1)
                     try _throwInlineArrayTooFewElements(expected: 2, actual: 1)
                 }
                 secondByte = next
@@ -1699,6 +1701,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                         }
                     }
                     guard let nextByte = try state._advanceArrayAfterElementDecoding() else {
+                        nodePtr.pointee.setArrayIndex(-1)
                         try _throwInlineArrayTooFewElements(expected: count, actual: idx &+ 1)
                     }
                     firstByte = nextByte
@@ -1910,6 +1913,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                             }
                         }
                         guard try state._advanceArrayAfterElementDecoding() != nil else {
+                            nodePtr.pointee.setArrayIndex(-1)
                             try _throwInlineArrayTooFewElements(expected: count, actual: idx &+ 1)
                         }
                         idx &+= 1
