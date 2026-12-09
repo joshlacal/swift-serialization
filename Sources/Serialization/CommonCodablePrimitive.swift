@@ -106,6 +106,7 @@ internal struct CommonPrimitiveVisitor: CommonDecodingVisitor {
         return .bytes(array)
     }
     
+    @_optimize(size)
     func visit(decoder: inout some CommonStructDecoder & ~Escapable) throws(CodingError.Decoding) -> CommonCodablePrimitive {
         var result: [(key: String, value: CommonCodablePrimitive)] = []
         
@@ -119,6 +120,7 @@ internal struct CommonPrimitiveVisitor: CommonDecodingVisitor {
         return .dictionary(result)
     }
     
+    @_optimize(size)
     func visit(decoder: inout some CommonArrayDecoder & ~Escapable) throws(CodingError.Decoding) -> CommonCodablePrimitive {
         var result: [CommonCodablePrimitive] = []
         
@@ -149,145 +151,109 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         return false
     }
     
+    @_optimize(size)
     func decode(_ type: Bool.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> Bool {
         if case .bool(let value) = self {
             return value
         }
         throw CodingError.dataCorrupted(debugDescription: "Expected Bool but found \(self)")
     }
+
+    @inline(never)
+    @_optimize(size)
+    private func _throwIntDecodeError(_ typeName: StaticString) throws -> Never {
+        switch self {
+        case .int64(let value):
+            throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as \(typeName)")
+        case .uint64(let value):
+            throw CodingError.dataCorrupted(debugDescription: "UInt64 value \(value) cannot be represented as \(typeName)")
+        case .int128(let value):
+            throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as \(typeName)")
+        case .uint128(let value):
+            throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as \(typeName)")
+        default:
+            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
+        }
+    }
+
+    @inline(never)
+    @_optimize(size)
+    private func _decodeSigned64(min: Int64, max: Int64, typeName: StaticString) throws -> Int64 {
+        switch self {
+        case .int64(let value):
+            if value >= min && value <= max {
+                return value
+            }
+        case .uint64(let value):
+            if max >= 0 && value <= UInt64(bitPattern: max) {
+                return Int64(bitPattern: value)
+            }
+        case .int128(let value):
+            if value >= Int128(min) && value <= Int128(max) {
+                return Int64(truncatingIfNeeded: value)
+            }
+        case .uint128(let value):
+            if max >= 0 && value <= UInt128(UInt64(bitPattern: max)) {
+                return Int64(truncatingIfNeeded: value)
+            }
+        default:
+            break
+        }
+        try _throwIntDecodeError(typeName)
+    }
+
+    @inline(never)
+    @_optimize(size)
+    private func _decodeUnsigned64(max: UInt64, typeName: StaticString) throws -> UInt64 {
+        switch self {
+        case .int64(let value):
+            if value >= 0 && UInt64(bitPattern: value) <= max {
+                return UInt64(bitPattern: value)
+            }
+        case .uint64(let value):
+            if value <= max {
+                return value
+            }
+        case .int128(let value):
+            if value >= 0 && value <= Int128(max) {
+                return UInt64(truncatingIfNeeded: value)
+            }
+        case .uint128(let value):
+            if value <= UInt128(max) {
+                return UInt64(truncatingIfNeeded: value)
+            }
+        default:
+            break
+        }
+        try _throwIntDecodeError(typeName)
+    }
     
+    @_optimize(size)
     func decode(_ type: Int.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> Int {
-        switch self {
-        case .int64(let value):
-            guard let result = Int(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as Int")
-            }
-            return result
-        case .uint64(let value):
-            guard let result = Int(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt64 value \(value) cannot be represented as Int")
-            }
-            return result
-        case .int128(let value):
-            guard let result = Int(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as Int")
-            }
-            return result
-        case .uint128(let value):
-            guard let result = Int(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as Int")
-            }
-            return result
-        default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
-        }
+        Int(truncatingIfNeeded: try _decodeSigned64(min: Int64(Int.min), max: Int64(Int.max), typeName: "Int"))
     }
     
+    @_optimize(size)
     func decode(_ type: Int8.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> Int8 {
-        switch self {
-        case .int64(let value):
-            guard let result = Int8(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as Int8")
-            }
-            return result
-        case .uint64(let value):
-            guard let result = Int8(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt64 value \(value) cannot be represented as Int8")
-            }
-            return result
-        case .int128(let value):
-            guard let result = Int8(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as Int8")
-            }
-            return result
-        case .uint128(let value):
-            guard let result = Int8(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as Int8")
-            }
-            return result
-        default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
-        }
+        Int8(truncatingIfNeeded: try _decodeSigned64(min: Int64(Int8.min), max: Int64(Int8.max), typeName: "Int8"))
     }
     
+    @_optimize(size)
     func decode(_ type: Int16.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> Int16 {
-        switch self {
-        case .int64(let value):
-            guard let result = Int16(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as Int16")
-            }
-            return result
-        case .uint64(let value):
-            guard let result = Int16(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt64 value \(value) cannot be represented as Int16")
-            }
-            return result
-        case .int128(let value):
-            guard let result = Int16(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as Int16")
-            }
-            return result
-        case .uint128(let value):
-            guard let result = Int16(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as Int16")
-            }
-            return result
-        default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
-        }
+        Int16(truncatingIfNeeded: try _decodeSigned64(min: Int64(Int16.min), max: Int64(Int16.max), typeName: "Int16"))
     }
     
+    @_optimize(size)
     func decode(_ type: Int32.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> Int32 {
-        switch self {
-        case .int64(let value):
-            guard let result = Int32(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as Int32")
-            }
-            return result
-        case .uint64(let value):
-            guard let result = Int32(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt64 value \(value) cannot be represented as Int32")
-            }
-            return result
-        case .int128(let value):
-            guard let result = Int32(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as Int32")
-            }
-            return result
-        case .uint128(let value):
-            guard let result = Int32(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as Int32")
-            }
-            return result
-        default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
-        }
+        Int32(truncatingIfNeeded: try _decodeSigned64(min: Int64(Int32.min), max: Int64(Int32.max), typeName: "Int32"))
     }
     
+    @_optimize(size)
     func decode(_ type: Int64.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> Int64 {
-        switch self {
-        case .int64(let value):
-            return value
-        case .uint64(let value):
-            guard let result = Int64(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt64 value \(value) cannot be represented as Int64")
-            }
-            return result
-        case .int128(let value):
-            guard let result = Int64(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as Int64")
-            }
-            return result
-        case .uint128(let value):
-            guard let result = Int64(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as Int64")
-            }
-            return result
-        default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
-        }
+        try _decodeSigned64(min: Int64.min, max: Int64.max, typeName: "Int64")
     }
     
+    @_optimize(size)
     func decode(_ type: Int128.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> Int128 {
         switch self {
         case .int64(let value):
@@ -297,168 +263,62 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         case .int128(let value):
             return value
         case .uint128(let value):
-            guard let result = Int128(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as Int128")
+            if let result = Int128(exactly: value) {
+                return result
             }
-            return result
         default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
+            break
         }
+        try _throwIntDecodeError("Int128")
     }
     
+    @_optimize(size)
     func decode(_ type: UInt.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> UInt {
-        switch self {
-        case .int64(let value):
-            guard let result = UInt(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as UInt")
-            }
-            return result
-        case .uint64(let value):
-            guard let result = UInt(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt64 value \(value) cannot be represented as UInt")
-            }
-            return result
-        case .int128(let value):
-            guard let result = UInt(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as UInt")
-            }
-            return result
-        case .uint128(let value):
-            guard let result = UInt(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as UInt")
-            }
-            return result
-        default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
-        }
+        UInt(truncatingIfNeeded: try _decodeUnsigned64(max: UInt64(UInt.max), typeName: "UInt"))
     }
     
+    @_optimize(size)
     func decode(_ type: UInt8.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> UInt8 {
-        switch self {
-        case .int64(let value):
-            guard let result = UInt8(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as UInt8")
-            }
-            return result
-        case .uint64(let value):
-            guard let result = UInt8(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt64 value \(value) cannot be represented as UInt8")
-            }
-            return result
-        case .int128(let value):
-            guard let result = UInt8(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as UInt8")
-            }
-            return result
-        case .uint128(let value):
-            guard let result = UInt8(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as UInt8")
-            }
-            return result
-        default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
-        }
+        UInt8(truncatingIfNeeded: try _decodeUnsigned64(max: UInt64(UInt8.max), typeName: "UInt8"))
     }
     
+    @_optimize(size)
     func decode(_ type: UInt16.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> UInt16 {
-        switch self {
-        case .int64(let value):
-            guard let result = UInt16(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as UInt16")
-            }
-            return result
-        case .uint64(let value):
-            guard let result = UInt16(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt64 value \(value) cannot be represented as UInt16")
-            }
-            return result
-        case .int128(let value):
-            guard let result = UInt16(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as UInt16")
-            }
-            return result
-        case .uint128(let value):
-            guard let result = UInt16(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as UInt16")
-            }
-            return result
-        default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
-        }
+        UInt16(truncatingIfNeeded: try _decodeUnsigned64(max: UInt64(UInt16.max), typeName: "UInt16"))
     }
     
+    @_optimize(size)
     func decode(_ type: UInt32.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> UInt32 {
-        switch self {
-        case .int64(let value):
-            guard let result = UInt32(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as UInt32")
-            }
-            return result
-        case .uint64(let value):
-            guard let result = UInt32(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt64 value \(value) cannot be represented as UInt32")
-            }
-            return result
-        case .int128(let value):
-            guard let result = UInt32(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as UInt32")
-            }
-            return result
-        case .uint128(let value):
-            guard let result = UInt32(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as UInt32")
-            }
-            return result
-        default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
-        }
+        UInt32(truncatingIfNeeded: try _decodeUnsigned64(max: UInt64(UInt32.max), typeName: "UInt32"))
     }
     
+    @_optimize(size)
     func decode(_ type: UInt64.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> UInt64 {
-        switch self {
-        case .int64(let value):
-            guard let result = UInt64(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as UInt64")
-            }
-            return result
-        case .uint64(let value):
-            return value
-        case .int128(let value):
-            guard let result = UInt64(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as UInt64")
-            }
-            return result
-        case .uint128(let value):
-            guard let result = UInt64(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "UInt128 value \(value) cannot be represented as UInt64")
-            }
-            return result
-        default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
-        }
+        try _decodeUnsigned64(max: UInt64.max, typeName: "UInt64")
     }
     
+    @_optimize(size)
     func decode(_ type: UInt128.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> UInt128 {
         switch self {
         case .int64(let value):
-            guard let result = UInt128(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int64 value \(value) cannot be represented as UInt128")
+            if let result = UInt128(exactly: value) {
+                return result
             }
-            return result
         case .uint64(let value):
             return UInt128(value)
         case .int128(let value):
-            guard let result = UInt128(exactly: value) else {
-                throw CodingError.dataCorrupted(debugDescription: "Int128 value \(value) cannot be represented as UInt128")
+            if let result = UInt128(exactly: value) {
+                return result
             }
-            return result
         case .uint128(let value):
             return value
         default:
-            throw CodingError.dataCorrupted(debugDescription: "Expected integer but found \(self)")
+            break
         }
+        try _throwIntDecodeError("UInt128")
     }
     
+    @_optimize(size)
     func decode(_ type: Float.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> Float {
         if case .double(let value) = self {
             guard let result = Float(exactly: value) else {
@@ -469,6 +329,7 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         throw CodingError.dataCorrupted(debugDescription: "Expected Double but found \(self)")
     }
     
+    @_optimize(size)
     func decode(_ type: Double.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> Double {
         if case .double(let value) = self {
             return value
@@ -476,6 +337,7 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         throw CodingError.dataCorrupted(debugDescription: "Expected Double but found \(self)")
     }
     
+    @_optimize(size)
     func decode(_ type: String.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> String {
         if case .string(let value) = self {
             return value
@@ -483,6 +345,7 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         throw CodingError.dataCorrupted(debugDescription: "Expected String but found \(self)")
     }
     
+    @_optimize(size)
     func decode<U: Decodable>(_ type: U.Type, context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> U {
         // For generic Decodable types, we need to recursively create an AdaptorDecoder
         let decoder = AdaptorDecoder(value: self, decoderContext: context.decoderContext, codingPath: context.codingPath)
@@ -496,6 +359,7 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
     
     // Fork deviation from upstream d8815e97 (which used last-wins `result[pair.key] = pair.value`):
     // keep the first occurrence to match JSONPrimitive.makeDictionary and Foundation JSONDecoder.
+    @_optimize(size)
     func makeDictionary(context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> [String : CommonCodablePrimitive] {
         if case .dictionary(let keyValuePairs) = self {
             var result: [String: CommonCodablePrimitive] = [:]
@@ -509,6 +373,7 @@ extension CommonCodablePrimitive: AdaptableDecodableValue {
         throw CodingError.dataCorrupted(debugDescription: "Expected dictionary but found \(self)")
     }
     
+    @_optimize(size)
     func makeArrayIterator(context: AdaptorDecodableValueContext<CommonCodablePrimitive>) throws -> (Array<CommonCodablePrimitive>.Iterator, countHint: Int?) {
         if case .array(let elements) = self {
             return (elements.makeIterator(), elements.count)

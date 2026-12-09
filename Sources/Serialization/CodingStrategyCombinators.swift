@@ -21,10 +21,12 @@
 public struct PassthroughCodingStrategy<Value: CommonEncodable & CommonDecodable>: CommonCodingStrategy, JSONCodingStrategy {
     public init() {}
 
+    @_optimize(size)
     public func encode(_ value: borrowing Value, to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encode(value)
     }
 
+    @_optimize(size)
     public func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> Value {
         try decoder.decode(Value.self)
     }
@@ -51,6 +53,7 @@ public struct ArrayElementCodingStrategy<Element: CommonCodingStrategy>: CommonC
         self.elementStrategy = elementStrategy
     }
 
+    @_optimize(size)
     public func encode(_ value: borrowing [Element.Value], to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         let strategy = elementStrategy
         try encoder.encodeArray(elementCount: value.count) { arrayEncoder throws(CodingError.Encoding) in
@@ -62,6 +65,7 @@ public struct ArrayElementCodingStrategy<Element: CommonCodingStrategy>: CommonC
         }
     }
 
+    @_optimize(size)
     public func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> [Element.Value] {
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
             var result = [Element.Value]()
@@ -98,6 +102,7 @@ public struct DictionaryPairsCodingStrategy<KeyStrategy: CommonCodingStrategy, V
         self.valueStrategy = value
     }
 
+    @_optimize(size)
     public func encode(_ value: borrowing [(KeyStrategy.Value, ValueStrategy.Value)], to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         let kStrategy = keyStrategy
         let vStrategy = valueStrategy
@@ -113,6 +118,7 @@ public struct DictionaryPairsCodingStrategy<KeyStrategy: CommonCodingStrategy, V
         }
     }
 
+    @_optimize(size)
     public func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> [(KeyStrategy.Value, ValueStrategy.Value)] {
         try decoder.decodeDictionary { dictDecoder throws(CodingError.Decoding) in
             var result = [(KeyStrategy.Value, ValueStrategy.Value)]()
@@ -164,6 +170,7 @@ public struct DictionaryCodingStrategy<KeyStrategy: CommonCodingStrategy, ValueS
         self.valueStrategy = value
     }
 
+    @_optimize(size)
     public func encode(_ value: borrowing [KeyStrategy.Value: ValueStrategy.Value], to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         let kStrategy = keyStrategy
         let vStrategy = valueStrategy
@@ -180,6 +187,7 @@ public struct DictionaryCodingStrategy<KeyStrategy: CommonCodingStrategy, ValueS
         }
     }
 
+    @_optimize(size)
     public func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> [KeyStrategy.Value: ValueStrategy.Value] {
         try decoder.decodeDictionary { dictDecoder throws(CodingError.Decoding) in
             var result = [KeyStrategy.Value: ValueStrategy.Value]()
@@ -217,10 +225,12 @@ public struct DictionaryCodingStrategy<KeyStrategy: CommonCodingStrategy, ValueS
 public struct LosslessStringCodingStrategy<Value: LosslessStringConvertible>: CommonCodingStrategy, JSONCodingStrategy {
     public init() {}
 
+    @_optimize(size)
     public func encode(_ value: borrowing Value, to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
         try encoder.encodeString(value.description)
     }
 
+    @_optimize(size)
     public func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> Value {
         let string = try decoder.decode(String.self)
         guard let value = Value(string) else {

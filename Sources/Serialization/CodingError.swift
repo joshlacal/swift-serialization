@@ -12,6 +12,7 @@
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public enum CodingError {
+    @frozen
     public struct Underlying: Error, Equatable, Sendable {
         public let description: String
         public let debugDescription: String?
@@ -55,6 +56,7 @@ public enum CodingError {
         public var underlyingError: CodingError.Underlying? { internals.underlyingError }
         public var sourceLocation: SourceLocation? { internals.sourceLocation }
         
+        @frozen
         public enum Kind: Sendable {
             case typeMismatch(expectedTypeDescription: String, actualValueDescription: String)
             case keyNotFound(expectedKey: CodingPath.Component)
@@ -65,6 +67,7 @@ public enum CodingError {
             case custom(description: String)
         }
         
+        @frozen
         public struct SourceLocation: Equatable, Sendable {
             public let line: Int?
             public let column: Int?
@@ -108,6 +111,7 @@ public enum CodingError {
             self.internals = .init(kind: kind, codingPath: codingPath, debugDescription: debugDescription, underlyingError: underlyingError)
         }
         
+        @frozen
         public enum Kind: Equatable, Sendable {
             case invalidValue(valueDescription: String)
             case unsupportedType(expectedTypeDescription: String)
@@ -118,6 +122,7 @@ public enum CodingError {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Decoding {
+    @_optimize(size)
     public func addingIfNecessary(codingPath: CodingPath) -> Self {
         .init(kind: self.kind, codingPath: self.codingPath ?? codingPath, debugDescription: self.userDebugDescription, underlyingError: self.underlyingError, sourceLocation: self.sourceLocation)
     }
@@ -125,6 +130,7 @@ extension CodingError._Decoding {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Encoding {
+    @_optimize(size)
     public func addingIfNecessary(codingPath: CodingPath) -> Self {
         .init(kind: self.kind, codingPath: self.codingPath ?? codingPath, debugDescription: self.userDebugDescription, underlyingError: self.underlyingError)
     }
@@ -134,6 +140,7 @@ extension CodingError._Encoding {
 extension CodingError {
     // NOTE: These embed a description of the decoded value in the error. Open question: should
     // errors avoid describing decoded values (they may carry user data into logs)?
+    @_optimize(size)
     public static func typeMismatch<Expected, Value>(
         expectedType: Expected.Type,
         actualValue: Value,
@@ -147,6 +154,7 @@ extension CodingError {
             sourceLocation: sourceLocation)
     }
     
+    @_optimize(size)
     public static func typeMismatch(
         expectedTypeDescription: String,
         actualValueDescription: String,
@@ -165,6 +173,7 @@ extension CodingError {
         )
     }
     
+    @_optimize(size)
     public static func keyNotFound(
         _ key: CodingPath.Component,
         at codingPath: CodingPath? = nil,
@@ -177,6 +186,7 @@ extension CodingError {
         )
     }
     
+    @_optimize(size)
     public static func keyNotFound(
         _ key: String,
         at codingPath: CodingPath? = nil,
@@ -193,6 +203,7 @@ extension CodingError {
         )
     }
     
+    @_optimize(size)
     public static func unknownKey(
         _ key: UTF8Span,
         at codingPath: CodingPath? = nil,
@@ -209,6 +220,7 @@ extension CodingError {
         )
     }
     
+    @_optimize(size)
     public static func valueNotFound<Expected: ~Copyable>(
         expectedType: Expected.Type,
         at codingPath: CodingPath? = nil,
@@ -223,6 +235,7 @@ extension CodingError {
         )
     }
     
+    @_optimize(size)
     public static func valueNotFound(
         expectedTypeDescription: String,
         at codingPath: CodingPath? = nil,
@@ -239,6 +252,7 @@ extension CodingError {
         )
     }
     
+    @_optimize(size)
     public static func dataCorrupted(
         at codingPath: CodingPath? = nil,
         debugDescription: String? = nil,
@@ -254,6 +268,7 @@ extension CodingError {
         )
     }
     
+    @_optimize(size)
     public static func invalidEncodedValue(
         valueDescription: String,
         at codingPath: CodingPath? = nil,
@@ -268,17 +283,83 @@ extension CodingError {
         )
     }
     
+    @_optimize(size)
     public static func unsupportedDecodingType(_ description: String) -> CodingError._Decoding {
         .unsupportedType(description)
     }
     
+    @_optimize(size)
     public static func unsupportedEncodingType(_ description: String) -> CodingError._Encoding {
         .unsupportedType(description)
+    }
+
+    // MARK: - Outlined Cold Throw Helpers for Macro-Generated Decoders
+
+    /// Throws a `dataCorrupted` error for a single missing required field.
+    /// Outlined to avoid duplicating error construction across every macro-expanded type.
+    @inline(never)
+    @_optimize(size)
+    public static func _throwMissingRequiredField(_ fieldName: StaticString) throws(CodingError.Decoding) -> Never {
+        let name = fieldName.withUTF8SpanForCodable { String(copying: $0) }
+        throw CodingError.dataCorrupted(debugDescription: "Missing required field '\(name)'")
+    }
+
+    /// Throws a `dataCorrupted` error for the required field at `missingBit` within a
+    /// NUL-delimited `StaticString` table of required field names.
+    @inline(never)
+    @_optimize(size)
+    public static func _throwMissingRequiredField(
+        missingBit: Int,
+        nulSeparatedNames: StaticString
+    ) throws(CodingError.Decoding) -> Never {
+        let name: String
+        if _fastPath(nulSeparatedNames.hasPointerRepresentation) {
+            let ptr = nulSeparatedNames.utf8Start
+            let len = nulSeparatedNames.utf8CodeUnitCount
+            var start = 0
+            var current = 0
+            var i = 0
+            while i < len {
+                if ptr[i] == 0 {
+                    if current == missingBit {
+                        break
+                    }
+                    current &+= 1
+                    start = i &+ 1
+                }
+                i &+= 1
+            }
+            let sliceLen = i &- start
+            if sliceLen > 0 {
+                let span = Span<UInt8>(_unsafeStart: ptr.advanced(by: start), count: sliceLen)
+                name = String(copying: UTF8Span(unchecked: span, isKnownASCII: false))
+            } else {
+                name = ""
+            }
+        } else {
+            name = missingBit == 0 ? nulSeparatedNames.withUTF8SpanForCodable { String(copying: $0) } : ""
+        }
+        throw CodingError.dataCorrupted(debugDescription: "Missing required field '\(name)'")
+    }
+
+    /// Throws a `dataCorrupted` error for missing enum associated-value fields.
+    @inline(never)
+    @_optimize(size)
+    public static func _throwMissingRequiredFields() throws(CodingError.Decoding) -> Never {
+        throw CodingError.dataCorrupted(debugDescription: "Missing required fields")
+    }
+
+    /// Throws an `unknownKey` error for an unrecognized enum case or associated-value key.
+    @inline(never)
+    @_optimize(size)
+    public static func _throwUnknownKey(_ key: UTF8Span) throws(CodingError.Decoding) -> Never {
+        throw CodingError.unknownKey(key)
     }
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Encoding {
+    @_optimize(size)
     static func unsupportedType(_ description: String) -> CodingError._Encoding {
         return .init(kind: .unsupportedType(expectedTypeDescription: description))
     }
@@ -286,6 +367,7 @@ extension CodingError._Encoding {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Decoding {
+    @_optimize(size)
     static func unsupportedType(_ description: String) -> CodingError._Decoding {
         return .init(kind: .unsupportedType(expectedTypeDescription: description))
     }
@@ -293,6 +375,7 @@ extension CodingError._Decoding {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Decoding.SourceLocation {
+    @_optimize(size)
     public static func countingLinesAndColumns(
       upTo location: Int, in fullSource: borrowing RawSpan
     ) -> Self {
@@ -325,6 +408,8 @@ extension CodingError._Decoding.SourceLocation {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Decoding.SourceLocation: CustomDebugStringConvertible {
+    @inline(never)
+    @_optimize(size)
     public var debugDescription: String {
         var result = ""
         var space: String {
@@ -345,6 +430,8 @@ extension CodingError._Decoding.SourceLocation: CustomDebugStringConvertible {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Decoding: CustomDebugStringConvertible {
+    @inline(never)
+    @_optimize(size)
     public var debugDescription: String {
         var components: [String] = []
         
@@ -392,6 +479,8 @@ extension CodingError._Decoding: CustomDebugStringConvertible {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingError._Encoding: CustomDebugStringConvertible {
+    @inline(never)
+    @_optimize(size)
     public var debugDescription: String {
         var components: [String] = []
         
@@ -431,6 +520,8 @@ extension CodingError._Decoding {
     /// `Swift.DecodingError` from an adaptor `Decoder`) into a `CodingError.Decoding`, keeping its
     /// kind, coding path and description. `CodingError.Decoding` values pass through unchanged
     /// (gaining `codingPath` only if they had none); any other error becomes `.custom`.
+    @inline(never)
+    @_optimize(size)
     public static func wrapping(_ error: any Error, at codingPath: CodingPath? = nil) -> Self {
         if let error = error as? CodingError._Decoding {
             return codingPath.map { error.addingIfNecessary(codingPath: $0) } ?? error
