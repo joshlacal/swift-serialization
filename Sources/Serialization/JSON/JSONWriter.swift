@@ -1006,6 +1006,285 @@ internal struct JSONWriter: ~Copyable {
         }
         self.write(buffer: span.span.bytes)
     }
+
+    // MARK: - SIMD16 RFC 4648 Base64 String Encoder (Wave 5E)
+
+    internal static let base64EncodeTable: StaticString = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+    @inline(__always)
+    private static func _storeEscapedSlash(at dst: UnsafeMutableRawPointer, offset: Int) {
+        #if _endian(little)
+        // '\\' (0x5C) followed by '/' (0x2F)
+        dst.storeBytes(of: UInt16(0x2F5C), toByteOffset: offset, as: UInt16.self)
+        #else
+        dst.storeBytes(of: UInt8._backslash, toByteOffset: offset, as: UInt8.self)
+        dst.storeBytes(of: UInt8._slash, toByteOffset: offset &+ 1, as: UInt8.self)
+        #endif
+    }
+
+    /// Encodes `span` as a quoted RFC 4648 Base64 JSON string (`"..."`), honoring `withoutEscapingSlashes`.
+    /// Uses a 12B -> 16B pure-Swift SIMD16 kernel on ARM64 / x86-64 / Wasm `simd128` (`bl=0`, `sp=0`)
+    /// with a compact scalar fallback for vectorless Embedded targets and tail bytes.
+    @usableFromInline
+    @inline(never)
+    mutating func writeBase64String(_ span: RawSpan) {
+        let count = span.byteCount
+        if count == 0 {
+            data.reserveCapacity(data._count &+ 2)
+            let dst = data._freePointer
+            dst.storeBytes(of: ._quote, toByteOffset: 0, as: UInt8.self)
+            dst.storeBytes(of: ._quote, toByteOffset: 1, as: UInt8.self)
+            data._count &+= 2
+            return
+        }
+        span.withUnsafeBytes { rawBuf in
+            let ptr = rawBuf.baseAddress.unsafelyUnwrapped.assumingMemoryBound(to: UInt8.self)
+            if self.withoutEscapingSlashes {
+                self._writeBase64NoSlashEscape(ptr, count: count)
+            } else {
+                self._writeBase64EscapingSlashes(ptr, count: count)
+            }
+        }
+    }
+
+    private mutating func _writeBase64NoSlashEscape(_ ptr: UnsafePointer<UInt8>, count: Int) {
+        let groups = (count / 3) &+ (count % 3 == 0 ? 0 : 1)
+        let base64Len = groups &* 4
+        data.reserveCapacity(data._count &+ base64Len &+ 2)
+        let base = data._freePointer
+        base.storeBytes(of: ._quote, as: UInt8.self)
+        let dst = base.advanced(by: 1)
+        let rawSrc = UnsafeRawPointer(ptr)
+        var i = 0
+        var o = 0
+
+        #if !SERIALIZATION_SCALAR_EMBEDDED && _endian(little) && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
+        let mask16 = SIMD8<UInt16>(0x03F0, 0x003F, 0x03F0, 0x003F, 0x03F0, 0x003F, 0x03F0, 0x003F)
+        let mul16 = SIMD8<UInt16>(0x0010, 0x0100, 0x0010, 0x0100, 0x0010, 0x0100, 0x0010, 0x0100)
+        let c25 = SIMD16<Int8>(repeating: 25)
+        let c51 = SIMD16<Int8>(repeating: 51)
+        let c61 = SIMD16<Int8>(repeating: 61)
+        let c63 = SIMD16<Int8>(repeating: 63)
+        let off65 = SIMD16<UInt8>(repeating: 65)
+        let off6 = SIMD16<UInt8>(repeating: 6)
+        let off181 = SIMD16<UInt8>(repeating: 181)
+        let off241 = SIMD16<UInt8>(repeating: 241)
+        let off3 = SIMD16<UInt8>(repeating: 3)
+
+        while (count &- i) >= 16 {
+            let v = rawSrc.loadUnaligned(fromByteOffset: i, as: SIMD16<UInt8>.self)
+            let shuf = SIMD16<UInt8>(
+                v[1], v[0], v[2], v[1],
+                v[4], v[3], v[5], v[4],
+                v[7], v[6], v[8], v[7],
+                v[10], v[9], v[11], v[10]
+            )
+            let u32 = unsafeBitCast(shuf, to: SIMD4<UInt32>.self)
+            let u16 = unsafeBitCast(shuf, to: SIMD8<UInt16>.self)
+            let t1 = (u16 & mask16) &* mul16
+            let idx = unsafeBitCast(
+                ((u32 & 0x0000_FC00) &>> 10)
+                    | ((u32 & 0x0FC0_0000) &>> 6)
+                    | unsafeBitCast(t1, to: SIMD4<UInt32>.self),
+                to: SIMD16<UInt8>.self
+            )
+            let sidx = unsafeBitCast(idx, to: SIMD16<Int8>.self)
+            let ge26 = unsafeBitCast(sidx .> c25, to: SIMD16<UInt8>.self)
+            let ge52 = unsafeBitCast(sidx .> c51, to: SIMD16<UInt8>.self)
+            let ge62 = unsafeBitCast(sidx .> c61, to: SIMD16<UInt8>.self)
+            let eq63 = unsafeBitCast(sidx .== c63, to: SIMD16<UInt8>.self)
+            let out = idx &+ off65
+                &+ (ge26 & off6)
+                &+ (ge52 & off181)
+                &+ (ge62 & off241)
+                &+ (eq63 & off3)
+            dst.storeBytes(of: out, toByteOffset: o, as: SIMD16<UInt8>.self)
+            i &+= 12
+            o &+= 16
+        }
+        #endif
+
+        let table = Self.base64EncodeTable.utf8Start
+        while (count &- i) >= 3 {
+            let b0 = Int(ptr[i])
+            let b1 = Int(ptr[i &+ 1])
+            let b2 = Int(ptr[i &+ 2])
+            dst.storeBytes(of: table[b0 &>> 2], toByteOffset: o, as: UInt8.self)
+            dst.storeBytes(of: table[((b0 & 0x03) &<< 4) | (b1 &>> 4)], toByteOffset: o &+ 1, as: UInt8.self)
+            dst.storeBytes(of: table[((b1 & 0x0F) &<< 2) | (b2 &>> 6)], toByteOffset: o &+ 2, as: UInt8.self)
+            dst.storeBytes(of: table[b2 & 0x3F], toByteOffset: o &+ 3, as: UInt8.self)
+            i &+= 3
+            o &+= 4
+        }
+
+        let rem = count &- i
+        if rem == 1 {
+            let b0 = Int(ptr[i])
+            dst.storeBytes(of: table[b0 &>> 2], toByteOffset: o, as: UInt8.self)
+            dst.storeBytes(of: table[(b0 & 0x03) &<< 4], toByteOffset: o &+ 1, as: UInt8.self)
+            dst.storeBytes(of: UInt8(ascii: "="), toByteOffset: o &+ 2, as: UInt8.self)
+            dst.storeBytes(of: UInt8(ascii: "="), toByteOffset: o &+ 3, as: UInt8.self)
+            o &+= 4
+        } else if rem == 2 {
+            let b0 = Int(ptr[i])
+            let b1 = Int(ptr[i &+ 1])
+            dst.storeBytes(of: table[b0 &>> 2], toByteOffset: o, as: UInt8.self)
+            dst.storeBytes(of: table[((b0 & 0x03) &<< 4) | (b1 &>> 4)], toByteOffset: o &+ 1, as: UInt8.self)
+            dst.storeBytes(of: table[(b1 & 0x0F) &<< 2], toByteOffset: o &+ 2, as: UInt8.self)
+            dst.storeBytes(of: UInt8(ascii: "="), toByteOffset: o &+ 3, as: UInt8.self)
+            o &+= 4
+        }
+
+        dst.storeBytes(of: ._quote, toByteOffset: o, as: UInt8.self)
+        data._count &+= o &+ 2
+    }
+
+    private mutating func _writeBase64EscapingSlashes(_ ptr: UnsafePointer<UInt8>, count: Int) {
+        let groups = (count / 3) &+ (count % 3 == 0 ? 0 : 1)
+        let base64Len = groups &* 4
+        // Reserve Base64 length + ~12.5% headroom for '\/' escapes + tail/quote margin.
+        data.reserveCapacity(data._count &+ base64Len &+ (base64Len &>> 3) &+ 48)
+        var base = data._freePointer
+        var avail = data._capacity &- data._count
+        base.storeBytes(of: ._quote, as: UInt8.self)
+        var o = 1
+        let rawSrc = UnsafeRawPointer(ptr)
+        var i = 0
+
+        @inline(__always)
+        func ensure(_ needed: Int, writer: inout JSONWriter, base: inout UnsafeMutableRawPointer, avail: inout Int, o: inout Int) {
+            if _slowPath(avail &- o < needed) {
+                writer.data._count &+= o
+                writer.data._grow(ensuringCapacity: writer.data._count &+ needed)
+                base = writer.data._freePointer
+                avail = writer.data._capacity &- writer.data._count
+                o = 0
+            }
+        }
+
+        #if !SERIALIZATION_SCALAR_EMBEDDED && _endian(little) && !(hasFeature(Embedded) && !(arch(arm64) || arch(x86_64)))
+        let mask16 = SIMD8<UInt16>(0x03F0, 0x003F, 0x03F0, 0x003F, 0x03F0, 0x003F, 0x03F0, 0x003F)
+        let mul16 = SIMD8<UInt16>(0x0010, 0x0100, 0x0010, 0x0100, 0x0010, 0x0100, 0x0010, 0x0100)
+        let c25 = SIMD16<Int8>(repeating: 25)
+        let c51 = SIMD16<Int8>(repeating: 51)
+        let c61 = SIMD16<Int8>(repeating: 61)
+        let c63 = SIMD16<Int8>(repeating: 63)
+        let off65 = SIMD16<UInt8>(repeating: 65)
+        let off6 = SIMD16<UInt8>(repeating: 6)
+        let off181 = SIMD16<UInt8>(repeating: 181)
+        let off241 = SIMD16<UInt8>(repeating: 241)
+        let off3 = SIMD16<UInt8>(repeating: 3)
+
+        while (count &- i) >= 16 {
+            let v = rawSrc.loadUnaligned(fromByteOffset: i, as: SIMD16<UInt8>.self)
+            let shuf = SIMD16<UInt8>(
+                v[1], v[0], v[2], v[1],
+                v[4], v[3], v[5], v[4],
+                v[7], v[6], v[8], v[7],
+                v[10], v[9], v[11], v[10]
+            )
+            let u32 = unsafeBitCast(shuf, to: SIMD4<UInt32>.self)
+            let u16 = unsafeBitCast(shuf, to: SIMD8<UInt16>.self)
+            let t1 = (u16 & mask16) &* mul16
+            let idx = unsafeBitCast(
+                ((u32 & 0x0000_FC00) &>> 10)
+                    | ((u32 & 0x0FC0_0000) &>> 6)
+                    | unsafeBitCast(t1, to: SIMD4<UInt32>.self),
+                to: SIMD16<UInt8>.self
+            )
+            let sidx = unsafeBitCast(idx, to: SIMD16<Int8>.self)
+            let ge26 = unsafeBitCast(sidx .> c25, to: SIMD16<UInt8>.self)
+            let ge52 = unsafeBitCast(sidx .> c51, to: SIMD16<UInt8>.self)
+            let ge62 = unsafeBitCast(sidx .> c61, to: SIMD16<UInt8>.self)
+            let eq63Mask = sidx .== c63
+            let eq63 = unsafeBitCast(eq63Mask, to: SIMD16<UInt8>.self)
+            let out = idx &+ off65
+                &+ (ge26 & off6)
+                &+ (ge52 & off181)
+                &+ (ge62 & off241)
+                &+ (eq63 & off3)
+
+            let slashBits = unsafeBitCast(eq63, to: SIMD2<UInt64>.self)
+            if _fastPath((slashBits[0] | slashBits[1]) == 0) {
+                ensure(16, writer: &self, base: &base, avail: &avail, o: &o)
+                base.storeBytes(of: out, toByteOffset: o, as: SIMD16<UInt8>.self)
+                o &+= 16
+            } else {
+                ensure(32, writer: &self, base: &base, avail: &avail, o: &o)
+                var sm = Self.simd16MaskToNibbleBitmask(eq63Mask)
+                var tmp = out
+                withUnsafeBytes(of: &tmp) { tmpBuf in
+                    let tmpPtr = tmpBuf.baseAddress.unsafelyUnwrapped
+                    var lane = 0
+                    while sm != 0 {
+                        let slashLane = sm.trailingZeroBitCount &>> 2
+                        let clean = slashLane &- lane
+                        if clean > 0 {
+                            Self._copySmallBytes(base.advanced(by: o), from: tmpPtr.advanced(by: lane), count: clean)
+                            o &+= clean
+                        }
+                        Self._storeEscapedSlash(at: base, offset: o)
+                        o &+= 2
+                        lane = slashLane &+ 1
+                        sm &= ~(UInt64(0xF) &<< (slashLane &<< 2))
+                    }
+                    let tail = 16 &- lane
+                    if tail > 0 {
+                        Self._copySmallBytes(base.advanced(by: o), from: tmpPtr.advanced(by: lane), count: tail)
+                        o &+= tail
+                    }
+                }
+            }
+            i &+= 12
+        }
+        #endif
+
+        let table = Self.base64EncodeTable.utf8Start
+        @inline(__always)
+        func emitChar(_ ch: UInt8, base: UnsafeMutableRawPointer, o: inout Int) {
+            if _slowPath(ch == ._slash) {
+                Self._storeEscapedSlash(at: base, offset: o)
+                o &+= 2
+            } else {
+                base.storeBytes(of: ch, toByteOffset: o, as: UInt8.self)
+                o &+= 1
+            }
+        }
+
+        while (count &- i) >= 3 {
+            ensure(8, writer: &self, base: &base, avail: &avail, o: &o)
+            let b0 = Int(ptr[i])
+            let b1 = Int(ptr[i &+ 1])
+            let b2 = Int(ptr[i &+ 2])
+            emitChar(table[b0 &>> 2], base: base, o: &o)
+            emitChar(table[((b0 & 0x03) &<< 4) | (b1 &>> 4)], base: base, o: &o)
+            emitChar(table[((b1 & 0x0F) &<< 2) | (b2 &>> 6)], base: base, o: &o)
+            emitChar(table[b2 & 0x3F], base: base, o: &o)
+            i &+= 3
+        }
+
+        ensure(10, writer: &self, base: &base, avail: &avail, o: &o)
+        let rem = count &- i
+        if rem == 1 {
+            let b0 = Int(ptr[i])
+            emitChar(table[b0 &>> 2], base: base, o: &o)
+            emitChar(table[(b0 & 0x03) &<< 4], base: base, o: &o)
+            base.storeBytes(of: UInt8(ascii: "="), toByteOffset: o, as: UInt8.self)
+            base.storeBytes(of: UInt8(ascii: "="), toByteOffset: o &+ 1, as: UInt8.self)
+            o &+= 2
+        } else if rem == 2 {
+            let b0 = Int(ptr[i])
+            let b1 = Int(ptr[i &+ 1])
+            emitChar(table[b0 &>> 2], base: base, o: &o)
+            emitChar(table[((b0 & 0x03) &<< 4) | (b1 &>> 4)], base: base, o: &o)
+            emitChar(table[(b1 & 0x0F) &<< 2], base: base, o: &o)
+            base.storeBytes(of: UInt8(ascii: "="), toByteOffset: o, as: UInt8.self)
+            o &+= 1
+        }
+
+        base.storeBytes(of: ._quote, toByteOffset: o, as: UInt8.self)
+        data._count &+= o &+ 1
+    }
     
     @inlinable
     mutating func serializeString(_ str: String, checkForEscapes: Bool) {

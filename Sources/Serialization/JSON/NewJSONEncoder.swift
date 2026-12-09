@@ -69,6 +69,15 @@ public struct NewJSONEncoder {
             }
         }
         
+        /// The strategy to use when encoding byte buffers via `encodeBytes`.
+        @frozen
+        public enum BytesEncodingStrategy: Sendable, Hashable {
+            /// Encode bytes as a JSON array of unsigned integer values (e.g. `[1,2,3]`). This is the default.
+            case array
+            /// Encode bytes as a standard RFC 4648 Base64 JSON string (e.g. `"AQID"`).
+            case base64
+        }
+
         @usableFromInline
         var assumesTopLevelDictionary = false // NOTE: Not implemented; setting it has no effect. Open question: implement brace-less top-level objects or remove the option.
         @usableFromInline
@@ -79,18 +88,21 @@ public struct NewJSONEncoder {
         internal var pretty: Bool
         @usableFromInline
         internal var initialCapacity: Int
+        public var bytesEncodingStrategy: BytesEncodingStrategy
         
         public init(assumesTopLevelDictionary: Bool = false,
                     nonConformingFloatEncodingStrategy: NonConformingFloatEncodingStrategy = .throw,
                     withoutEscapingSlashes: Bool = false,
                     pretty: Bool = false,
-                    initialCapacity: Int = 0
+                    initialCapacity: Int = 0,
+                    bytesEncodingStrategy: BytesEncodingStrategy = .array
         ) {
             self.assumesTopLevelDictionary = assumesTopLevelDictionary
             self.nonConformingFloatEncodingStrategy = nonConformingFloatEncodingStrategy
             self.withoutEscapingSlashes = withoutEscapingSlashes
             self.pretty = pretty
             self.initialCapacity = initialCapacity
+            self.bytesEncodingStrategy = bytesEncodingStrategy
         }
     }
     
@@ -643,10 +655,9 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         state.writer.serializeStringSpan(span, checkForEscapes: true)
     }
     
+    @usableFromInline
     @_lifetime(self: copy self)
-    public mutating func encodeBytes(_ span: RawSpan) throws(CodingError.Encoding) {
-        // NOTE: Bytes are always encoded as an array of numbers (as musli does). Open question: add a bytes
-        // encoding strategy (e.g. base64 by default) as an encoder option or a per-call parameter?
+    internal mutating func _encodeUInt8SpanAsArray(_ span: RawSpan) throws(CodingError.Encoding) {
         let byteCount = span.byteCount
         if _fastPath(!state.writer.pretty) {
             guard state.depth < JSONWriter.maximumRecursionDepth else {
@@ -712,6 +723,15 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
                 state.writer.writeInteger(byte)
             }
         }
+    }
+
+    @_lifetime(self: copy self)
+    public mutating func encodeBytes(_ span: RawSpan) throws(CodingError.Encoding) {
+        if state.options.bytesEncodingStrategy == .base64 {
+            state.writer.writeBase64String(span)
+            return
+        }
+        try _encodeUInt8SpanAsArray(span)
     }
     
     @_lifetime(self: copy self)
@@ -1485,7 +1505,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
     public mutating func encode(_ array: [UInt8]) throws(CodingError.Encoding) {
-        try encodeBytes(array.span.bytes)
+        try _encodeUInt8SpanAsArray(array.span.bytes)
     }
 
     @inline(__always)
@@ -1606,7 +1626,7 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     @_alwaysEmitIntoClient
     @_lifetime(self: copy self)
     public mutating func encode<let N: Int>(_ array: borrowing InlineArray<N, UInt8>) throws(CodingError.Encoding) {
-        try encodeBytes(array.span.bytes)
+        try _encodeUInt8SpanAsArray(array.span.bytes)
     }
 
     @inline(__always)
@@ -2384,11 +2404,11 @@ extension JSONDirectEncoder.DictionaryEncoder {
     internal mutating func _encodeFieldUInt8Array(_ key: StaticString, isPreformatted: Bool = false, value: [UInt8]) throws(CodingError.Encoding) {
         if _fastPath(!innerEncoder.state.writer.pretty && (isPreformatted || key.hasPointerRepresentation) && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
             _encodeFieldCollectionKey(key, isPreformatted: isPreformatted)
-            try innerEncoder.encodeBytes(value.span.bytes)
+            try innerEncoder._encodeUInt8SpanAsArray(value.span.bytes)
             return
         }
         try _encodeCollectionFieldFallback(key, isPreformatted: isPreformatted) { enc throws(CodingError.Encoding) in
-            try enc.encodeBytes(value.span.bytes)
+            try enc._encodeUInt8SpanAsArray(value.span.bytes)
         }
     }
 
@@ -3164,12 +3184,12 @@ extension JSONDirectEncoder.DictionaryEncoder {
     public mutating func _encodePreformatted<let N: Int>(_ prefix: StaticString, value: borrowing InlineArray<N, UInt8>) throws(CodingError.Encoding) {
         if _fastPath(!innerEncoder.state.writer.pretty && innerEncoder.state.depth < JSONWriter.maximumRecursionDepth) {
             _encodeFieldCollectionKey(prefix, isPreformatted: true)
-            try innerEncoder.encodeBytes(value.span.bytes)
+            try innerEncoder._encodeUInt8SpanAsArray(value.span.bytes)
             return
         }
         let raw = value.span.bytes
         try _encodePreformatted(prefix) { encoder throws(CodingError.Encoding) in
-            try encoder.encodeBytes(raw)
+            try encoder._encodeUInt8SpanAsArray(raw)
         }
     }
 
@@ -3676,7 +3696,6 @@ extension JSONDirectEncoder {
     
     @_lifetime(self: copy self)
     public mutating func encodeBytes(_ bytes: some Sequence<UInt8>, count: Int?) throws(CodingError.Encoding) {
-        // NOTE: Always encodes an array of numbers; see the bytes-encoding-strategy open question on encodeBytes(_: RawSpan).
         var encodeError: CodingError.Encoding?
         let done: Void? = bytes.withContiguousStorageIfAvailable { buf in
             do throws(CodingError.Encoding) {
@@ -3687,6 +3706,11 @@ extension JSONDirectEncoder {
         }
         if let encodeError { throw encodeError }
         if done != nil { return }
+        if state.options.bytesEncodingStrategy == .base64 {
+            let collected = Array(bytes)
+            try self.encodeBytes(collected.span.bytes)
+            return
+        }
         if let count, count > 0 {
             let (scaled, mulOverflow) = count.multipliedReportingOverflow(by: 4)
             if !mulOverflow {
