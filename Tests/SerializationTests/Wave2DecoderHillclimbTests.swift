@@ -2472,4 +2472,201 @@ struct Wave2DecoderHillclimbTests {
             #expect(throws: CodingError.Decoding.self) { _ = try decoder.decode(Wave3RangeCommonHolder.self, from: Data(badRange.utf8).bytes) }
         }
     }
+
+    // MARK: 18. Wave 4D: Direct-Pointer Speculative SIMD16 _decodeEscapedString & Escape LUT
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Wave 4D: Speculative SIMD16 _decodeEscapedString handles all escapes, 496/512B stack-heap boundaries, surrogates, non-ASCII, errors, and guard page")
+    func wave4DSpeculativeSIMD16EscapedStrings() throws {
+        let decoder = NewJSONDecoder()
+
+        // 18a. All 8 single-byte LUT escapes across SIMD16 lane offsets 0...17
+        let singleEscapes: [(wire: String, expected: String)] = [
+            (#"\""#, "\""),
+            (#"\\"#, "\\"),
+            (#"\/"#, "/"),
+            (#"\b"#, "\u{0008}"),
+            (#"\f"#, "\u{000C}"),
+            (#"\n"#, "\n"),
+            (#"\r"#, "\r"),
+            (#"\t"#, "\t"),
+        ]
+        for padLen in 0...17 {
+            let pad = String(repeating: "x", count: padLen)
+            for (wire, exp) in singleEscapes {
+                let json = "\"\(pad)\(wire)\(pad)\(wire)tail\""
+                let expected = "\(pad)\(exp)\(pad)\(exp)tail"
+                #expect(try decode(String.self, json) == expected)
+            }
+        }
+
+        // 18b. Critical stack-capacity boundaries around 496 (SIMD speculative limit) and 512 (heap spill)
+        for bodyLen in [479, 480, 494, 495, 496, 497, 510, 511, 512, 513, 520, 600, 1024, 2048] {
+            let prefix = String(repeating: "a", count: bodyLen - 4)
+            let wire = "\"\\n\(prefix)\\t\\u0041z\""
+            let expected = "\n\(prefix)\tAz"
+            #expect(try decode(String.self, wire) == expected, "Mismatch at bodyLen=\(bodyLen)")
+
+            // Multi-escape long string exercising SIMD16 scan AFTER spilling to heap (>512B)
+            if bodyLen >= 600 {
+                let longWire = "\"\\n\(String(repeating: "b", count: bodyLen))\\t\(String(repeating: "c", count: 80))\\\"end\\\"\""
+                let longExp = "\n\(String(repeating: "b", count: bodyLen))\t\(String(repeating: "c", count: 80))\"end\""
+                #expect(try decode(String.self, longWire) == longExp)
+            }
+
+            #if canImport(Darwin) || canImport(Glibc)
+            if bodyLen == 495 || bodyLen == 496 || bodyLen == 497 || bodyLen == 511 || bodyLen == 512 || bodyLen == 513 || bodyLen == 600 {
+                let gp = try withGuardPageBuffer(Array(wire.utf8)) { span throws(CodingError.Decoding) in
+                    try decoder.decode(String.self, from: span)
+                }
+                #expect(gp == expected, "Guard-page mismatch at bodyLen=\(bodyLen)")
+            }
+            #endif
+        }
+
+        // 18c. Direct-pointer \uXXXX (ASCII, 2B, 3B, 4B surrogate pairs, mixed-case hex) & malformed unicode/escapes
+        let unicodeCases: [(String, String)] = [
+            (#""\u0000\u0041\u007f""#, "\u{0000}A\u{007F}"),
+            (#""\u0080\u00e9\u00E9\u07ff""#, "\u{0080}éé\u{07FF}"),
+            (#""\u0800\u4e2d\uFFFF""#, "\u{0800}中\u{FFFF}"),
+            (#""\uD83D\uDE00\ud800\udc00\uDBFF\uDFFF""#, "\u{1F600}\u{10000}\u{10FFFF}"),
+            (#""<a href=\"https:\/\/catbird.blue\/post\/1\">Line\n\t\u003c\uD83D\uDE00\u00E9\\<\/a>""#,
+             "<a href=\"https://catbird.blue/post/1\">Line\n\t<\u{1F600}é\\</a>"),
+        ]
+        for (wire, expected) in unicodeCases {
+            #expect(try decode(String.self, wire) == expected)
+        }
+
+        let invalidEscapes: [String] = [
+            #""\"#,
+            #""abc\"#,
+            #""\a""#,
+            #""\x41""#,
+            #""\0""#,
+            #""\u""#,
+            #""\u12""#,
+            #""\u123G""#,
+            #""\uD800""#,
+            #""\uD800abc""#,
+            #""\uD800\n""#,
+            #""\uD800\u12""#,
+            #""\uD800\u0041""#,
+            #""\uD800\uDBFF""#,
+            #""\uDC00""#,
+            #""\uDFFF""#,
+        ]
+        for bad in invalidEscapes {
+            #expect(throws: CodingError.Decoding.self, "Should reject invalid escape \(bad)") {
+                _ = try decode(String.self, bad)
+            }
+            #if canImport(Darwin) || canImport(Glibc)
+            #expect(throws: CodingError.Decoding.self, "GuardPage should reject invalid escape \(bad)") {
+                _ = try withGuardPageBuffer(Array(bad.utf8)) { span throws(CodingError.Decoding) in
+                    try decoder.decode(String.self, from: span)
+                }
+            }
+            #endif
+        }
+
+        // 18d. Non-ASCII UTF-8 inside escaped strings (both stack <=496B and heap-spilled >512B) + invalid UTF-8/control rejection
+        let cjkRun = "日本語東京漢字世界日本語東京漢字世界" // 54B (2x24B NEON + 6B)
+        let stackEscNonASCII = "\"\\n\(cjkRun)\\t🚀\(cjkRun)\\\"\""
+        #expect(try decode(String.self, stackEscNonASCII) == "\n\(cjkRun)\t🚀\(cjkRun)\"")
+        let heapEscNonASCII = "\"\\n\(String(repeating: "p", count: 520))\(cjkRun)\\t\(cjkRun)\""
+        #expect(try decode(String.self, heapEscNonASCII) == "\n\(String(repeating: "p", count: 520))\(cjkRun)\t\(cjkRun)")
+
+        // Invalid UTF-8 & unescaped controls inside escaped strings (stack & heap)
+        for prefix in ["\\n", "\\n" + String(repeating: "a", count: 520)] {
+            var badUTF8 = Array("\"\(prefix)".utf8)
+            badUTF8.append(contentsOf: [0xE4, 0x41, 0x80, 0x22])
+            #expect(throws: CodingError.Decoding.self) { _ = try decodeBytes(String.self, badUTF8) }
+
+            var badCtrl = Array("\"\(prefix)".utf8)
+            badCtrl.append(contentsOf: [0x01, 0x22])
+            #expect(throws: CodingError.Decoding.self) { _ = try decodeBytes(String.self, badCtrl) }
+        }
+    }
+
+    // MARK: 19. Wave 4D: Smart-Cap Pretty _decodeDictionary, UTF8Span Byte Iterators, and _intDecimalString Formatting
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Wave 4D: _decodeDictionary smart cap (>512B) & pretty SWAR separators, escaped Base64 utf8Span iterators, and CodingPath/InlineArray decimal descriptions")
+    func wave4DDictionaryPrettySeparatorsAndSizeEndgameParity() throws {
+        let decoder = NewJSONDecoder()
+
+        // 19a. Compact & pretty-printed dictionaries across 0, 1, 4, 16, 17, 64, 250 entries (crossing >512B heuristic)
+        // with indent lengths 0, 1, 4, 8, 16, 24, 33 + duplicate first-wins + trailing comma + guard page
+        for count in [0, 1, 4, 16, 17, 64, 250] {
+            for indentLen in (count == 250 ? [0, 8, 24] : [0, 1, 4, 8, 16, 33]) {
+                let indent = String(repeating: " ", count: indentLen)
+                let sep = indentLen == 0 ? "," : ",\n\(indent)"
+                var entries: [String] = []
+                entries.reserveCapacity(count + 2)
+                for i in 0..<count {
+                    entries.append("\"key_\(i)\": \(i)")
+                }
+                if count > 0 {
+                    // Duplicate first key with sentinel value — first occurrence (0) MUST win!
+                    entries.append("\"key_0\": 999999")
+                }
+                let json = count == 0 ? "{}" : "{\n\(indent)" + entries.joined(separator: sep) + "\n}"
+                let dict = try decode([String: Int].self, json)
+                #expect(dict.count == count)
+                for i in 0..<count {
+                    #expect(dict["key_\(i)"] == i, "Mismatch at key_\(i) for count=\(count) indent=\(indentLen)")
+                }
+
+                #if canImport(Darwin) || canImport(Glibc)
+                if count <= 64 && (indentLen == 0 || indentLen == 8 || indentLen == 16) {
+                    let gp = try withGuardPageBuffer(Array(json.utf8)) { span throws(CodingError.Decoding) in
+                        try decoder.decode([String: Int].self, from: span)
+                    }
+                    #expect(gp == dict)
+                }
+                #endif
+            }
+        }
+
+        // Pretty dictionary with trailing comma `,\n    }` and mixed `\r\n\t` separators
+        #expect(try decode([String: Int].self, "{\n    \"a\": 1,\n    \"b\": 2,\n    }") == ["a": 1, "b": 2])
+        #expect(try decode([String: String].self, "{\r\n\t\"x\": \"one\",\r\n\t\"y\": \"two\"\r\n}") == ["x": "one", "y": "two"])
+
+        // 19b. Escaped Base64 strings via utf8Span-backed JSONStringByteIterator & JSONPrimitiveStringByteIterator
+        let sampleBytes: [UInt8] = Array(0..<64)
+        let b64 = Data(sampleBytes).base64EncodedString()
+        let escapedB64 = b64.replacingOccurrences(of: "/", with: "\\/")
+        let parserBytes = try decode(Wave2BytesBox.self, "\"\(escapedB64)\"").bytes
+        #expect(parserBytes == sampleBytes)
+        var primBytesDec = JSONPrimitiveDecoder(value: .string(b64))
+        #expect(try primBytesDec.decodeBytes(visitor: Wave2AllBytesVisitor()) == sampleBytes)
+        #expect(try decode(Wave2BytesBox.self, "\"\"").bytes == [])
+        var primEmptyDec = JSONPrimitiveDecoder(value: .string(""))
+        #expect(try primEmptyDec.decodeBytes(visitor: Wave2AllBytesVisitor()) == [])
+
+        // 19c. _intDecimalString parity in CodingPath & InlineArray error descriptions + JSONPrimitive negative/zero numbers
+        let path = CodingPath([.stringKey("items"), .index(0), .integerKey(-42), .index(12345)])
+        #expect(path.description == "items[0].-42[12345]")
+        #expect(CodingPath.Component.index(7).description == "Index 7")
+        #expect(CodingPath.Component.integerKey(-99).description == "-99")
+        #expect(CodingPath.Component.integerKey(Int.max).description == String(Int.max))
+
+        do {
+            _ = try decode(Wave3InlineByte2.self, #"{"buf":[1]}"#)
+            Issue.record("Expected too-few InlineArray error")
+        } catch {
+            #expect(error.debugDescription.contains("2") && error.debugDescription.contains("1"))
+        }
+        do {
+            _ = try decode(Wave3InlineByte2.self, #"{"buf":[1,2,3]}"#)
+            Issue.record("Expected too-many InlineArray error")
+        } catch {
+            #expect(error.debugDescription.contains("2"))
+        }
+
+        // JSONPrimitive negative/zero/positive numbers (exercises utf8Span-backed Number.isNegative)
+        for (raw, expected) in [("-0", 0), ("0", 0), ("-42", -42), ("42", 42)] {
+            let pd = JSONPrimitiveDecoder(value: .number(.init(extendedPrecisionRepresentation: raw)))
+            #expect(try pd.decode(Int.self) == expected)
+        }
+    }
 }
