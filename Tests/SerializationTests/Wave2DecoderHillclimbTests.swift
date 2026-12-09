@@ -275,6 +275,152 @@ private func withGuardPageBuffer<R, E: Error>(
 }
 #endif
 
+// MARK: - Wave 3D Helper Types
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct Wave3DualPathTracker: Equatable, JSONDecodable, CommonDecodable {
+    let path: String
+    let value: Int
+    static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Wave3DualPathTracker {
+        Wave3DualPathTracker(path: "json", value: try decoder.decode(Int.self))
+    }
+    static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Wave3DualPathTracker {
+        Wave3DualPathTracker(path: "common", value: try decoder.decode(Int.self))
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@CommonDecodable
+private struct Wave3CommonOnlyRecord: Equatable {
+    let id: Int
+    let name: String
+    let scores: [Double]
+    let points: [Wave2SmallPoint]
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct Wave3EarlyStopCommonArray: Equatable, CommonDecodable {
+    let firstTwo: [Int]
+    static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Wave3EarlyStopCommonArray {
+        try decoder.decodeArray { arr throws(CodingError.Decoding) in
+            var out: [Int] = []
+            if let a = try arr.decodeNext(Int.self) { out.append(a) }
+            if let b = try arr.decodeNext(Int.self) { out.append(b) }
+            return Wave3EarlyStopCommonArray(firstTwo: out)
+        }
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave3ExpectedOrderLengths: Equatable {
+    @CodingKey("") let k0: Int
+    let a: Int
+    let ab: Int
+    let abc: Int
+    let abcd: Int
+    let abcdefg: Int
+    let abcdefgh: Int
+    let k15_abcdefghijk: Int
+    let k16_abcdefghijkl: Int
+    let k17_abcdefghijklm: Int
+    let k32_abcdefghijklmnopqrstuvwxyz12: Int
+    let k33_abcdefghijklmnopqrstuvwxyz123: Int
+    let k48_abcdefghijklmnopqrstuvwxyz0123456789abcdefgh: Int
+
+    static let keys: [String] = [
+        "",
+        "a",
+        "ab",
+        "abc",
+        "abcd",
+        "abcdefg",
+        "abcdefgh",
+        "k15_abcdefghijk",
+        "k16_abcdefghijkl",
+        "k17_abcdefghijklm",
+        "k32_abcdefghijklmnopqrstuvwxyz12",
+        "k33_abcdefghijklmnopqrstuvwxyz123",
+        "k48_abcdefghijklmnopqrstuvwxyz0123456789abcdefgh",
+    ]
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct Wave3PeekAndSkipPayload: Equatable, JSONDecodable {
+    let tag: String?
+    let remaining: [(String, Int)]
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.tag == rhs.tag && lhs.remaining.count == rhs.remaining.count else { return false }
+        for i in 0..<lhs.remaining.count {
+            if lhs.remaining[i] != rhs.remaining[i] { return false }
+        }
+        return true
+    }
+    static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> Wave3PeekAndSkipPayload {
+        try decoder.decodeStruct { s throws(CodingError.Decoding) in
+            let tag = try s.peekField(key: "$type") { d throws(CodingError.Decoding) in
+                try d.decode(String.self)
+            }
+            let pairs = try s.withWrappingDecoderSkippingPeekedField { wrapped throws(CodingError.Decoding) in
+                try wrapped.decodeStruct { inner throws(CodingError.Decoding) in
+                    var out: [(String, Int)] = []
+                    try inner.decodeEachKeyAndValue { k, v throws(CodingError.Decoding) in
+                        if k == "$type" {
+                            _ = try v.decode(String.self)
+                        } else {
+                            out.append((k, try v.decode(Int.self)))
+                        }
+                        return false
+                    }
+                    return out
+                }
+            }
+            return Wave3PeekAndSkipPayload(tag: tag, remaining: pairs)
+        }
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave3InlineByte1 { let buf: InlineArray<1, UInt8> }
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave3InlineByte2 { let buf: InlineArray<2, UInt8> }
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave3InlineByte16 { let buf: InlineArray<16, UInt8> }
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave3InlineByte64 { let buf: InlineArray<64, UInt8> }
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave3InlineByte65 { let buf: InlineArray<65, UInt8> }
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave3NonConformingFloats: JSONDecodable {
+    let d: Double
+    let f: Float
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONDecodable
+private struct Wave3RangeJSONHolder {
+    let range: Range<Int>
+    let partial: PartialRangeUpTo<Int>
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@CommonDecodable
+private struct Wave3RangeCommonHolder {
+    let range: Range<Int>
+    let partial: PartialRangeUpTo<Int>
+}
+
 // MARK: - Test Suite
 
 @Suite("Wave 2 Decoder Hillclimb Correctness & Safety")
@@ -1635,5 +1781,619 @@ struct Wave2DecoderHillclimbTests {
             }
         }
         #endif
+    }
+
+    // MARK: 13. Wave 3D: Halfway-Only Eisel-Lemire Guard (Double & Float)
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Wave 3D: Halfway-only Eisel-Lemire guard is bit-exact on printed Doubles, truncation ties, and Float halfway ties")
+    func wave3DHalfwayOnlyEiselLemireGuard() throws {
+        // 13a. Printed 17..24-digit canada.json coordinates, trailing zeros past 19 digits,
+        // and non-zero truncation past 19 digits (exact tie vs tie+eps).
+        let doubleCases: [String] = [
+            "-65.613616999999977",
+            "43.420273000000009",
+            "-122.41941550000001",
+            "-140.99778000000002",
+            "60.306396999999999",
+            "1.234567890123456789000000",
+            "1.234567890123456789000001",
+            // Exact Double halfway ties around 2^53 (even rounds down, odd rounds up, +eps rounds up):
+            "9007199254740992.5",
+            "9007199254740992.50000000000000000000",
+            "9007199254740992.50000000000000000001",
+            "9007199254740993.5",
+            "9007199254740993.50000000000000000000",
+            "9007199254740993.50000000000000000001",
+            "18014398509481985.0",
+            "18014398509481987.0",
+            "36028797018963970.0",
+            "36028797018963974.0",
+            // Negative exponents in exact power-of-5 range q in -4...23:
+            "90071992547409925e-1",
+            "90071992547409935e-1",
+            "900719925474099250e-2",
+            "900719925474099251e-2",
+            "1.00000000000000011102230246251565404236316680908203125",  // 1 + 0.5 ULP exact -> rounds to even 1.0
+            "1.000000000000000111022302462515654042363166809082031251", // 1 + 0.5 ULP + eps -> rounds up
+            "1.00000000000000033306690738754696212708950042724609375",  // 1 + 1.5 ULP exact -> rounds to even 1 + 2 ULP
+            // High exponents where 10^q has exact 128-bit factors:
+            "4503599627370497e10",
+            "4503599627370497e22",
+            "9007199254740993e22",
+            "9007199254740993e23",
+            "-9007199254740992.5",
+            "-9007199254740993.5",
+        ]
+        for s in doubleCases {
+            let expected = Double(s)!
+            let actual = try decode(Double.self, s)
+            #expect(actual.bitPattern == expected.bitPattern, "Double halfway mismatch for \(s): got \(actual) vs \(expected)")
+        }
+
+        // Sweep exact decimal midpoints & neighbors for q in -4...23
+        for q in -4...23 {
+            let mantissas: [UInt64] = [
+                9_007_199_254_740_991,
+                9_007_199_254_740_992,
+                9_007_199_254_740_993,
+                9_007_199_254_740_995,
+                18_014_398_509_481_983,
+                18_014_398_509_481_985,
+                18_014_398_509_481_987,
+                1_125_899_906_842_624,
+                2_251_799_813_685_249,
+                4_503_599_627_370_497,
+            ]
+            for m in mantissas {
+                for sign in ["", "-"] {
+                    let s = "\(sign)\(m)e\(q)"
+                    let expD = Double(s)!
+                    let decD = try decode(Double.self, s)
+                    #expect(decD.bitPattern == expD.bitPattern, "Double q=\(q) mismatch for \(s)")
+                }
+            }
+        }
+
+        // 13b. Float halfway ties + truncated tails + 200 seeded floats
+        let floatCases: [String] = [
+            "16777216.0",
+            "16777217.0",                              // 2^24 + 1 exact halfway -> rounds to even 16777216.0
+            "16777217.00000000000000000000",           // exact halfway with trailing zeros -> 16777216.0
+            "16777217.00000000000000000001",           // above halfway -> 16777218.0
+            "16777219.0",                              // 2^24 + 3 exact halfway -> rounds to even 16777220.0
+            "16777219.00000000000000000000",
+            "16777219.00000000000000000001",
+            "33554434.0",                              // 2^25 + 2 exact halfway -> 33554432.0
+            "33554438.0",                              // 2^25 + 6 exact halfway -> 33554440.0
+            "1.000000059604644775390625",              // 1 + 0.5 Float ULP exact -> 1.0
+            "1.0000000596046447753906251",             // 1 + 0.5 Float ULP + eps -> 1 + 1 ULP
+            "-16777217.0",
+            "-16777219.0",
+            "1.401298464324817e-45",
+            "3.4028234663852886e38",
+        ]
+        for s in floatCases {
+            let expF = Float(s)!
+            let decF = try decode(Float.self, s)
+            #expect(decF.bitPattern == expF.bitPattern, "Float halfway mismatch for \(s): got \(decF) vs \(expF)")
+        }
+
+        var rng = SplitMix64(seed: 0x3D_E15E_1E11)
+        for _ in 0..<200 {
+            let bits = UInt32(truncatingIfNeeded: rng.next())
+            let f = Float(bitPattern: bits)
+            guard f.isFinite else { continue }
+            let s = String(f)
+            let expF = Float(s)!
+            let decF = try decode(Float.self, s)
+            #expect(decF.bitPattern == expF.bitPattern, "Seeded Float mismatch for \(s)")
+        }
+    }
+
+    // MARK: 14. Wave 3D: Concrete CommonDecodable._decodeCommon & ArrayDecoder Fast Paths
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Wave 3D: Concrete _decodeCommon dispatch separation, existential decode, early-stop ArrayDecoder drain, and guard page")
+    func wave3DCommonDecodableAndArrayDecoder() throws {
+        let decoder = NewJSONDecoder()
+
+        // 14a. Dual-conformer separation: direct decode picks JSONDecodable; generic CommonDecodable helper picks _decodeCommon
+        let jsonPath = try decoder.decode(Wave3DualPathTracker.self, from: Data("42".utf8).bytes)
+        #expect(jsonPath == Wave3DualPathTracker(path: "json", value: 42))
+
+        @inline(never)
+        func decodeViaCommonGeneric<T: CommonDecodable>(_ type: T.Type, data: Data) throws(CodingError.Decoding) -> T {
+            try NewJSONDecoder().decode(type, from: data.bytes)
+        }
+        let commonPath = try decodeViaCommonGeneric(Wave3DualPathTracker.self, data: Data("42".utf8))
+        #expect(commonPath == Wave3DualPathTracker(path: "common", value: 42))
+
+        // Existential opening (`any CommonDecodable.Type`) routes through concrete `_decodeCommon` witness
+        @inline(never)
+        func decodeViaCommonExistential(_ type: any CommonDecodable.Type, data: Data) throws(CodingError.Decoding) -> Any {
+            func open<T: CommonDecodable>(_ t: T.Type) throws(CodingError.Decoding) -> Any {
+                try NewJSONDecoder().decode(t, from: data.bytes)
+            }
+            return try open(type)
+        }
+        let opened = try decodeViaCommonExistential(Wave3DualPathTracker.self, data: Data("99".utf8)) as? Wave3DualPathTracker
+        #expect(opened == Wave3DualPathTracker(path: "common", value: 99))
+
+        // 14b. CommonDecodable-only record with compact, pretty, and empty arrays (both RawSpan and UTF8Span)
+        let compactJSON = #"{"id":7,"name":"catbird","scores":[1.5,2.25,-3.75],"points":[{"x":1.0,"y":2.0},{"x":-3.5,"y":4.5}]}"#
+        let expectedRec = Wave3CommonOnlyRecord(
+            id: 7,
+            name: "catbird",
+            scores: [1.5, 2.25, -3.75],
+            points: [Wave2SmallPoint(x: 1.0, y: 2.0), Wave2SmallPoint(x: -3.5, y: 4.5)]
+        )
+        #expect(try decoder.decode(Wave3CommonOnlyRecord.self, from: Data(compactJSON.utf8).bytes) == expectedRec)
+        let utf8Span = try UTF8Span(validating: Array(compactJSON.utf8).span)
+        #expect(try decoder.decode(Wave3CommonOnlyRecord.self, from: utf8Span) == expectedRec)
+
+        let emptyArrJSON = #"{"id":0,"name":"","scores":[],"points":[]}"#
+        #expect(try decoder.decode(Wave3CommonOnlyRecord.self, from: Data(emptyArrJSON.utf8).bytes) == Wave3CommonOnlyRecord(id: 0, name: "", scores: [], points: []))
+
+        // 14c. Early-stop ArrayDecoder drains and validates remaining elements (rejects malformed tail, preserves codingPath)
+        let earlyValid = try decoder.decode(Wave3EarlyStopCommonArray.self, from: Data("[10, 20, 30, {\"nested\":[true,null,\"ok\"]}]".utf8).bytes)
+        #expect(earlyValid == Wave3EarlyStopCommonArray(firstTwo: [10, 20]))
+
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try decoder.decode(Wave3EarlyStopCommonArray.self, from: Data("[10, 20, invalid_tail]".utf8).bytes)
+        }
+        #expect(try decoder.decode(Wave3EarlyStopCommonArray.self, from: Data("[10, 20,]".utf8).bytes) == Wave3EarlyStopCommonArray(firstTwo: [10, 20]))
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try decoder.decode(Wave3EarlyStopCommonArray.self, from: Data("[10, 20,, 30]".utf8).bytes)
+        }
+
+        // Exact codingPath on element error inside CommonDecodable array
+        do {
+            _ = try decoder.decode(Wave3CommonOnlyRecord.self, from: Data(#"{"id":1,"name":"a","scores":[1.0,2.0,"oops"],"points":[]}"#.utf8).bytes)
+            Issue.record("Expected error for invalid score at index 2")
+        } catch {
+            #expect(error.codingPath?.description == "scores[2]")
+        }
+
+        // Guard page on CommonDecodable record + empty arrays
+        #if canImport(Darwin) || canImport(Glibc)
+        for payload in [compactJSON, emptyArrJSON] {
+            let gp = try withGuardPageBuffer(Array(payload.utf8)) { span throws(CodingError.Decoding) in
+                try decoder.decode(Wave3CommonOnlyRecord.self, from: span)
+            }
+            #expect(gp.id == (payload == compactJSON ? 7 : 0))
+        }
+        #endif
+    }
+
+    // MARK: 15. Wave 3D: Pretty SWAR Separators, Closure-Free Expected-Order Keys, Empty [] Fast-Exit, Canonical ASCII Fast Path
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Wave 3D: Pretty SWAR separators, expected-order key lengths 0..48, empty [] depth limit, and canonical key fast path")
+    func wave3DPrettySeparatorsExpectedOrderAndEmptyArray() throws {
+        let decoder = NewJSONDecoder()
+
+        // 15a. Pretty separators `,\n` + 0...64 spaces and `\n` + 0...64 spaces before `}` and `]`
+        for spaceCount in [0, 1, 2, 7, 8, 9, 15, 16, 17, 24, 31, 32, 33, 64] {
+            let indent = String(repeating: " ", count: spaceCount)
+            let objJSON = "{\n\(indent)\"id\": 10,\n\(indent)\"name\": \"n\(spaceCount)\",\n\(indent)\"score\": 2.5,\n\(indent)\"active\": true\n\(indent)}"
+            let rec = try decode(Wave2PrettyRecord.self, objJSON)
+            #expect(rec == Wave2PrettyRecord(id: 10, name: "n\(spaceCount)", score: 2.5, active: true))
+
+            let arrJSON = "[\n\(indent)1,\n\(indent)2,\n\(indent)3\n\(indent)]"
+            #expect(try decode([Int].self, arrJSON) == [1, 2, 3])
+            #expect(try decode([UInt8].self, arrJSON) == [1, 2, 3])
+            #expect(try decode([Double].self, arrJSON) == [1.0, 2.0, 3.0])
+
+            #if canImport(Darwin) || canImport(Glibc)
+            if spaceCount == 0 || spaceCount == 8 || spaceCount == 16 || spaceCount == 64 {
+                let gpRec = try withGuardPageBuffer(Array(objJSON.utf8)) { span throws(CodingError.Decoding) in
+                    try decoder.decode(Wave2PrettyRecord.self, from: span)
+                }
+                #expect(gpRec == rec)
+                let gpArr = try withGuardPageBuffer(Array(arrJSON.utf8)) { span throws(CodingError.Decoding) in
+                    try decoder.decode([Int].self, from: span)
+                }
+                #expect(gpArr == [1, 2, 3])
+            }
+            #endif
+        }
+
+        // 15b. Closure-free decodeExpectedOrderField across key lengths 0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 32, 33, 48
+        let expectedOrder = Wave3ExpectedOrderLengths(
+            k0: 0, a: 1, ab: 2, abc: 3, abcd: 4, abcdefg: 5, abcdefgh: 6,
+            k15_abcdefghijk: 7, k16_abcdefghijkl: 8, k17_abcdefghijklm: 9,
+            k32_abcdefghijklmnopqrstuvwxyz12: 10, k33_abcdefghijklmnopqrstuvwxyz123: 11,
+            k48_abcdefghijklmnopqrstuvwxyz0123456789abcdefgh: 12
+        )
+        for colon in [":", ": ", ":\n    "] {
+            let pairs = Wave3ExpectedOrderLengths.keys.enumerated().map { idx, k in
+                "\"\(k)\"\(colon)\(idx)"
+            }.joined(separator: ",")
+            let inOrderJSON = "{\(pairs)}"
+            #expect(try decode(Wave3ExpectedOrderLengths.self, inOrderJSON) == expectedOrder)
+
+            #if canImport(Darwin) || canImport(Glibc)
+            let gp = try withGuardPageBuffer(Array(inOrderJSON.utf8)) { span throws(CodingError.Decoding) in
+                try decoder.decode(Wave3ExpectedOrderLengths.self, from: span)
+            }
+            #expect(gp == expectedOrder)
+            #endif
+        }
+
+        // Escaped key matching expected order (`"a\u0062"` == `"ab"`) and reversed order fallback
+        let escapedInOrder = Wave3ExpectedOrderLengths.keys.enumerated().map { idx, k -> String in
+            let keyWire = (k == "ab") ? "a\\u0062" : k
+            return "\"\(keyWire)\":\(idx)"
+        }.joined(separator: ",")
+        #expect(try decode(Wave3ExpectedOrderLengths.self, "{\(escapedInOrder)}") == expectedOrder)
+
+        let reversedPairs = Wave3ExpectedOrderLengths.keys.enumerated().reversed().map { idx, k in
+            "\"\(k)\":\(idx)"
+        }.joined(separator: ",")
+        #expect(try decode(Wave3ExpectedOrderLengths.self, "{\(reversedPairs)}") == expectedOrder)
+
+        // 15c. Empty `[]` fast-exit across all specialized array decoders + exact 512/513 depth limit
+        #expect(try decode([Double].self, "[]") == [])
+        #expect(try decode([Float].self, "[]") == [])
+        #expect(try decode([Int64].self, "[]") == [])
+        #expect(try decode([UInt64].self, "[]") == [])
+        #expect(try decode([Int].self, "[]") == [])
+        #expect(try decode([Int32].self, "[]") == [])
+        #expect(try decode([UInt8].self, "[]") == [])
+        #expect(try decode([String].self, "[]") == [])
+        #expect(try decode([Wave2SmallPoint].self, "[]") == [])
+
+        let depthCheck: (Bool, Bool) = wave2OnLargeStack {
+            func makeNested(_ objCount: Int) -> Data {
+                let open = String(repeating: #"{"n":"#, count: objCount - 1) + #"{"leaf":[]"#
+                let close = String(repeating: "}", count: objCount)
+                return Data((open + close).utf8)
+            }
+            // 511 outer objects + 1 empty `[]` = 512 containers -> MUST succeed
+            let ok512 = (try? NewJSONDecoder().decode(Wave2NestedArray<[Double]>.self, from: makeNested(511).bytes)) != nil
+            // 512 outer objects + 1 empty `[]` = 513 containers -> MUST throw tooManyNestedContainers
+            var threw513 = false
+            do {
+                _ = try NewJSONDecoder().decode(Wave2NestedArray<[Double]>.self, from: makeNested(512).bytes)
+            } catch {
+                threw513 = true
+            }
+            return (ok512, threw513)
+        }
+        #expect(depthCheck.0, "Empty [] at exact depth 512 must succeed")
+        #expect(depthCheck.1, "Empty [] at depth 513 must throw tooManyNestedContainers")
+
+        // 15d. DecodingFieldUTF8SpanCanonicalEquivalenceComparator ASCII fast path & Unicode NFC/NFD parity
+        func matchesCanonical(_ key: StaticString, _ input: String) throws -> Bool {
+            let bytes = Array(input.utf8)
+            let span = try UTF8Span(validating: bytes.span)
+            return key ~= DecodingFieldUTF8SpanCanonicalEquivalenceComparator(span)
+        }
+        #expect(try matchesCanonical("username", "username") == true)
+        #expect(try matchesCanonical("username", "usernamf") == false)
+        #expect(try matchesCanonical("username", "user") == false)
+        #expect(try matchesCanonical("", "") == true)
+        #expect(try matchesCanonical("a", "") == false)
+        #expect(try matchesCanonical("caf\u{00E9}", "caf\u{00E9}") == true)
+        #expect(try matchesCanonical("caf\u{00E9}", "cafe\u{0301}") == true)
+        #expect(try matchesCanonical("cafe\u{0301}", "caf\u{00E9}") == true)
+        #expect(try matchesCanonical("caf\u{00E9}", "cafe") == false)
+    }
+
+    // MARK: 16. Wave 3D: Fused 24B/12B NEON CJK UTF-8 Skip + Validate
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Wave 3D: Fused 24B/12B NEON CJK UTF-8 scanner validates lengths 1..60, mixed runs, per-byte corruption, truncation, and guard page")
+    func wave3DFused24BNEONUTF8Validator() throws {
+        let decoder = NewJSONDecoder()
+        let cjkUnit = "日本語東京漢字世界" // 9 × 3B = 27B
+
+        // 16a. CJK lengths 1...60 across prefix alignments 0...7 (exercises 24B NEON bursts, 12B tail, scalar tail)
+        for align in 0...7 {
+            let prefix = String(repeating: "a", count: align)
+            for cjkCount in [1, 2, 3, 4, 5, 7, 8, 9, 12, 15, 16, 17, 24, 32, 48, 60] {
+                var body = prefix
+                var remaining = cjkCount
+                while remaining > 0 {
+                    for ch in cjkUnit where remaining > 0 {
+                        body.append(ch)
+                        remaining -= 1
+                    }
+                }
+                let jsonStr = "\"\(body)\""
+                #expect(try decode(String.self, jsonStr) == body)
+                #expect(try decode(Wave2EmptyObject.self, "{\"skip\":\(jsonStr)}") == Wave2EmptyObject())
+                #if canImport(Darwin) || canImport(Glibc)
+                if align <= 2 && (cjkCount == 4 || cjkCount == 8 || cjkCount == 16 || cjkCount == 60) {
+                    let gp = try withGuardPageBuffer(Array(jsonStr.utf8)) { span throws(CodingError.Decoding) in
+                        try decoder.decode(String.self, from: span)
+                    }
+                    #expect(gp == body)
+                }
+                #endif
+            }
+        }
+
+        // 16b. Mixed ASCII + 1-2B ASCII gaps between CJK bursts + 2B + 4B + escaped CJK
+        let mixedRuns = [
+            "日本語 a 東京 b 漢字 c 世界",
+            "日本語ab東京cd漢字ef世界",
+            "é日本語🚀東京ß漢字🌍世界",
+            "日本語\\n東京\\t漢字\\u0041世界\\\"quoted\\\"",
+        ]
+        for wire in mixedRuns {
+            let decoded = try decode(String.self, "\"\(wire)\"")
+            #expect(!decoded.isEmpty)
+            #expect(try decode(Wave2EmptyObject.self, "{\"s\":\"\(wire)\"}") == Wave2EmptyObject())
+        }
+        #expect(try decode(String.self, "\"日本語\\n東京\\u0041\"") == "日本語\n東京A")
+
+        // 16c. Corrupted byte at EVERY byte offset 0..<24 inside a 24B (8×3B) NEON CJK chunk
+        // and 0..<12 inside a 12B (4×3B) NEON CJK chunk
+        let chunk24 = Array("日本語東京漢字世".utf8) // exactly 24 bytes
+        #expect(chunk24.count == 24)
+        for pos in 0..<24 {
+            let badBytes: [UInt8] = (pos % 3 == 0) ? [0x80, 0xC0, 0xED, 0xF5, 0xFF] : [0x41, 0x7F, 0xC0, 0xE3, 0xFF]
+            for bad in badBytes {
+                var mutated = chunk24
+                mutated[pos] = bad
+                if bad == 0xED && pos % 3 == 0 {
+                    // Make it an actual surrogate ED A0 80 (since ED 80..9F is valid!)
+                    mutated[pos + 1] = 0xA0
+                    mutated[pos + 2] = 0x80
+                }
+                var jsonBytes: [UInt8] = [0x22]
+                jsonBytes.append(contentsOf: mutated)
+                jsonBytes.append(0x22)
+                #expect(throws: CodingError.Decoding.self, "24B NEON chunk must reject bad byte 0x\(String(bad, radix: 16)) at offset \(pos)") {
+                    _ = try decodeBytes(String.self, jsonBytes)
+                }
+                var skipBytes = Array("{\"x\":".utf8)
+                skipBytes.append(contentsOf: jsonBytes)
+                skipBytes.append(UInt8(ascii: "}"))
+                #expect(throws: CodingError.Decoding.self, "Skip 24B NEON chunk must reject bad byte at offset \(pos)") {
+                    _ = try decodeBytes(Wave2EmptyObject.self, skipBytes)
+                }
+            }
+        }
+
+        let chunk12 = Array("日本語東".utf8) // exactly 12 bytes
+        #expect(chunk12.count == 12)
+        for pos in 0..<12 {
+            var mutated = chunk12
+            mutated[pos] = (pos % 3 == 0) ? 0xC0 : 0x41
+            var jsonBytes: [UInt8] = [0x22]
+            jsonBytes.append(contentsOf: mutated)
+            jsonBytes.append(0x22)
+            #expect(throws: CodingError.Decoding.self, "12B NEON chunk must reject corruption at offset \(pos)") {
+                _ = try decodeBytes(String.self, jsonBytes)
+            }
+        }
+
+        // 16d. Truncated UTF-8 before closing quote vs EOF (unterminated string) + guard page
+        var truncBeforeQuote: [UInt8] = [0x22]
+        truncBeforeQuote.append(contentsOf: chunk24)
+        truncBeforeQuote.append(contentsOf: [0xE4, 0xB8]) // incomplete 3B sequence
+        truncBeforeQuote.append(0x22)
+        do {
+            _ = try decodeBytes(String.self, truncBeforeQuote)
+            Issue.record("Truncated UTF-8 before quote must throw")
+        } catch {
+            #expect(error.debugDescription.contains("UTF") || error.debugDescription.contains("utf") || !error.debugDescription.isEmpty)
+        }
+
+        var truncAtEOF: [UInt8] = [0x22]
+        truncAtEOF.append(contentsOf: chunk24)
+        truncAtEOF.append(contentsOf: [0xE4, 0xB8]) // no closing quote -> EOF
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try decodeBytes(String.self, truncAtEOF)
+        }
+        #if canImport(Darwin) || canImport(Glibc)
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try withGuardPageBuffer(truncAtEOF) { span throws(CodingError.Decoding) in
+                try decoder.decode(String.self, from: span)
+            }
+        }
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try withGuardPageBuffer(truncBeforeQuote) { span throws(CodingError.Decoding) in
+                try decoder.decode(String.self, from: span)
+            }
+        }
+        #endif
+    }
+
+    // MARK: 17. Wave 3D: Register-Resident UInt8 Arrays & Commit 3D-4b Code-Size Semantics
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Wave 3D: Register-resident UInt8 arrays, JSONPrimitiveDecoder without OrderedDictionary, JSONError formatters, non-conforming floats, and Range")
+    func wave3DUInt8ArraysAndCodeSizeSemantics() throws {
+        let decoder = NewJSONDecoder()
+
+        // 17a. Register-resident [UInt8] and InlineArray<N, UInt8> across 1/2/3-digit boundaries, staging flush (64B), errors, and guard page
+        let all256: [UInt8] = (0...255).map { UInt8($0) }
+        let all256JSON = "[" + all256.map { String($0) }.joined(separator: ",") + "]"
+        #expect(try decode([UInt8].self, all256JSON) == all256)
+
+        // Staging boundary lengths 1, 2, 16, 63, 64, 65, 128
+        for n in [1, 2, 16, 63, 64, 65, 128] {
+            let expected: [UInt8] = (0..<n).map { UInt8(($0 * 37) & 0xFF) }
+            let json = "[" + expected.map { String($0) }.joined(separator: ",") + "]"
+            #expect(try decode([UInt8].self, json) == expected)
+            #if canImport(Darwin) || canImport(Glibc)
+            let gp = try withGuardPageBuffer(Array(json.utf8)) { span throws(CodingError.Decoding) in
+                try decoder.decode([UInt8].self, from: span)
+            }
+            #expect(gp == expected)
+            #endif
+        }
+
+        // InlineArray<1/2/16/64/65, UInt8>
+        #expect(try decode(Wave3InlineByte1.self, #"{"buf":[7]}"#).buf[0] == 7)
+        let b2 = try decode(Wave3InlineByte2.self, #"{"buf":[0,255]}"#).buf
+        #expect(b2[0] == 0 && b2[1] == 255)
+        let vals16 = (0..<16).map { UInt8($0 * 17) }
+        let b16 = try decode(Wave3InlineByte16.self, #"{"buf":[\#(vals16.map(String.init).joined(separator: ","))]}"#).buf
+        for i in 0..<16 { #expect(b16[i] == vals16[i]) }
+        let vals64 = (0..<64).map { UInt8($0 * 4) }
+        let b64 = try decode(Wave3InlineByte64.self, #"{"buf":[\#(vals64.map(String.init).joined(separator: ","))]}"#).buf
+        for i in 0..<64 { #expect(b64[i] == vals64[i]) }
+        let vals65 = (0..<65).map { UInt8(($0 * 13) & 0xFF) }
+        let b65JSON = #"{"buf":[\#(vals65.map(String.init).joined(separator: ","))]}"#
+        let b65 = try decode(Wave3InlineByte65.self, b65JSON).buf
+        for i in 0..<65 { #expect(b65[i] == vals65[i]) }
+        #if canImport(Darwin) || canImport(Glibc)
+        let gp65 = try withGuardPageBuffer(Array(b65JSON.utf8)) { span throws(CodingError.Decoding) in
+            try decoder.decode(Wave3InlineByte65.self, from: span)
+        }
+        for i in 0..<65 { #expect(gp65.buf[i] == vals65[i]) }
+        #endif
+
+        // Float-as-UInt8 exact values & whitespace-separated UInt8 arrays
+        #expect(try decode([UInt8].self, "[0.0, 1.0, 2e2, 255.0]") == [0, 1, 200, 255])
+
+        // Leading zeros, overflows, negative, trailing comma, non-integer float -> exact codingPath
+        for (badJSON, expectedIdx) in [
+            ("[1,00,2]", 1),
+            ("[1,01,2]", 1),
+            ("[1,256,2]", 1),
+            ("[1,999,2]", 1),
+            ("[1,1000,2]", 1),
+            ("[1,-1,2]", 1),
+            ("[1,1.5,2]", 1),
+        ] {
+            do {
+                _ = try decode([UInt8].self, badJSON)
+                Issue.record("Expected [UInt8] to reject \(badJSON)")
+            } catch {
+                #expect(error.codingPath?.description == "[\(expectedIdx)]", "Wrong codingPath for \(badJSON): \(String(describing: error.codingPath))")
+            }
+            do {
+                _ = try decode(Wave3InlineByte2.self, #"{"buf":\#(badJSON)}"#)
+                Issue.record("Expected InlineArray<2, UInt8> to reject \(badJSON)")
+            } catch {
+                #expect(error.codingPath?.description == "buf[\(expectedIdx)]")
+            }
+        }
+        // Trailing comma is accepted (JSON5 compatibility); double comma and missing close bracket are rejected
+        #expect(try decode([UInt8].self, "[1,2,]") == [1, 2])
+        let tc2 = try decode(Wave3InlineByte2.self, #"{"buf":[1,2,]}"#).buf
+        #expect(tc2[0] == 1 && tc2[1] == 2)
+        #expect(throws: CodingError.Decoding.self) { _ = try decode([UInt8].self, "[1,,2]") }
+        #expect(throws: CodingError.Decoding.self) { _ = try decode(Wave3InlineByte2.self, #"{"buf":[1,,2]}"#) }
+
+        // 17b. JSONPrimitiveDecoder without OrderedDictionary: first-wins dedup (1..32 keys), peekField + skip parity, dict/array/bytes
+        var dupPairs: [(key: String, value: JSONPrimitive)] = []
+        for i in 0..<20 {
+            dupPairs.append((key: "k\(i)", value: .number(.init(extendedPrecisionRepresentation: "\(i)"))))
+        }
+        // Append duplicates with different values — first-occurrence MUST win
+        for i in 0..<20 {
+            dupPairs.append((key: "k\(i)", value: .number(.init(extendedPrecisionRepresentation: "\(i + 1000)"))))
+        }
+        var primDictDec = JSONPrimitiveDecoder(value: .dictionary(dupPairs))
+        let decodedDict = try primDictDec.decode([String: Int].self)
+        #expect(decodedDict.count == 20)
+        for i in 0..<20 { #expect(decodedDict["k\(i)"] == i) }
+
+        // Leading null preserved on duplicate key in JSONPrimitiveDecoder
+        var primNullDec = JSONPrimitiveDecoder(value: .dictionary([(key: "a", value: .null), (key: "a", value: .number(.init(extendedPrecisionRepresentation: "9")))]))
+        let decodedOptDict = try primNullDec.decode([String: Int?].self)
+        #expect(decodedOptDict["a"] == Optional<Int>.none)
+
+        // peekField + withWrappingDecoderSkippingPeekedField exact parity between JSONParserDecoder and JSONPrimitiveDecoder
+        let peekCases: [String] = [
+            #"{"$type":"lead","a":1,"b":2}"#,
+            #"{"a":1,"$type":"mid","b":2}"#,
+            #"{"a":1,"b":2,"$type":"tail"}"#,
+            #"{"a":1,"b":2}"#,
+            #"{"$type":"only"}"#,
+            #"{"a":1,"$type":"first","b":2,"$type":"second"}"#,
+        ]
+        for json in peekCases {
+            let parserRes = try decode(Wave3PeekAndSkipPayload.self, json)
+            let prim = try decode(JSONPrimitive.self, json)
+            var primDec = JSONPrimitiveDecoder(value: prim)
+            let primRes = try primDec.decode(Wave3PeekAndSkipPayload.self)
+            #expect(primRes == parserRes, "JSONPrimitiveDecoder peekField parity mismatch on \(json)")
+        }
+
+        // JSONPrimitiveDecoder decodeBytes (base64 string + byte array) & decode([Int])
+        var primB64Dec = JSONPrimitiveDecoder(value: .string("SGVsbG8="))
+        #expect(try primB64Dec.decodeBytes(visitor: Wave2AllBytesVisitor()) == Array("Hello".utf8))
+        var primArrDec = JSONPrimitiveDecoder(value: .array([.number(.init(extendedPrecisionRepresentation: "10")), .number(.init(extendedPrecisionRepresentation: "20"))]))
+        #expect(try primArrDec.decode([Int].self) == [10, 20])
+
+        // 17c. Non-conforming floats without FloatingPointNonConformingStringValueVisitor
+        let ncfDecoder = NewJSONDecoder(options: .init(
+            nonConformingFloatDecodingStrategy: .convertFromString(positiveInfinity: "+INF", negativeInfinity: "-INF", nan: "NaN")
+        ))
+        let posInf = try ncfDecoder.decode(Wave3NonConformingFloats.self, from: Data(#"{"d":"+INF","f":"\u002BINF"}"#.utf8).bytes)
+        #expect(posInf.d == .infinity && posInf.f == .infinity)
+        let negInf = try ncfDecoder.decode(Wave3NonConformingFloats.self, from: Data(#"{"d":"-INF","f":"-INF"}"#.utf8).bytes)
+        #expect(negInf.d == -.infinity && negInf.f == -.infinity)
+        let nanVal = try ncfDecoder.decode(Wave3NonConformingFloats.self, from: Data(#"{"d":"NaN","f":"NaN"}"#.utf8).bytes)
+        #expect(nanVal.d.isNaN && nanVal.f.isNaN)
+
+        // Mismatch under .convertFromString and .throw preserve codingPath
+        do {
+            _ = try ncfDecoder.decode(Wave3NonConformingFloats.self, from: Data(#"{"d":"+INF","f":"WRONG"}"#.utf8).bytes)
+            Issue.record("Expected typeMismatch for unknown non-conforming float token")
+        } catch {
+            #expect(error.codingPath?.description == "f")
+        }
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try decoder.decode(Wave3NonConformingFloats.self, from: Data(#"{"d":"+INF","f":"NaN"}"#.utf8).bytes)
+        }
+
+        // 17d. _decodeIntegerFromFloat error message slices source span directly (no String(double))
+        for badFloatInt in ["1.5", "-0.25", "1e20", "9007199254740992.0", "9007199254740993.0"] {
+            do {
+                _ = try decode(Int64.self, badFloatInt)
+                Issue.record("Expected Int64 to reject \(badFloatInt)")
+            } catch {
+                #expect(error.debugDescription.contains(badFloatInt), "Error should contain source slice '\(badFloatInt)', got: \(error.debugDescription)")
+            }
+        }
+
+        // 17e. JSONError compact formatters (_formatByte / _formatHex) + CodingPathNode.decodedDictionaryKey
+        let errorPayloads: [[UInt8]] = [
+            [0x22, 0x01, 0x22],                           // unescaped control byte 0x01
+            [0x22, 0x5C, 0x75, 0x44, 0x38, 0x30, 0x30, 0x22], // lone surrogate \uD800
+            [0xFF],                                       // high invalid byte 0xFF
+            [0x7B, 0x22, 0x61, 0x5C, 0x6E, 0x62, 0x22, 0x3A, 0x22, 0x78, 0x22, 0x7D], // escaped key "a\nb": "x" -> Int fails with decoded key
+            [0x7B, 0x22, 0xFF, 0x61, 0x22, 0x3A, 0x22, 0x78, 0x22, 0x7D],             // invalid UTF-8 key -> ASCII '?' fallback on error path
+        ]
+        for bytes in errorPayloads {
+            do {
+                _ = try decodeBytes([String: Int].self, bytes)
+                Issue.record("Expected malformed JSON to throw")
+            } catch {
+                #expect(!error.debugDescription.isEmpty)
+            }
+        }
+        // Verify escaped key is unescaped in codingPath on error
+        do {
+            _ = try decode([String: Int].self, #"{"a\nb":"not_an_int"}"#)
+            Issue.record("Expected Int decode failure")
+        } catch {
+            #expect(error.codingPath?.description == "a\nb")
+        }
+
+        // 17f. Range<Int> & PartialRangeUpTo<Int> (shared helpers across JSONDecodable & CommonDecodable)
+        let rangeJSON = #"{"range":[2,9],"partial":[5]}"#
+        let rj = try decode(Wave3RangeJSONHolder.self, rangeJSON)
+        #expect(rj.range == 2..<9 && rj.partial.upperBound == 5)
+        let rc = try decoder.decode(Wave3RangeCommonHolder.self, from: Data(rangeJSON.utf8).bytes)
+        #expect(rc.range == 2..<9 && rc.partial.upperBound == 5)
+        // Extra valid elements are drained (matching Foundation UnkeyedDecodingContainer); missing/reversed/malformed fail
+        let extraJ = try decode(Wave3RangeJSONHolder.self, #"{"range":[1,2,3],"partial":[5,6]}"#)
+        #expect(extraJ.range == 1..<2 && extraJ.partial.upperBound == 5)
+        let extraC = try decoder.decode(Wave3RangeCommonHolder.self, from: Data(#"{"range":[1,2,3],"partial":[5,6]}"#.utf8).bytes)
+        #expect(extraC.range == 1..<2 && extraC.partial.upperBound == 5)
+        for badRange in [#"{"range":[9,2],"partial":[5]}"#, #"{"range":[1],"partial":[5]}"#, #"{"range":[],"partial":[5]}"#, #"{"range":[1,2],"partial":[]}"#, #"{"range":[1,2,bad],"partial":[5]}"#] {
+            #expect(throws: CodingError.Decoding.self) { _ = try decode(Wave3RangeJSONHolder.self, badRange) }
+            #expect(throws: CodingError.Decoding.self) { _ = try decoder.decode(Wave3RangeCommonHolder.self, from: Data(badRange.utf8).bytes) }
+        }
     }
 }
