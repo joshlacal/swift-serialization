@@ -211,17 +211,15 @@ extension InlineArray: CommonDecodable where Element: CommonDecodable & ~Copyabl
     public static func decode(from decoder: inout some (CommonDecoder & ~Escapable)) throws(CodingError.Decoding) -> InlineArray<count, Element> {
         try .init(initializingWith: { outputSpan throws(CodingError.Decoding) in
             try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-                var total = 0
                 try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
-                    total &+= 1
-                    guard total <= Self.count else {
-                        throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(Self.count) elements for \(InlineArray<count, Element>.self) but found more")
+                    if _slowPath(outputSpan.freeCapacity == 0) {
+                        try _throwInlineArrayTooManyElements(expected: Self.count)
                     }
                     let element = try elementDecoder.decode(Element.self)
                     outputSpan.append(element)
                 }
-                guard total == Self.count else {
-                    throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(Self.count) elements for \(InlineArray<count, Element>.self) but found \(total)")
+                if _slowPath(outputSpan.count != Self.count) {
+                    try _throwInlineArrayTooFewElements(expected: Self.count, actual: outputSpan.count)
                 }
             }
         })

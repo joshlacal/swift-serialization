@@ -66,7 +66,7 @@ extension JSONParserDecoder {
         
         @usableFromInline
         var codingPath: CodingPath {
-            self.currentTopCodingPathNode.pointee.path
+            self.currentTopCodingPathNode.pointee.path(in: self.reader.bytes)
         }
 
         @usableFromInline
@@ -161,6 +161,72 @@ extension JSONParserDecoder {
         @_lifetime(self: copy self)
         mutating func _throwNumberNotRepresentable(from start: Int, to end: Int) throws(CodingError.Decoding) -> Never {
             throw reader._errorNumberNotRepresentable(from: start, to: end).at(self.codingPath)
+        }
+
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _throwJSONError(_ error: JSONError) throws(CodingError.Decoding) -> Never {
+            throw error.at(self.codingPath)
+        }
+
+        /// Cold path after decoding an array element when the immediately following bytes are not a
+        /// compact `,` + value-start or `]`. Consumes whitespace, handles `,`, trailing `, ]`, `]`,
+        /// and throws on syntax errors or EOF. Returns `nil` when `]` was consumed, or the peeked
+        /// first byte of the next element.
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _advanceArrayAfterElementDecoding() throws(CodingError.Decoding) -> UInt8? {
+            let sep = try consumeWhitespaceAndPeekDecoding()
+            if sep == ._comma {
+                reader.moveReaderIndex(forwardBy: 1)
+                let nextByte = try consumeWhitespaceAndPeekDecoding()
+                if nextByte == ._closebracket {
+                    reader.moveReaderIndex(forwardBy: 1)
+                    return nil
+                }
+                return nextByte
+            } else if sep == ._closebracket {
+                reader.moveReaderIndex(forwardBy: 1)
+                return nil
+            } else {
+                try _throwUnexpectedCharacter(context: "in array", ascii: sep)
+            }
+        }
+
+        /// Cold path for consuming `:` after an object key when whitespace precedes `:` or `:` is missing.
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _consumeColonSlowDecoding() throws(CodingError.Decoding) {
+            let colon = try consumeWhitespaceAndPeekDecoding()
+            if _slowPath(colon != ._colon) {
+                try _throwUnexpectedCharacter(context: "in between object key and value", ascii: colon)
+            }
+            reader.moveReaderIndex(forwardBy: 1)
+        }
+
+        /// Cold path after decoding an expected-order object field when the following bytes are not compact `,"`.
+        @usableFromInline
+        @inline(never)
+        @_optimize(size)
+        @_lifetime(self: copy self)
+        mutating func _consumeObjectSeparatorAfterExpectedFieldDecoding() throws(CodingError.Decoding) {
+            // NOTE: `assumesTopLevelDictionary` is not implemented (see NewJSONDecoder.Options), so EOF here is always an error. Open question: should a brace-less top-level object end at EOF?
+            let next = try consumeWhitespaceAndPeekDecoding()
+            switch next {
+            case ._comma:
+                reader.moveReaderIndex(forwardBy: 1) // consume comma (which *could* be a trailing comma)
+                _ = try consumeWhitespaceAndPeekDecoding()
+            case ._closebrace:
+                break // Wait for something else to consume brace
+            default:
+                try _throwUnexpectedCharacter(context: "in object", ascii: next)
+            }
         }
 
         @inlinable
@@ -1184,7 +1250,7 @@ extension JSONParserDecoder {
                 do throws(JSONError) {
                     return try reader.parseDouble(firstByte: firstByte)
                 } catch {
-                    throw error.at(self.codingPath)
+                    try _throwJSONError(error)
                 }
             }
             if firstByte == ._quote {
@@ -1200,7 +1266,7 @@ extension JSONParserDecoder {
                 do throws(JSONError) {
                     return try reader.parseFloat(firstByte: firstByte)
                 } catch {
-                    throw error.at(self.codingPath)
+                    try _throwJSONError(error)
                 }
             }
             if firstByte == ._quote {
@@ -2466,7 +2532,7 @@ extension JSONParserDecoder {
             /// fractional runs, and computes `decimalExponent` once after the tight scalar loop.
             @inline(__always)
             @_lifetime(self: copy self)
-            internal mutating func _parseFloatParts(firstByte: UInt8) throws(JSONError) -> (
+            private mutating func _parseFloatParts(firstByte: UInt8) throws(JSONError) -> (
                 mantissa: UInt64,
                 decimalExponent: Int,
                 isNegative: Bool,

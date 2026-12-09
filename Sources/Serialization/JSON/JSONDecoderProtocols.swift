@@ -632,23 +632,37 @@ extension RawRepresentable where Self: JSONDecodable, RawValue: JSONDecodable {
 // MARK: stdlib adoptions
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@usableFromInline
+@inline(never)
+@_optimize(size)
+internal func _throwInlineArrayTooManyElements(expected: Int) throws(CodingError.Decoding) -> Never {
+    throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(expected) elements for InlineArray but found more")
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@usableFromInline
+@inline(never)
+@_optimize(size)
+internal func _throwInlineArrayTooFewElements(expected: Int, actual: Int) throws(CodingError.Decoding) -> Never {
+    throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(expected) elements for InlineArray but found \(actual)")
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension InlineArray: JSONDecodable where Element: JSONDecodable & ~Copyable {
     @inline(__always)
     @_alwaysEmitIntoClient
     public static func decode(from decoder: inout some (JSONDecoderProtocol & ~Escapable)) throws(CodingError.Decoding) -> InlineArray<count, Element> {
         try .init(initializingWith: { outputSpan throws(CodingError.Decoding) in
             try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
-                var total = 0
                 try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
-                    total &+= 1
-                    guard total <= Self.count else {
-                        throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(Self.count) elements for InlineArray<\(Self.count), \(Element.self)> but found more")
+                    if _slowPath(outputSpan.freeCapacity == 0) {
+                        try _throwInlineArrayTooManyElements(expected: Self.count)
                     }
                     let element = try elementDecoder.decode(Element.self)
                     outputSpan.append(element)
                 }
-                guard total == Self.count else {
-                    throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(Self.count) elements for InlineArray<\(Self.count), \(Element.self)> but found \(total)")
+                if _slowPath(outputSpan.count != Self.count) {
+                    try _throwInlineArrayTooFewElements(expected: Self.count, actual: outputSpan.count)
                 }
             }
         })
