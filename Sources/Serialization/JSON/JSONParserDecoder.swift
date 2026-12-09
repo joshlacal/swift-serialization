@@ -1193,7 +1193,12 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
         
         var result = [Key: Value]()
-        result.reserveCapacity(sizeHint > 0 ? sizeHint : 4)
+        if sizeHint > 0 {
+            result.reserveCapacity(sizeHint)
+        } else {
+            let remaining = state.reader.endOffset &- state.reader.readOffset
+            result.reserveCapacity(remaining > 512 ? 16 : 4)
+        }
         
         do throws(CodingError.Decoding) {
             while true {
@@ -1213,15 +1218,37 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 // keep the first occurrence after decoding/validating duplicate values, via single-probe `_modify`.
                 _noopTouch(&result[key, default: value])
 
-                // Fast path for compact `,"` or `}` between dictionary entries; pretty/error outlined.
+                // Fast path for compact `,"`, pretty `,\n  "`, or `}` between dictionary entries; fallback outlined.
                 let sepPos = state.reader.readOffset
                 let end = state.reader.endOffset
                 if _fastPath(sepPos < end) {
                     let sep = state.reader.bytes._loadByteUnchecked(sepPos)
                     if _fastPath(sep == ._comma && sepPos &+ 1 < end) {
-                        if _fastPath(state.reader.bytes._loadByteUnchecked(sepPos &+ 1) == ._quote) {
+                        let b1 = state.reader.bytes._loadByteUnchecked(sepPos &+ 1)
+                        if _fastPath(b1 == ._quote) {
                             state.reader.readOffset = sepPos &+ 2
                             continue
+                        }
+                        if b1 == ._newline {
+                            var p = sepPos &+ 2
+                            #if _endian(little)
+                            let eightSpaces: UInt64 = 0x2020_2020_2020_2020
+                            while (end &- p) >= 8 {
+                                let w = state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: p, as: UInt64.self) ^ eightSpaces
+                                if w != 0 {
+                                    p &+= w.trailingZeroBitCount &>> 3
+                                    break
+                                }
+                                p &+= 8
+                            }
+                            #endif
+                            while p < end && state.reader.bytes._loadByteUnchecked(p) == ._space {
+                                p &+= 1
+                            }
+                            if _fastPath(p < end && state.reader.bytes._loadByteUnchecked(p) == ._quote) {
+                                state.reader.readOffset = p &+ 1
+                                continue
+                            }
                         }
                     } else if sep == ._closebrace {
                         state.reader.readOffset = sepPos &+ 1

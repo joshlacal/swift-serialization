@@ -67,7 +67,6 @@ let package = Package(
             name: "NewCodable",
             dependencies: [
                 "NewCodableMacros",
-                .product(name: "OrderedCollections", package: "swift-collections"),
                 .product(name: "BasicContainers", package: "swift-collections"),
             ],
             path: "Sources/Serialization",

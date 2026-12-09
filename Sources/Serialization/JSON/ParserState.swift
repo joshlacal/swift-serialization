@@ -1955,6 +1955,35 @@ extension JSONParserDecoder {
 
             // MARK: - String Parsing
 
+            /// 256-entry branchless single-byte JSON escape LUT in read-only __TEXT,__const
+            /// (non-zero = unescaped ASCII byte for `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`; `0` = `\u` or invalid).
+            @usableFromInline
+            internal static let _escapeSingleByteLUT: InlineArray<256, UInt8> = [
+                // 0x00..0x1F (32)
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                // 0x20..0x2F: '"' (0x22), '/' (0x2F)
+                0, 0, 0x22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x2F,
+                // 0x30..0x4F (32)
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                // 0x50..0x5F: '\\' (0x5C)
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x5C, 0, 0, 0,
+                // 0x60..0x6F: 'b'(0x62)->0x08, 'f'(0x66)->0x0C, 'n'(0x6E)->0x0A
+                0, 0, 0x08, 0, 0, 0, 0x0C, 0, 0, 0, 0, 0, 0, 0, 0x0A, 0,
+                // 0x70..0x7F: 'r'(0x72)->0x0D, 't'(0x74)->0x09
+                0, 0, 0x0D, 0, 0x09, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                // 0x80..0xFF (128)
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ]
+
             /// 256-entry branchless hex decode LUT in read-only __TEXT,__const (`0...15` valid, `0xFF` invalid).
             @usableFromInline
             internal static let _hexDecodeLUT: InlineArray<256, UInt8> = [
@@ -2068,8 +2097,7 @@ extension JSONParserDecoder {
                 }
 
                 @inline(__always)
-                mutating func appendUnicodeScalar(_ scalar: Unicode.Scalar) {
-                    let v = scalar.value
+                mutating func appendUnicodeScalarValue(_ v: UInt32) {
                     if _fastPath(!usingHeap && stackCount &+ 4 <= stackCapacity) {
                         let dst = stackBase + stackCount
                         if v < 0x80 {
@@ -2117,24 +2145,17 @@ extension JSONParserDecoder {
                 }
 
                 @inline(__always)
-                mutating func append(copying span: RawSpan) {
-                    let n = span.byteCount
+                mutating func append(copying src: UnsafePointer<UInt8>, count n: Int) {
                     guard n > 0 else { return }
                     if _fastPath(!usingHeap) {
                         if _fastPath(stackCount &+ n <= stackCapacity) {
-                            span.withUnsafeBytes { src in
-                                if let base = src.baseAddress {
-                                    memcpy(stackBase + stackCount, base, n)
-                                }
-                            }
+                            memcpy(stackBase + stackCount, src, n)
                             stackCount &+= n
                             return
                         }
                         _spillToHeap(additionalBytes: n)
                     }
-                    span.withUnsafeBytes { src in
-                        heap.append(copying: src)
-                    }
+                    heap.append(copying: UnsafeRawBufferPointer(start: src, count: n))
                 }
 
                 @inline(__always)
@@ -2145,74 +2166,6 @@ extension JSONParserDecoder {
                     } else {
                         return String(copying: UTF8Span(unchecked: heap.span, isKnownASCII: isKnownASCII))
                     }
-                }
-            }
-
-            @_lifetime(self: copy self)
-            internal mutating func _parseUnicodeSequence(
-                into output: inout _EscapedStringBuffer,
-                allASCII: inout Bool,
-                allowNulls: Bool = true
-            ) throws(JSONError) {
-                let startIndex = readOffset
-                let bitPattern = try _parseUnicodeHexSequence(allowNulls: allowNulls)
-
-                if UTF16.isLeadSurrogate(bitPattern) {
-                    let trailingSurrogateStartIndex = readOffset
-                    let leadingSurrogateBitPattern = bitPattern
-                    guard read() == ._backslash, read() == UInt8(ascii: "u") else {
-                        throw .expectedLowSurrogateUTF8SequenceAfterHighSurrogate(location: .countingLinesAndColumns(upTo: trailingSurrogateStartIndex, in: bytes))
-                    }
-
-                    let trailingSurrogateBitPattern = try _parseUnicodeHexSequence(allowNulls: true)
-                    guard UTF16.isTrailSurrogate(trailingSurrogateBitPattern) else {
-                        throw .expectedLowSurrogateUTF8SequenceAfterHighSurrogate(location: .countingLinesAndColumns(upTo: trailingSurrogateStartIndex, in: bytes))
-                    }
-
-                    let encodedScalar = UTF16.EncodedScalar([leadingSurrogateBitPattern, trailingSurrogateBitPattern])
-                    let unicode = UTF16.decode(encodedScalar)
-                    allASCII = false
-                    output.appendUnicodeScalar(unicode)
-                } else {
-                    guard let unicode = Unicode.Scalar(bitPattern) else {
-                        throw .couldNotCreateUnicodeScalarFromUInt32(location: .countingLinesAndColumns(upTo: startIndex, in: bytes), unicodeScalarValue: UInt32(bitPattern))
-                    }
-                    if bitPattern >= 0x80 {
-                        allASCII = false
-                    }
-                    output.appendUnicodeScalar(unicode)
-                }
-            }
-
-            @_lifetime(self: copy self)
-            internal mutating func _parseEscapeSequence(
-                into output: inout _EscapedStringBuffer,
-                allASCII: inout Bool
-            ) throws(JSONError) {
-                guard let next = read() else {
-                    throw .unexpectedEndOfFile
-                }
-                switch next {
-                case UInt8(ascii: "\""):
-                    output.append(.init(ascii: "\""))
-                case UInt8(ascii: "\\"):
-                    output.append(.init(ascii: "\\"))
-                case UInt8(ascii: "/"):
-                    output.append(.init(ascii: "/"))
-                case UInt8(ascii: "b"):
-                    output.append(0x08) // \b
-                case UInt8(ascii: "f"):
-                    output.append(0x0C) // \f
-                case UInt8(ascii: "n"):
-                    output.append(0x0A) // \n
-                case UInt8(ascii: "r"):
-                    output.append(0x0D) // \r
-                case UInt8(ascii: "t"):
-                    output.append(0x09) // \t
-                case UInt8(ascii: "u"):
-                    try _parseUnicodeSequence(into: &output, allASCII: &allASCII)
-                default:
-                    throw .unexpectedEscapedCharacter(ascii: next, location: .countingLinesAndColumns(upTo: readOffset, in: bytes))
                 }
             }
 
@@ -2251,8 +2204,9 @@ extension JSONParserDecoder {
 
             /// Decodes an escaped JSON string into a single `String` using a 512-byte stack fast-path
             /// buffer (0 intermediate heap allocations for <= 512 B strings) that spills once to a
-            /// pre-sized `UniqueArray<UInt8>` for longer strings. Non-ASCII chunks are already validated
-            /// in-pass by `_skipAndValidateNonASCIIString`.
+            /// pre-sized `UniqueArray<UInt8>` for longer strings. Uses direct-pointer speculative
+            /// SIMD16 copy-while-scanning and a branchless 256-byte escape LUT; non-ASCII chunks are
+            /// validated in-pass by `_skipAndValidateNonASCIIString`.
             @usableFromInline
             @inline(never)
             @_lifetime(self: copy self)
@@ -2266,41 +2220,197 @@ extension JSONParserDecoder {
                 }
 
                 let firstEnd = readOffset
+                let end = endOffset
+                let localBytes = bytes
 
                 return try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 512) { tempBuf throws(JSONError) -> String in
+                    try localBytes.withUnsafeBytes { rawBuf throws(JSONError) -> String in
                     var output = _EscapedStringBuffer(stackBase: tempBuf.baseAddress!, stackCapacity: 512)
                     var allASCII = firstChunkIsASCII
 
-                    if firstEnd > startIndex {
-                        output.append(copying: bytes.extracting(unchecked: startIndex..<firstEnd))
+                    let srcBase = rawBuf.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                    let firstLen = firstEnd &- startIndex
+                    if firstLen > 0 {
+                        output.append(copying: srcBase + startIndex, count: firstLen)
                     }
 
-                    moveReaderIndex(forwardBy: 1) // consume first backslash
-                    try _parseEscapeSequence(into: &output, allASCII: &allASCII)
+                    let vSpaces = SIMD16<Int8>(repeating: 0x20)
+                    let vQuotes = SIMD16<Int8>(repeating: 0x22)
+                    let vBackslashes = SIMD16<Int8>(repeating: 0x5C)
 
-                    var chunkStart = self.readOffset
+                    var pos = firstEnd
                     while true {
-                        let (byte, chunkASCII) = try skipUTF8StringTillQuoteOrBackslashOrInvalidCharacterTrackingASCII()
-                        if !chunkASCII {
-                            allASCII = false
+                        // Consume backslash at `pos` and decode escape sequence directly from `srcBase`.
+                        pos &+= 1
+                        guard _fastPath(pos < end) else {
+                            self.readOffset = pos
+                            throw .unexpectedEndOfFile
                         }
-                        switch byte {
-                        case ._quote:
-                            if readOffset > chunkStart {
-                                output.append(copying: bytes.extracting(unchecked: chunkStart..<readOffset))
+                        let esc = srcBase[pos]
+                        pos &+= 1
+                        let mapped = Self._escapeSingleByteLUT[Int(esc)]
+                        if _fastPath(mapped != 0) {
+                            output.append(mapped)
+                        } else if esc == UInt8(ascii: "u") {
+                            let hexStart = pos
+                            guard _fastPath(hexStart &+ 4 <= end) else {
+                                self.readOffset = hexStart
+                                try _throwInvalidOrShortHexSequence(from: hexStart)
                             }
-                            moveReaderIndex(forwardBy: 1) // consume closing quote
-                            return output.makeString(isKnownASCII: allASCII)
-                        case ._backslash:
-                            if readOffset > chunkStart {
-                                output.append(copying: bytes.extracting(unchecked: chunkStart..<readOffset))
+                            let h0 = Self._hexDecodeLUT[Int(srcBase[hexStart])]
+                            let h1 = Self._hexDecodeLUT[Int(srcBase[hexStart &+ 1])]
+                            let h2 = Self._hexDecodeLUT[Int(srcBase[hexStart &+ 2])]
+                            let h3 = Self._hexDecodeLUT[Int(srcBase[hexStart &+ 3])]
+                            if _slowPath(((h0 | h1 | h2 | h3) & 0xF0) != 0) {
+                                self.readOffset = hexStart
+                                try _throwInvalidOrShortHexSequence(from: hexStart)
                             }
-                            moveReaderIndex(forwardBy: 1) // consume backslash
-                            try _parseEscapeSequence(into: &output, allASCII: &allASCII)
-                            chunkStart = self.readOffset
-                        default:
-                            throw JSONError.unescapedControlCharacterInString(ascii: byte, location: .countingLinesAndColumns(upTo: readOffset, in: bytes))
+                            let u16 = (UInt16(h0) &<< 12) | (UInt16(h1) &<< 8) | (UInt16(h2) &<< 4) | UInt16(h3)
+                            pos = hexStart &+ 4
+                            if _fastPath(u16 < 0xD800 || u16 > 0xDFFF) {
+                                if u16 >= 0x80 { allASCII = false }
+                                output.appendUnicodeScalarValue(UInt32(u16))
+                            } else if _fastPath(u16 <= 0xDBFF) {
+                                let trailStart = pos
+                                guard _fastPath(trailStart &+ 2 <= end && srcBase[trailStart] == ._backslash && srcBase[trailStart &+ 1] == UInt8(ascii: "u")) else {
+                                    self.readOffset = trailStart
+                                    throw .expectedLowSurrogateUTF8SequenceAfterHighSurrogate(location: .countingLinesAndColumns(upTo: trailStart, in: bytes))
+                                }
+                                let tHexStart = trailStart &+ 2
+                                guard _fastPath(tHexStart &+ 4 <= end) else {
+                                    self.readOffset = tHexStart
+                                    try _throwInvalidOrShortHexSequence(from: tHexStart)
+                                }
+                                let t0 = Self._hexDecodeLUT[Int(srcBase[tHexStart])]
+                                let t1 = Self._hexDecodeLUT[Int(srcBase[tHexStart &+ 1])]
+                                let t2 = Self._hexDecodeLUT[Int(srcBase[tHexStart &+ 2])]
+                                let t3 = Self._hexDecodeLUT[Int(srcBase[tHexStart &+ 3])]
+                                if _slowPath(((t0 | t1 | t2 | t3) & 0xF0) != 0) {
+                                    self.readOffset = tHexStart
+                                    try _throwInvalidOrShortHexSequence(from: tHexStart)
+                                }
+                                let low = (UInt16(t0) &<< 12) | (UInt16(t1) &<< 8) | (UInt16(t2) &<< 4) | UInt16(t3)
+                                guard _fastPath(low >= 0xDC00 && low <= 0xDFFF) else {
+                                    self.readOffset = trailStart
+                                    throw .expectedLowSurrogateUTF8SequenceAfterHighSurrogate(location: .countingLinesAndColumns(upTo: trailStart, in: bytes))
+                                }
+                                pos = tHexStart &+ 4
+                                let scalarVal: UInt32 = 0x10000 &+ ((UInt32(u16) &- 0xD800) &<< 10) &+ (UInt32(low) &- 0xDC00)
+                                allASCII = false
+                                output.appendUnicodeScalarValue(scalarVal)
+                            } else {
+                                self.readOffset = hexStart
+                                throw .couldNotCreateUnicodeScalarFromUInt32(location: .countingLinesAndColumns(upTo: hexStart, in: bytes), unicodeScalarValue: UInt32(u16))
+                            }
+                        } else {
+                            self.readOffset = pos
+                            throw .unexpectedEscapedCharacter(ascii: esc, location: .countingLinesAndColumns(upTo: pos, in: bytes))
                         }
+
+                        // Scan literal run until next `"`, `\`, control `< 0x20`, or non-ASCII `>= 0x80`.
+                        scanLoop: while true {
+                            // Fast path: stack-resident speculative SIMD16 copy-while-scanning.
+                            // `stackCount <= 496` guarantees the 16B speculative store stays within `capacity == 512`.
+                            if _fastPath(!output.usingHeap && output.stackCount <= 496 && (end &- pos) >= 16) {
+                                let v = UnsafeRawPointer(srcBase + pos).loadUnaligned(as: SIMD16<Int8>.self)
+                                UnsafeMutableRawPointer(output.stackBase + output.stackCount).storeBytes(of: v, as: SIMD16<Int8>.self)
+                                let m = (v .< vSpaces) .| (v .== vQuotes) .| (v .== vBackslashes)
+                                let mask = Self.simd16MaskToNibbleBitmask(m)
+                                if mask == 0 {
+                                    pos &+= 16
+                                    output.stackCount &+= 16
+                                    continue
+                                }
+                                let lane = mask.trailingZeroBitCount &>> 2
+                                pos &+= lane
+                                output.stackCount &+= lane
+                                let stop = srcBase[pos]
+                                if _fastPath(stop == ._backslash) {
+                                    break scanLoop
+                                }
+                                if _fastPath(stop == ._quote) {
+                                    self.readOffset = pos &+ 1
+                                    return output.makeString(isKnownASCII: allASCII)
+                                }
+                                if stop >= 0x80 {
+                                    let nonAsciiStart = pos
+                                    self.readOffset = pos
+                                    let (afterByte, _) = try _skipAndValidateNonASCIIString(from: nonAsciiStart)
+                                    allASCII = false
+                                    let nonAsciiEnd = self.readOffset
+                                    if nonAsciiEnd > nonAsciiStart {
+                                        output.append(copying: srcBase + nonAsciiStart, count: nonAsciiEnd &- nonAsciiStart)
+                                    }
+                                    pos = nonAsciiEnd
+                                    if afterByte == ._backslash {
+                                        break scanLoop
+                                    }
+                                    if afterByte == ._quote {
+                                        self.readOffset = pos &+ 1
+                                        return output.makeString(isKnownASCII: false)
+                                    }
+                                    throw JSONError.unescapedControlCharacterInString(ascii: afterByte, location: .countingLinesAndColumns(upTo: pos, in: bytes))
+                                }
+                                self.readOffset = pos
+                                throw JSONError.unescapedControlCharacterInString(ascii: stop, location: .countingLinesAndColumns(upTo: pos, in: bytes))
+                            }
+
+                            // Tail (< 16 bytes remaining) or heap-spilled (> 496 bytes in stack buffer):
+                            // scan clean ASCII runs (SIMD16 when >= 16B left, then scalar) and bulk-copy once.
+                            let chunkStart = pos
+                            while (end &- pos) >= 16 {
+                                let v = UnsafeRawPointer(srcBase + pos).loadUnaligned(as: SIMD16<Int8>.self)
+                                let m = (v .< vSpaces) .| (v .== vQuotes) .| (v .== vBackslashes)
+                                let mask = Self.simd16MaskToNibbleBitmask(m)
+                                if mask == 0 {
+                                    pos &+= 16
+                                    continue
+                                }
+                                pos &+= mask.trailingZeroBitCount &>> 2
+                                break
+                            }
+                            while pos < end {
+                                let b = srcBase[pos]
+                                if _fastPath(b >= 0x20 && b < 0x80 && b != ._quote && b != ._backslash) {
+                                    pos &+= 1
+                                    continue
+                                }
+                                if pos > chunkStart {
+                                    output.append(copying: srcBase + chunkStart, count: pos &- chunkStart)
+                                }
+                                if b == ._backslash {
+                                    break scanLoop
+                                }
+                                if b == ._quote {
+                                    self.readOffset = pos &+ 1
+                                    return output.makeString(isKnownASCII: allASCII)
+                                }
+                                if b >= 0x80 {
+                                    let nonAsciiStart = pos
+                                    self.readOffset = pos
+                                    let (afterByte, _) = try _skipAndValidateNonASCIIString(from: nonAsciiStart)
+                                    allASCII = false
+                                    let nonAsciiEnd = self.readOffset
+                                    if nonAsciiEnd > nonAsciiStart {
+                                        output.append(copying: srcBase + nonAsciiStart, count: nonAsciiEnd &- nonAsciiStart)
+                                    }
+                                    pos = nonAsciiEnd
+                                    if afterByte == ._backslash {
+                                        break scanLoop
+                                    }
+                                    if afterByte == ._quote {
+                                        self.readOffset = pos &+ 1
+                                        return output.makeString(isKnownASCII: false)
+                                    }
+                                    throw JSONError.unescapedControlCharacterInString(ascii: afterByte, location: .countingLinesAndColumns(upTo: pos, in: bytes))
+                                }
+                                self.readOffset = pos
+                                throw JSONError.unescapedControlCharacterInString(ascii: b, location: .countingLinesAndColumns(upTo: pos, in: bytes))
+                            }
+                            self.readOffset = pos
+                            throw JSONError.unexpectedEndOfFile
+                        }
+                    }
                     }
                 }
             }
