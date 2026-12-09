@@ -41,10 +41,13 @@ public struct GrowableEncodingBytes: ~Copyable {
     
     @usableFromInline
     internal var _count: Int
+
+    @usableFromInline
+    internal var _ownsStorage: Bool
     
 //    @export(implementation)
     deinit {
-        if let pointer = unsafe _pointer {
+        if _ownsStorage, let pointer = unsafe _pointer {
             unsafe Self._deallocate(pointer)
         }
     }
@@ -59,6 +62,7 @@ extension GrowableEncodingBytes {
         unsafe self._pointer = nil
         self._capacity = 0
         self._count = 0
+        self._ownsStorage = true
     }
     
 //    @export(implementation)
@@ -73,6 +77,20 @@ extension GrowableEncodingBytes {
         }
         self._count = 0
         self._capacity = capacity
+        self._ownsStorage = true
+    }
+
+    /// Initializes a stack-backed buffer that avoids heap allocation until growth exceeds `capacity`.
+    /// Callers must ensure the backing memory outlives this `GrowableEncodingBytes` instance and must
+    /// never transfer ownership via `deconstruct()`.
+    @inlinable
+    @inline(__always)
+    internal init(_unsafeStackBuffer base: UnsafeMutableRawPointer, capacity: Int) {
+        assert(capacity > 0)
+        unsafe self._pointer = base
+        self._capacity = capacity
+        self._count = 0
+        self._ownsStorage = false
     }
 }
 
@@ -91,6 +109,7 @@ extension GrowableEncodingBytes {
     public consuming func deconstruct() -> (
         storage: UnsafeMutableRawBufferPointer, count: Int
     ) {
+        assert(_ownsStorage, "deconstruct() requires heap-owned storage")
         let result = unsafe (
             UnsafeMutableRawBufferPointer(start: _pointer, count: capacity),
             count
@@ -112,7 +131,7 @@ extension GrowableEncodingBytes {
     @inlinable
     @inline(__always)
     internal mutating func _releaseIfEmpty() {
-        if _slowPath(self._count == 0 && (unsafe self._pointer != nil)) {
+        if _slowPath(self._count == 0 && self._ownsStorage && (unsafe self._pointer != nil)) {
             self.reallocate(capacity: 0)
         }
     }
@@ -304,6 +323,22 @@ extension GrowableEncodingBytes {
     public mutating func reallocate(capacity newCapacity: Int) {
         // A capacity smaller than `count` is raised to `count` so no initialized bytes are dropped.
         let newCapacity = Swift.max(newCapacity, count)
+        if !_ownsStorage {
+            if newCapacity > 0 {
+                let newPointer = unsafe Self._allocate(size: newCapacity)
+                if count > 0, let oldPointer = unsafe _pointer {
+                    unsafe newPointer.copyMemory(from: oldPointer, byteCount: count)
+                }
+                unsafe _pointer = newPointer
+                _capacity = newCapacity
+                _ownsStorage = true
+            } else {
+                unsafe _pointer = nil
+                _capacity = 0
+                _ownsStorage = true
+            }
+            return
+        }
         guard newCapacity != capacity else { return }
         
         if newCapacity > 0 {

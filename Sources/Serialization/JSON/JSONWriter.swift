@@ -36,6 +36,14 @@ internal struct JSONWriter: ~Copyable, ~Escapable {
         self.pretty = pretty
         self.withoutEscapingSlashes = withoutEscapingSlashes
     }
+
+    @inlinable
+    @_lifetime(immortal)
+    internal init(pretty: Bool, withoutEscapingSlashes: Bool, stackBuffer: UnsafeMutableRawPointer, stackCapacity: Int) {
+        self.data = GrowableEncodingBytes(_unsafeStackBuffer: stackBuffer, capacity: stackCapacity)
+        self.pretty = pretty
+        self.withoutEscapingSlashes = withoutEscapingSlashes
+    }
     
     @inlinable
     @inline(__always)

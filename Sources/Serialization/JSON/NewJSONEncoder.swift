@@ -133,6 +133,23 @@ public struct NewJSONEncoder {
     // dependence on a returned owner is expressible.
     @inlinable
     public func encode<T: ~Copyable>(_ value: borrowing some JSONEncodable & ~Copyable, _ resultSpanClosure: (RawSpan) throws(CodingError.Encoding) -> T) throws(CodingError.Encoding) -> T {
+        if _fastPath(self.options.initialCapacity <= 512) {
+            return try withUnsafeTemporaryAllocation(byteCount: 512, alignment: 16) { rawBuf throws(CodingError.Encoding) in
+                var rootNodeArray: InlineArray = [JSONDirectEncoder.CodingPathNode.root]
+                var nodeSpan = rootNodeArray.mutableSpan
+                return try nodeSpan.withUnsafeMutableBufferPointer { ptr throws(CodingError.Encoding) in
+                    var inner = JSONDirectEncoder(
+                        options: self.options,
+                        topCodingPathNode: ptr.baseAddress!,
+                        stackBuffer: rawBuf.baseAddress.unsafelyUnwrapped,
+                        stackCapacity: 512
+                    )
+                    try value.encode(to: &inner)
+                    let bytes = inner.takeBytes()
+                    return try resultSpanClosure(bytes.span.bytes)
+                }
+            }
+        }
         let bytes: GrowableEncodingBytes = try self.encode(value)
         return try resultSpanClosure(bytes.span.bytes)
     }
@@ -147,6 +164,23 @@ public struct NewJSONEncoder {
     
     @inlinable
     public func encode<T: ~Copyable>(_ value: borrowing some CommonEncodable & ~Copyable, _ resultSpanClosure: (RawSpan) throws(CodingError.Encoding) -> T) throws(CodingError.Encoding) -> T {
+        if _fastPath(self.options.initialCapacity <= 512) {
+            return try withUnsafeTemporaryAllocation(byteCount: 512, alignment: 16) { rawBuf throws(CodingError.Encoding) in
+                var rootNodeArray: InlineArray = [JSONDirectEncoder.CodingPathNode.root]
+                var nodeSpan = rootNodeArray.mutableSpan
+                return try nodeSpan.withUnsafeMutableBufferPointer { ptr throws(CodingError.Encoding) in
+                    var inner = JSONDirectEncoder(
+                        options: self.options,
+                        topCodingPathNode: ptr.baseAddress!,
+                        stackBuffer: rawBuf.baseAddress.unsafelyUnwrapped,
+                        stackCapacity: 512
+                    )
+                    try value.encode(to: &inner)
+                    let bytes = inner.takeBytes()
+                    return try resultSpanClosure(bytes.span.bytes)
+                }
+            }
+        }
         let bytes: GrowableEncodingBytes = try self.encode(value)
         return try resultSpanClosure(bytes.span.bytes)
     }
@@ -330,6 +364,23 @@ public struct JSONDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             pretty: options.pretty,
             withoutEscapingSlashes: options.withoutEscapingSlashes,
             initialCapacity: options.initialCapacity
+        )
+        self.state = State(writer: writer, options: options, depth: 0, topCodingPathNode: topCodingPathNode)
+    }
+
+    @inlinable
+    @_lifetime(immortal)
+    internal init(
+        options: Options,
+        topCodingPathNode: UnsafeMutablePointer<CodingPathNode>,
+        stackBuffer: UnsafeMutableRawPointer,
+        stackCapacity: Int
+    ) {
+        let writer = JSONWriter(
+            pretty: options.pretty,
+            withoutEscapingSlashes: options.withoutEscapingSlashes,
+            stackBuffer: stackBuffer,
+            stackCapacity: stackCapacity
         )
         self.state = State(writer: writer, options: options, depth: 0, topCodingPathNode: topCodingPathNode)
     }
