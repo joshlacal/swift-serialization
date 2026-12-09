@@ -1,0 +1,673 @@
+//===----------------------------------------------------------------------===//
+//
+// This source file is part of the Swift.org open source project
+//
+// Copyright (c) 2026 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+// See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+//
+//===----------------------------------------------------------------------===//
+
+import Testing
+#if canImport(Foundation)
+import Foundation
+#elseif canImport(FoundationEssentials)
+import FoundationEssentials
+#endif
+@testable import NewCodable
+
+// MARK: - Deterministic PRNG
+
+private struct SplitMix64 {
+    var state: UInt64
+    init(seed: UInt64) { self.state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z &>> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z &>> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z &>> 31)
+    }
+}
+
+// MARK: - Helpers & Fixtures
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private func encodeJSON<T: JSONEncodable>(
+    _ value: T,
+    options: NewJSONEncoder.Options = .init()
+) throws(CodingError.Encoding) -> String {
+    let bytes: [UInt8] = try NewJSONEncoder(options: options).encode(value) { raw in
+        raw.withUnsafeBytes { Array($0) }
+    }
+    return String(decoding: bytes, as: UTF8.self)
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private func encodeCommon<T: CommonEncodable>(
+    _ value: T,
+    options: NewJSONEncoder.Options = .init()
+) throws(CodingError.Encoding) -> String {
+    let bytes: [UInt8] = try NewJSONEncoder(options: options).encode(value) { raw in
+        raw.withUnsafeBytes { Array($0) }
+    }
+    return String(decoding: bytes, as: UTF8.self)
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct EmptyZeroByteEmitter: JSONEncodable, CommonEncodable {
+    func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {}
+    func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {}
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONCodable
+private struct FloatArrayFieldStruct: Equatable {
+    let tag: String
+    let doubles: [Double]
+    let floats: [Float]
+    let optDouble: Double?
+    let optFloat: Float?
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@JSONCodable
+private struct PrimitiveCollectionsStruct: Equatable {
+    let d: [Double]
+    let f: [Float]
+    let u64: [UInt64]
+    let optU64: [UInt64]?
+    let i64: [Int64]
+    let i: [Int]
+    let u32: [UInt32]
+    let i32: [Int32]
+    let u8: [UInt8]
+    let s: [String]
+    let dict: [String: String]
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@CommonCodable
+private struct CommonCollectionsStruct: Equatable {
+    let d: [Double]
+    let u64: [UInt64]
+    let i64: [Int64]
+    let s: [String]
+    let dict: [String: String]
+    let flag: Bool
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private enum HybridLang: String, Codable, JSONEncodable, Equatable {
+    case en, ja, fr
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct PureEncodableOnly: Encodable {
+    let label: String
+    let shouldFail: Bool
+    var capturedPath: [String] = []
+
+    enum CodingKeys: String, CodingKey { case label }
+    func encode(to encoder: Encoder) throws {
+        if shouldFail {
+            let keys = encoder.codingPath.map(\.stringValue).joined(separator: ".")
+            throw EncodingError.invalidValue(label, .init(codingPath: encoder.codingPath, debugDescription: "path=\(keys)"))
+        }
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(label, forKey: .label)
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct HybridCommonWrapper: CommonEncodable {
+    let lang: HybridLang
+    let pure: PureEncodableOnly
+
+    enum Field: StaticStringEncodingField {
+        case lang, pure
+        var staticString: StaticString {
+            switch self {
+            case .lang: "lang"
+            case .pure: "pure"
+            }
+        }
+    }
+
+    func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
+        try encoder.encodeStructFields(count: 2) { s throws(CodingError.Encoding) in
+            try s.encode(field: Field.lang, value: lang)
+            try s.encode(field: Field.pure, value: pure)
+        }
+    }
+}
+
+private final class Wave2StackBox<T>: @unchecked Sendable {
+    var value: T?
+}
+
+private func runOnLargeStack<T>(_ body: @escaping @Sendable () -> T) -> T {
+    let box = Wave2StackBox<T>()
+    let done = DispatchSemaphore(value: 0)
+    let thread = Thread {
+        box.value = body()
+        done.signal()
+    }
+    thread.stackSize = 32 << 20
+    thread.start()
+    done.wait()
+    return box.value!
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct DeepArrayWrapper: JSONEncodable {
+    let depth: Int
+    let leafKind: Int // 0=[UInt64], 1=[Double], 2=[String:String], 3=enumCase
+
+    func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
+        if depth == 0 {
+            switch leafKind {
+            case 0:
+                try encoder.encode([UInt64(1), 2, 3])
+            case 1:
+                try encoder.encode([1.5, 2.5])
+            case 2:
+                try encoder.encode(["k": "v"])
+            default:
+                let name = "leaf"
+                try encoder.encodeEnumCase(name.utf8Span)
+            }
+            return
+        }
+        try encoder.encodeArray { arr throws(CodingError.Encoding) in
+            try arr.encode(DeepArrayWrapper(depth: depth - 1, leafKind: leafKind))
+        }
+    }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct ThrowAfterPayload: JSONEncodable, CommonEncodable {
+    let prefixLen: Int
+
+    func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
+        try encoder.encodeArray { arr throws(CodingError.Encoding) in
+            try arr.encode(String(repeating: "a", count: prefixLen))
+            try arr.encode(Double.nan)
+        }
+    }
+
+    func encode(to encoder: inout some CommonEncoder & ~Copyable & ~Escapable) throws(CodingError.Encoding) {
+        try encoder.encodeArray(elementCount: 2) { arr throws(CodingError.Encoding) in
+            try arr.encode(String(repeating: "a", count: prefixLen))
+            try arr.encode(Double.nan)
+        }
+    }
+}
+
+@Suite("Wave 1E Encoder Hill-Climb Optimizations")
+struct Wave2EncoderHillclimbTests {
+
+    // MARK: - 1. Schubfach Double & Float Formatter
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Schubfach Double: exact boundaries + 50,000 seeded random bit patterns roundtrip bit-identically")
+    func schubfachDoubleBitExact() throws {
+        // Explicit formatting expectations
+        #expect(try encodeJSON(0.0 as Double) == "0")
+        #expect(try encodeJSON(-0.0 as Double) == "-0")
+        #expect(try encodeJSON(1.0 as Double) == "1")
+        #expect(try encodeJSON(-42.0 as Double) == "-42")
+        #expect(try encodeJSON(0.0001 as Double) == "0.0001")
+        #expect(try encodeJSON(1e-5 as Double) == "1e-05")
+        #expect(try encodeJSON(1e15 as Double) == "1000000000000000")
+        #expect(try encodeJSON(1e16 as Double) == "1e+16")
+        #expect(try encodeJSON(Double.greatestFiniteMagnitude) == "1.7976931348623157e+308")
+        #expect(try encodeJSON(-Double.greatestFiniteMagnitude) == "-1.7976931348623157e+308")
+        #expect(try encodeJSON(Double.leastNonzeroMagnitude) == "5e-324")
+        #expect(try encodeJSON(-Double.leastNonzeroMagnitude) == "-5e-324")
+
+        var candidates: [UInt64] = [
+            0, 1 << 63, 1, (1 << 63) | 1, 2, 3, 5, 10,
+            0x000F_FFFF_FFFF_FFFF, 0x0010_0000_0000_0000, 0x0010_0000_0000_0001,
+            0x3FF0_0000_0000_0000, 0x3FF0_0000_0000_0001, 0x3FEF_FFFF_FFFF_FFFF,
+            0x7FEF_FFFF_FFFF_FFFF, 0x7FEF_FFFF_FFFF_FFFE,
+            Double(9.999999999999999e-5).bitPattern,
+            Double(9.999999999999998e+15).bitPattern,
+            Double(-65.613616999999977).bitPattern,
+            Double(43.420273).bitPattern,
+            Double(-122.4194155).bitPattern,
+        ]
+        // Powers of 2 and ULP neighbors across all 2047 finite exponents
+        let doubleMants: [UInt64] = [0, 1, (1 << 52) - 1]
+        for exp in UInt64(0)..<0x7FF {
+            let base = exp << 52
+            for mant in doubleMants {
+                candidates.append(base | mant)
+            }
+        }
+        // 50,000 deterministic random finite bit patterns
+        var rng = SplitMix64(seed: 0xC0FFEE_64)
+        for _ in 0..<50_000 {
+            let raw = rng.next()
+            if (raw & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000 {
+                candidates.append(raw)
+            }
+        }
+
+        var buf = [UInt8](repeating: 0, count: 40)
+        for bits in candidates {
+            let value = Double(bitPattern: bits)
+            let len: Int = buf.withUnsafeMutableBytes { raw in
+                JSONFloatFormatter.writeFiniteDouble(value, into: raw.baseAddress.unsafelyUnwrapped)
+            }
+            #expect(len >= 1 && len <= 24)
+            let str = String(decoding: buf.prefix(len), as: UTF8.self)
+            #expect(!str.hasSuffix(".0"), "Unexpected .0 suffix for \(bits): \(str)")
+            #expect(!str.hasSuffix("."), "Unexpected trailing dot for \(bits): \(str)")
+            let parsed = Double(str)
+            #expect(parsed?.bitPattern == bits, "Bit mismatch for \(bits) (\(value)): formatted '\(str)'")
+        }
+
+        // Also roundtrip a batch through NewJSONEncoder + NewJSONDecoder
+        let sample = candidates.prefix(2_000).map { Double(bitPattern: $0) }
+        let json = try encodeJSON(sample)
+        let decoded = try NewJSONDecoder().decode([Double].self, from: Data(json.utf8).bytes)
+        #expect(decoded.count == sample.count)
+        for i in sample.indices {
+            #expect(decoded[i].bitPattern == sample[i].bitPattern)
+        }
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Schubfach Float: exact boundaries + 50,000 seeded random bit patterns roundtrip bit-identically")
+    func schubfachFloatBitExact() throws {
+        #expect(try encodeJSON(0.0 as Float) == "0")
+        #expect(try encodeJSON(-0.0 as Float) == "-0")
+        #expect(try encodeJSON(1.0 as Float) == "1")
+        #expect(try encodeJSON(1e7 as Float) == "10000000")
+        #expect(try encodeJSON(1e8 as Float) == "1e+08")
+        #expect(try encodeJSON(1e-4 as Float) == "0.0001")
+        #expect(try encodeJSON(1e-5 as Float) == "1e-05")
+
+        var candidates: [UInt32] = [
+            0, 1 << 31, 1, (1 << 31) | 1,
+            Float.leastNonzeroMagnitude.bitPattern,
+            Float.leastNormalMagnitude.bitPattern,
+            Float.greatestFiniteMagnitude.bitPattern,
+            (-Float.greatestFiniteMagnitude).bitPattern,
+        ]
+        let floatMants: [UInt32] = [0, 1, (1 << 23) - 1]
+        for exp in UInt32(0)..<0xFF {
+            let base = exp << 23
+            for mant in floatMants {
+                candidates.append(base | mant)
+            }
+        }
+        var rng = SplitMix64(seed: 0xC0FFEE_32)
+        for _ in 0..<50_000 {
+            let raw = UInt32(truncatingIfNeeded: rng.next())
+            if (raw & 0x7F80_0000) != 0x7F80_0000 {
+                candidates.append(raw)
+            }
+        }
+
+        var buf = [UInt8](repeating: 0, count: 40)
+        for bits in candidates {
+            let value = Float(bitPattern: bits)
+            let len: Int = buf.withUnsafeMutableBytes { raw in
+                JSONFloatFormatter.writeFiniteFloat(value, into: raw.baseAddress.unsafelyUnwrapped)
+            }
+            #expect(len >= 1 && len <= 16)
+            let str = String(decoding: buf.prefix(len), as: UTF8.self)
+            #expect(!str.hasSuffix(".0"))
+            #expect(!str.hasSuffix("."))
+            let parsed = Float(str)
+            #expect(parsed?.bitPattern == bits, "Float bit mismatch for \(bits): '\(str)'")
+        }
+
+        let sample = candidates.prefix(2_000).map { Float(bitPattern: $0) }
+        let json = try encodeJSON(sample)
+        let decoded = try NewJSONDecoder().decode([Float].self, from: Data(json.utf8).bytes)
+        #expect(decoded.count == sample.count)
+        for i in sample.indices {
+            #expect(decoded[i].bitPattern == sample[i].bitPattern)
+        }
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Non-conforming floats preserve exact codingPath in arrays & struct fields and escape strategy strings")
+    func nonConformingFloatsAndCodingPath() throws {
+        // 1. Inside [Double] struct field: expects ["doubles", 2]
+        do {
+            let s = FloatArrayFieldStruct(tag: "ok", doubles: [1.5, 2.5, .nan, 4.5], floats: [], optDouble: nil, optFloat: nil)
+            _ = try encodeJSON(s)
+            Issue.record("Expected NaN inside doubles field to throw")
+        } catch {
+            let comps = error.codingPath?.components ?? []
+            #expect(comps.count == 2)
+            if comps.count == 2 {
+                if case .stringKey(let k) = comps[0] { #expect(k == "doubles") } else { Issue.record("Expected key 'doubles'") }
+                if case .index(let idx) = comps[1] { #expect(idx == 2) } else { Issue.record("Expected index 2") }
+            }
+        }
+
+        // 2. Inside [Float] struct field: expects ["floats", 1]
+        do {
+            let s = FloatArrayFieldStruct(tag: "ok", doubles: [], floats: [1.0, -.infinity], optDouble: nil, optFloat: nil)
+            _ = try encodeJSON(s)
+            Issue.record("Expected -infinity inside floats field to throw")
+        } catch {
+            let comps = error.codingPath?.components ?? []
+            #expect(comps.count == 2)
+            if comps.count == 2 {
+                if case .stringKey(let k) = comps[0] { #expect(k == "floats") } else { Issue.record("Expected key 'floats'") }
+                if case .index(let idx) = comps[1] { #expect(idx == 1) } else { Issue.record("Expected index 1") }
+            }
+        }
+
+        // 3. Optional scalar field: expects ["optDouble"] and ["optFloat"]
+        do {
+            let s = FloatArrayFieldStruct(tag: "ok", doubles: [], floats: [], optDouble: .infinity, optFloat: nil)
+            _ = try encodeJSON(s)
+            Issue.record("Expected +infinity on optDouble to throw")
+        } catch {
+            let comps = error.codingPath?.components ?? []
+            #expect(comps.count == 1)
+            if comps.count == 1 {
+                if case .stringKey(let k) = comps[0] { #expect(k == "optDouble") } else { Issue.record("Expected optDouble") }
+            }
+        }
+
+        // 4. convertToString with quotes/slashes/control chars produces valid escaped JSON
+        let opts = NewJSONEncoder.Options(
+            nonConformingFloatEncodingStrategy: .convertToString(
+                positiveInfinity: "+INF\"/\\",
+                negativeInfinity: "-INF\n",
+                nan: "NaN\t\"x\""
+            )
+        )
+        let s = FloatArrayFieldStruct(
+            tag: "nc",
+            doubles: [.infinity, -.infinity, .nan],
+            floats: [.nan, .infinity],
+            optDouble: .nan,
+            optFloat: -.infinity
+        )
+        let json = try encodeJSON(s, options: opts)
+        let decOpts = NewJSONDecoder.Options(
+            nonConformingFloatDecodingStrategy: .convertFromString(
+                positiveInfinity: "+INF\"/\\",
+                negativeInfinity: "-INF\n",
+                nan: "NaN\t\"x\""
+            )
+        )
+        let decoded = try NewJSONDecoder(options: decOpts).decode(FloatArrayFieldStruct.self, from: Data(json.utf8).bytes)
+        #expect(decoded.doubles[0] == .infinity)
+        #expect(decoded.doubles[1] == -.infinity)
+        #expect(decoded.doubles[2].isNaN)
+        #expect(decoded.floats[0].isNaN)
+        #expect(decoded.floats[1] == .infinity)
+        #expect(decoded.optDouble?.isNaN == true)
+        #expect(decoded.optFloat == -.infinity)
+    }
+
+    // MARK: - 2. Divisionless Integer Formatting
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Divisionless 8-digit/4-digit itoa matches String(value) across all boundaries and random 64-bit values")
+    func divisionlessItoaEdgeCases() throws {
+        let u64Cases: [UInt64] = [
+            0, 1, 9, 10, 11, 99, 100, 101, 999, 1_000, 9_999, 10_000,
+            99_999, 100_000, 9_999_999, 10_000_000, 99_999_999, 100_000_000,
+            999_999_999, 1_000_000_000, 9_999_999_999_999_999, 10_000_000_000_000_000,
+            99_999_999_999_999_999, 100_000_000_000_000_000, 1_000_000_000_000_000_000,
+            UInt64.max - 1, UInt64.max,
+        ]
+        for v in u64Cases {
+            #expect(try encodeJSON(v) == String(v))
+        }
+        let i64Cases: [Int64] = [
+            Int64.min, Int64.min + 1, -10_000_000_000_000_000, -100_000_000, -10_000, -100, -10, -1,
+            0, 1, 10, 100, 10_000, 100_000_000, 10_000_000_000_000_000, Int64.max - 1, Int64.max,
+        ]
+        for v in i64Cases {
+            #expect(try encodeJSON(v) == String(v))
+        }
+        for v in [UInt128.zero, 1, UInt128(UInt64.max), UInt128(UInt64.max) + 1, UInt128(10_000_000_000_000_000_000), UInt128.max] {
+            #expect(try encodeJSON(v) == String(v))
+        }
+        for v in [Int128.min, Int128.min + 1, -1, 0, 1, Int128.max] {
+            #expect(try encodeJSON(v) == String(v))
+        }
+        var rng = SplitMix64(seed: 0x170A)
+        for _ in 0..<2_000 {
+            let v = rng.next()
+            #expect(try encodeJSON(v) == String(v))
+            let sv = Int64(bitPattern: v)
+            #expect(try encodeJSON(sv) == String(sv))
+        }
+    }
+
+    // MARK: - 3. Single-Pass SIMD16 String Escaping & Mask Draining
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("SIMD16 single-pass & mask-draining escaping across lengths 0..140, chunked >1024B, slashes, and control chars")
+    func simdStringEscapingBoundaries() throws {
+        let dec = NewJSONDecoder()
+        for withoutSlashes in [false, true] {
+            let opts = NewJSONEncoder.Options(withoutEscapingSlashes: withoutSlashes)
+
+            // Every length 0...140 clean + single escape at start/mid/end
+            for len in 0...140 {
+                let clean = String(repeating: "x", count: len)
+                let encClean = try encodeJSON(clean, options: opts)
+                #expect(encClean == "\"\(clean)\"")
+                #expect(try dec.decode(String.self, from: Data(encClean.utf8).bytes) == clean)
+
+                if len > 0 {
+                    for pos in [0, len / 2, len - 1] {
+                        var bytes = [UInt8](repeating: UInt8(ascii: "a"), count: len)
+                        bytes[pos] = UInt8(ascii: "/")
+                        let sSlash = String(decoding: bytes, as: UTF8.self)
+                        let encSlash = try encodeJSON(sSlash, options: opts)
+                        #expect(encSlash.contains("\\/") == !withoutSlashes)
+                        #expect(try dec.decode(String.self, from: Data(encSlash.utf8).bytes) == sSlash)
+
+                        bytes[pos] = UInt8(ascii: "\"")
+                        let sQuote = String(decoding: bytes, as: UTF8.self)
+                        let encQuote = try encodeJSON(sQuote, options: opts)
+                        #expect(try dec.decode(String.self, from: Data(encQuote.utf8).bytes) == sQuote)
+                    }
+                }
+            }
+
+            // All 32 control chars + dense multi-escapes inside single 16B vectors + >1024B chunk boundary
+            var allControls = ""
+            for b in UInt8(0)...0x1F {
+                allControls.unicodeScalars.append(Unicode.Scalar(b))
+            }
+            allControls += "\"\\/<a href=\"https://catbird.blue/x/y\">hello\u{1F600}</a>"
+            let encCtrl = try encodeJSON(allControls, options: opts)
+            #expect(try dec.decode(String.self, from: Data(encCtrl.utf8).bytes) == allControls)
+
+            // >1024B all-escape stress test (triggers multi-chunk 1024B slow path)
+            for count in [1023, 1024, 1025, 2500] {
+                let dense = String(repeating: "\u{0001}\"/\\\n", count: count / 4 + 1)
+                let encDense = try encodeJSON(dense, options: opts)
+                #expect(try dec.decode(String.self, from: Data(encDense.utf8).bytes) == dense)
+            }
+        }
+    }
+
+    // MARK: - 4. Tight Primitive Collections, Pretty Parity & Depth 512/513
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Tight primitive arrays & [String: String] roundtrip in compact and pretty modes (JSON & Common)")
+    func tightCollectionsCompactAndPretty() throws {
+        let sample = PrimitiveCollectionsStruct(
+            d: [-122.4194155, 0.0, -0.0, 43.420273, 1e20],
+            f: [1.5, -0.25, 0.0],
+            u64: [0, 1, 99, 100, 123456789, UInt64.max],
+            optU64: [42, 999999999],
+            i64: [Int64.min, -42, 0, 42, Int64.max],
+            i: [-1000, 0, 1000],
+            u32: [0, 65535, UInt32.max],
+            i32: [Int32.min, 0, Int32.max],
+            u8: [0, 1, 99, 100, 255],
+            s: ["", "clean", "esc\"/\\\n\t"],
+            dict: ["a": "1", "b/c": "x\"y", "empty": ""]
+        )
+        let emptySample = PrimitiveCollectionsStruct(
+            d: [], f: [], u64: [], optU64: nil, i64: [], i: [], u32: [], i32: [], u8: [], s: [], dict: [:]
+        )
+
+        let dec = NewJSONDecoder()
+        for pretty in [false, true] {
+            let opts = NewJSONEncoder.Options(pretty: pretty)
+            for item in [sample, emptySample] {
+                let json = try encodeJSON(item, options: opts)
+                let roundtripped = try dec.decode(PrimitiveCollectionsStruct.self, from: Data(json.utf8).bytes)
+                #expect(roundtripped == item)
+            }
+            let commonVal = CommonCollectionsStruct(
+                d: [1.25, -3.5],
+                u64: [1, 2, 3],
+                i64: [-1, 0, 1],
+                s: ["hi", "a/b"],
+                dict: ["k": "v"],
+                flag: true
+            )
+            let commonJSON = try encodeCommon(commonVal, options: opts)
+            let decodedCommon = try dec.decode(CommonCollectionsStruct.self, from: Data(commonJSON.utf8).bytes)
+            #expect(decodedCommon == commonVal)
+        }
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Depth 512/513 guard holds for tight primitive arrays, [String: String], and compact encodeEnumCase")
+    func depthGuardOnFastPaths() throws {
+        // Depth 511 outer arrays + 1 leaf container = depth 511 < 512 -> succeeds; 512 throws
+        for leafKind in [0, 1, 2] {
+            let ok: Result<String, CodingError.Encoding> = runOnLargeStack {
+                do throws(CodingError.Encoding) {
+                    return .success(try encodeJSON(DeepArrayWrapper(depth: 511, leafKind: leafKind)))
+                } catch {
+                    return .failure(error)
+                }
+            }
+            switch ok {
+            case .success(let str):
+                #expect(!str.isEmpty)
+            case .failure(let err):
+                Issue.record("Expected depth-511 leafKind=\(leafKind) to succeed, got \(err)")
+            }
+
+            let fail: Result<String, CodingError.Encoding> = runOnLargeStack {
+                do throws(CodingError.Encoding) {
+                    return .success(try encodeJSON(DeepArrayWrapper(depth: 512, leafKind: leafKind)))
+                } catch {
+                    return .failure(error)
+                }
+            }
+            if case .success = fail {
+                Issue.record("Expected depth-512 leafKind=\(leafKind) to throw CodingError.Encoding")
+            }
+        }
+        // Enum case nests 2 objects ({"leaf":{}}): depth 510 succeeds, depth 511 throws
+        let okEnum: Result<String, CodingError.Encoding> = runOnLargeStack {
+            do throws(CodingError.Encoding) {
+                return .success(try encodeJSON(DeepArrayWrapper(depth: 510, leafKind: 3)))
+            } catch {
+                return .failure(error)
+            }
+        }
+        switch okEnum {
+        case .success(let str):
+            #expect(str.contains("\"leaf\":{}"))
+        case .failure(let err):
+            Issue.record("Expected depth-510 enum case to succeed, got \(err)")
+        }
+
+        let failEnum: Result<String, CodingError.Encoding> = runOnLargeStack {
+            do throws(CodingError.Encoding) {
+                return .success(try encodeJSON(DeepArrayWrapper(depth: 511, leafKind: 3)))
+            } catch {
+                return .failure(error)
+            }
+        }
+        if case .success = failEnum {
+            Issue.record("Expected depth-511 enum case to throw CodingError.Encoding")
+        }
+    }
+
+    // MARK: - 5. Hybrid CommonEncodable + JSONEncodable + Lazy AdaptorEncoder
+
+    #if !hasFeature(Embedded)
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Hybrid CommonEncodable dispatches JSONEncodable directly and materializes lazy AdaptorEncoder codingPath on error")
+    func hybridAdaptorEncoderAndLazyCodingPath() throws {
+        let ok = HybridCommonWrapper(lang: .ja, pure: PureEncodableOnly(label: "hello", shouldFail: false))
+        let json = try encodeCommon(ok)
+        #expect(json == #"{"lang":"ja","pure":{"label":"hello"}}"#)
+
+        let failing = HybridCommonWrapper(lang: .en, pure: PureEncodableOnly(label: "boom", shouldFail: true))
+        do {
+            _ = try encodeCommon(failing)
+            Issue.record("Expected PureEncodableOnly to throw")
+        } catch {
+            #expect(error.debugDescription.contains("path=pure"))
+        }
+    }
+    #endif
+
+    // MARK: - 6. Stack-First 512B Closure Encode Boundaries & Spill
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Stack-first closure encode handles 0, 1, 511, 512 (stack), 513 (spill), and 4096 bytes + error cleanup")
+    func stackFirstClosureEncodeBoundaries() throws {
+        let dec = NewJSONDecoder()
+
+        // 0 bytes (empty emitter)
+        #expect(try encodeJSON(EmptyZeroByteEmitter()).isEmpty)
+        #expect(try encodeCommon(EmptyZeroByteEmitter()).isEmpty)
+
+        // Exact string payload lengths hitting 1, 511, 512, 513, 1024, 4096 total encoded JSON bytes
+        // Quoted clean ASCII string of length N encodes to N + 2 bytes.
+        for totalBytes in [2, 3, 510, 511, 512, 513, 514, 1024, 4096] {
+            let s = String(repeating: "z", count: totalBytes - 2)
+            for initCap in [0, 64, 512, 1024] {
+                let opts = NewJSONEncoder.Options(initialCapacity: initCap)
+                let encJSON = try encodeJSON(s, options: opts)
+                #expect(encJSON.utf8.count == totalBytes)
+                #expect(try dec.decode(String.self, from: Data(encJSON.utf8).bytes) == s)
+
+                let encCommon = try encodeCommon(s, options: opts)
+                #expect(encCommon.utf8.count == totalBytes)
+                #expect(encCommon == encJSON)
+            }
+        }
+
+        // Error thrown BEFORE spill (<= 512B stack-backed) and AFTER spill (> 512B heap-backed)
+        for prefixLen in [16, 490, 600, 2000] {
+            #expect(throws: CodingError.Encoding.self) {
+                _ = try encodeJSON(ThrowAfterPayload(prefixLen: prefixLen))
+            }
+            #expect(throws: CodingError.Encoding.self) {
+                _ = try encodeCommon(ThrowAfterPayload(prefixLen: prefixLen))
+            }
+        }
+
+        // Error thrown from inside resultSpanClosure (both stack-backed and spilled)
+        for totalBytes in [64, 512, 513, 1500] {
+            let s = String(repeating: "q", count: totalBytes - 2)
+            #expect(throws: CodingError.Encoding.self) {
+                let _: Int = try NewJSONEncoder().encode(s) { raw throws(CodingError.Encoding) in
+                    #expect(raw.byteCount == totalBytes)
+                    throw CodingError.invalidEncodedValue(valueDescription: "closure abort")
+                }
+            }
+        }
+    }
+}
