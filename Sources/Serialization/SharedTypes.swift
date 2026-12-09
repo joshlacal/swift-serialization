@@ -1019,13 +1019,21 @@ extension CodingPath {
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@usableFromInline
+@inline(never)
+@_optimize(size)
+internal func _intDecimalString(_ value: Int) -> String {
+    value.withDecimalDescriptionUTF8Span { String(copying: $0) }
+}
+
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CodingPath.Component: CustomStringConvertible, CustomDebugStringConvertible {
     @_optimize(size)
     public var description: String {
         switch self {
         case .stringKey(let string): string
-        case .integerKey(let integer): integer.description
-        case .index(let integer): "Index \(integer)"
+        case .integerKey(let integer): _intDecimalString(integer)
+        case .index(let integer): "Index " + _intDecimalString(integer)
         }
     }
     
@@ -1040,9 +1048,13 @@ extension CodingPath.Component {
     @_optimize(size)
     internal func pathDescription(asFirst: Bool) -> String {
         switch self {
-        case .stringKey(let string): (asFirst ? "" : ".") + string
-        case .integerKey(let integer): (asFirst ? "" : ".") + integer.description
-        case .index(let index): "[\(index)]"
+        case .stringKey(let string):
+            return asFirst ? string : ("." + string)
+        case .integerKey(let integer):
+            let s = _intDecimalString(integer)
+            return asFirst ? s : ("." + s)
+        case .index(let index):
+            return "[" + _intDecimalString(index) + "]"
         }
     }
 }

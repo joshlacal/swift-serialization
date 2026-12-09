@@ -667,7 +667,7 @@ extension RawRepresentable where Self: JSONDecodable, RawValue: JSONDecodable {
 @inline(never)
 @_optimize(size)
 internal func _throwInlineArrayTooManyElements(expected: Int) throws(CodingError.Decoding) -> Never {
-    throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(expected) elements for InlineArray but found more")
+    throw CodingError.dataCorrupted(debugDescription: "Expected exactly " + _intDecimalString(expected) + " elements for InlineArray but found more")
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
@@ -675,7 +675,7 @@ internal func _throwInlineArrayTooManyElements(expected: Int) throws(CodingError
 @inline(never)
 @_optimize(size)
 internal func _throwInlineArrayTooFewElements(expected: Int, actual: Int) throws(CodingError.Decoding) -> Never {
-    throw CodingError.dataCorrupted(debugDescription: "Expected exactly \(expected) elements for InlineArray but found \(actual)")
+    throw CodingError.dataCorrupted(debugDescription: "Expected exactly " + _intDecimalString(expected) + " elements for InlineArray but found " + _intDecimalString(actual))
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)

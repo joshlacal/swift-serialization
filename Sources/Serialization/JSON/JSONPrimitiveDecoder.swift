@@ -764,16 +764,21 @@ extension JSONPrimitiveDecoder: CommonDecoder {
     }
     
     struct JSONPrimitiveStringByteIterator: JSONByteIterator {
-        var iterator: String.UTF8View.Iterator
+        var string: String
+        var offset: Int = 0
         
         @_optimize(size)
         init(string: String) {
-            self.iterator = string.utf8.makeIterator()
+            self.string = string
         }
         
         @_optimize(size)
         mutating func nextByte() -> UInt8? {
-            self.iterator.next()
+            let span = string.utf8Span.span
+            guard offset < span.count else { return nil }
+            let byte = span[unchecked: offset]
+            offset &+= 1
+            return byte
         }
         
         @_optimize(size)
@@ -789,7 +794,7 @@ extension JSONPrimitiveDecoder: CommonDecoder {
                 return nil
             }
             guard case .number(let number) = nextValue else {
-                throw CodingError.typeMismatch(expectedTypeDescription: "\(UInt8.self)", actualValueDescription: nextValue.debugDataTypeDescription)
+                throw CodingError.typeMismatch(expectedTypeDescription: "UInt8", actualValueDescription: nextValue.debugDataTypeDescription)
             }
             do throws(JSONError) {
                 return try number[UInt8.self]

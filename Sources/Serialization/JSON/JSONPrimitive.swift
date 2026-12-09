@@ -195,10 +195,11 @@ public enum JSONPrimitive {
         /// NOTE: Open API question: make this public?
         @_optimize(size)
         var isNegative: Bool {
-            guard let first = self.string.utf8.first else {
+            let span = self.string.utf8Span.span
+            guard !span.isEmpty else {
                 return false
             }
-            return first == ._minus
+            return span[unchecked: 0] == ._minus
         }
     }
 }

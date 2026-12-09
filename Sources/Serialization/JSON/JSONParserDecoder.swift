@@ -3217,16 +3217,21 @@ extension JSONParserDecoder: CommonDecoder {
     }
 
     struct JSONStringByteIterator: JSONByteIterator {
-        var iterator: String.UTF8View.Iterator
+        var string: String
+        var offset: Int = 0
 
         @_optimize(size)
         init(string: String) {
-            self.iterator = string.utf8.makeIterator()
+            self.string = string
         }
 
         @_optimize(size)
         mutating func nextByte() throws(JSONError) -> UInt8? {
-            self.iterator.next()
+            let span = string.utf8Span.span
+            guard offset < span.count else { return nil }
+            let byte = span[unchecked: offset]
+            offset &+= 1
+            return byte
         }
 
         @_optimize(size)
