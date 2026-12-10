@@ -664,9 +664,18 @@ struct CBORTests {
         }
 
         // Raw CBOR bytes extraction & differential parity with CBORPrimitiveDecoder
-        try NewCBORDecoder(options: .dagCBOR).withDecoder(from: cborBytes.span.bytes) { dec throws(CodingError.Decoding) in
-            let raw = try dec.decodeRawCBORBytes()
-            #expect(raw == cborBytes)
+        let extractedRaw = try NewCBORDecoder(options: .dagCBOR).withDecoder(from: cborBytes.span.bytes) { dec throws(CodingError.Decoding) in
+            try dec.decodeRawCBORBytes()
+        }
+        #expect(extractedRaw == cborBytes)
+        let reappended = try NewCBOREncoder(options: .dagCBOR).withEncoder { enc throws(CodingError.Encoding) in
+            try enc._appendUncheckedRawCBOR(extractedRaw.span.bytes)
+        }
+        #expect(reappended.span.withUnsafeBufferPointer { Array($0) } == cborBytes)
+        #expect(throws: CodingError.Encoding.self) {
+            _ = try NewCBOREncoder(options: .dagCBOR).withEncoder { enc throws(CodingError.Encoding) in
+                try enc._appendUncheckedRawCBOR(RawSpan())
+            }
         }
         let tree = try decodeDAG(CBORPrimitive.self, cborBytes)
         var treeDec = CBORPrimitiveDecoder(value: tree, options: .dagCBOR)

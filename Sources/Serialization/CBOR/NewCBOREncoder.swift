@@ -851,6 +851,32 @@ public struct CBORDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         _appendPreformattedCBOR(preframedBytes)
     }
 
+    /// Appends one already-validated CBOR / DAG-CBOR data item verbatim without parsing or re-encoding.
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    public mutating func _appendUncheckedRawCBOR(_ bytes: RawSpan) throws(CodingError.Encoding) {
+        let len = bytes.byteCount
+        guard _fastPath(len > 0) else {
+            throw CodingError.invalidEncodedValue(valueDescription: "empty raw CBOR", at: self.codingPath)
+        }
+        state.data.reserveCapacity(state.data._count &+ len)
+        bytes.withUnsafeBytes { raw in
+            if let src = raw.baseAddress {
+                Self._copySmallBytes(self.state.data._freePointer, from: src, count: len)
+                self.state.data._count &+= len
+            }
+        }
+    }
+
+    /// Appends one already-validated CBOR / DAG-CBOR data item verbatim; see the `RawSpan` overload for the contract.
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    public mutating func _appendUncheckedRawCBOR(_ bytes: Span<UInt8>) throws(CodingError.Encoding) {
+        try self._appendUncheckedRawCBOR(bytes.bytes)
+    }
+
     @inlinable @inline(__always) @_lifetime(self: copy self)
     public mutating func _encodePreformattedCBOR(_ preframedKey: StaticString, value: borrowing String) throws(CodingError.Encoding) {
         _appendPreformattedCBOR(preframedKey)
