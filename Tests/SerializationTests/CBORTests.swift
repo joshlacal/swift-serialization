@@ -264,6 +264,19 @@ struct CBORTests {
         #expect(throws: (any Error).self) { _ = try encodeDAG(Raw(bytes: [1, 2])) }
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test func validatorStackSpillsAndReturnsToSibling() throws {
+        let nested = [UInt8](repeating: 0x81, count: 70) + [0x01]
+        let block = [0x82] + nested + nested
+        var options = NewCBORDecoder.Options.dagCBOR
+        options.maximumRecursionDepth = 71
+        #expect(try NewCBORDecoder.validateDAGCBOR(block.span.bytes, options: options) == block.count)
+        options.maximumRecursionDepth = 70
+        #expect(throws: (any Error).self) {
+            _ = try NewCBORDecoder.validateDAGCBOR(block.span.bytes, options: options)
+        }
+    }
+
     // MARK: - RFC 8949 Appendix A Vectors
 
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
