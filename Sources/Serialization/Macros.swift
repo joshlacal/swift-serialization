@@ -26,6 +26,18 @@ public macro JSONDecodable() = #externalMacro(module: "SIMDSerializationMacros",
 @attached(extension, conformances: JSONEncodable, JSONDecodable, names: named(CodingFields), named(JSONCodingFields), named(encode), named(decode))
 public macro JSONCodable() = #externalMacro(module: "SIMDSerializationMacros", type: "JSONCodableMacro")
 
+/// Experimental macro that synthesizes `CBOREncodable` conformance.
+@attached(extension, conformances: CBOREncodable, names: named(CodingFields), named(CBORCodingFields), named(encode))
+public macro CBOREncodable() = #externalMacro(module: "SIMDSerializationMacros", type: "CBOREncodableMacro")
+
+/// Experimental macro that synthesizes `CBORDecodable` conformance.
+@attached(extension, conformances: CBORDecodable, names: named(CodingFields), named(CBORCodingFields), named(decode))
+public macro CBORDecodable() = #externalMacro(module: "SIMDSerializationMacros", type: "CBORDecodableMacro")
+
+/// Experimental macro that synthesizes both `CBOREncodable` and `CBORDecodable`.
+@attached(extension, conformances: CBOREncodable, CBORDecodable, names: named(CodingFields), named(CBORCodingFields), named(encode), named(decode))
+public macro CBORCodable() = #externalMacro(module: "SIMDSerializationMacros", type: "CBORCodableMacro")
+
 /// Experimental macro that synthesizes `CommonEncodable` conformance.
 @attached(extension, conformances: CommonEncodable, names: named(CodingFields), named(CommonCodingFields), named(encode))
 public macro CommonEncodable() = #externalMacro(module: "SIMDSerializationMacros", type: "CommonEncodableMacro")
@@ -75,6 +87,17 @@ public macro DecodableBy<S: JSONDecodingStrategy>(_ strategy: S) = #externalMacr
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @attached(peer)
 public macro EncodableBy<S: JSONEncodingStrategy>(_ strategy: S) = #externalMacro(module: "SIMDSerializationMacros", type: "EncodableByMacro")
+
+/// CBOR-specific variants of the above.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@attached(peer)
+public macro CodableBy<S: CBORCodingStrategy>(_ strategy: S) = #externalMacro(module: "SIMDSerializationMacros", type: "CodableByMacro")
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@attached(peer)
+public macro DecodableBy<S: CBORDecodingStrategy>(_ strategy: S) = #externalMacro(module: "SIMDSerializationMacros", type: "DecodableByMacro")
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+@attached(peer)
+public macro EncodableBy<S: CBOREncodingStrategy>(_ strategy: S) = #externalMacro(module: "SIMDSerializationMacros", type: "EncodableByMacro")
 
 /// Experimental per-property marker macros accepting a `CodingStrategySyntax`
 /// for combinators whose generic parameters cannot be inferred at the attribute site.

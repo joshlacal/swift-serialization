@@ -91,6 +91,9 @@ protocol CodableExpansion: Equatable {
     /// Whether this expansion targets JSON-specific protocols and encoders/decoders.
     var isJSONFormat: Bool { get }
 
+    /// Whether this expansion targets CBOR/DAG-CBOR-specific protocols and encoders/decoders.
+    var isCBORFormat: Bool { get }
+
     /// The encodable/decodable/combined protocol names.
     var encodableProtocolName: String { get }
     var decodableProtocolName: String { get }
@@ -118,6 +121,9 @@ protocol CodableExpansion: Equatable {
 }
 
 extension CodableExpansion {
+    var isCBORFormat: Bool { false }
+    var usesOptimizedFormat: Bool { isJSONFormat || isCBORFormat }
+
     var ownMacroNames: Set<String> {
         [combinedProtocolName, encodableProtocolName, decodableProtocolName]
     }
@@ -166,6 +172,10 @@ extension CodableExpansion {
             }
             let base = fieldTypeProtocolName(forExpansionType: expansionType)
             return expansionType.requiresCodingFieldLookup ? "\(base), _JSONRawKeyDecodingField" : base
+        }
+        if isCBORFormat {
+            let base = fieldTypeProtocolName(forExpansionType: expansionType)
+            return expansionType.requiresCodingFieldLookup ? "\(base), _RawKeyDecodingField" : base
         }
         return fieldTypeProtocolName(forExpansionType: expansionType)
     }
@@ -503,9 +513,7 @@ private func isJSONSafeKey(_ key: String) -> Bool {
 }
 
 /// Escapes `raw` into a valid Swift double-quoted string literal (`"..."`).
-private func swiftStringLiteral(_ raw: String) -> String {
-    var out = "\""
-    out.reserveCapacity(raw.utf8.count + 2)
+private func appendSwiftEscapedStringContents(_ raw: String, to out: inout String) {
     for scalar in raw.unicodeScalars {
         switch scalar.value {
         case 0x00: out += "\\0"
@@ -521,6 +529,36 @@ private func swiftStringLiteral(_ raw: String) -> String {
             out.unicodeScalars.append(scalar)
         }
     }
+}
+
+private func swiftStringLiteral(_ raw: String) -> String {
+    var out = "\""
+    out.reserveCapacity(raw.utf8.count + 2)
+    appendSwiftEscapedStringContents(raw, to: &out)
+    out += "\""
+    return out
+}
+
+private func cborCanonicalKeyPrecedes(_ lhs: String, _ rhs: String) -> Bool {
+    let lCount = lhs.utf8.count
+    let rCount = rhs.utf8.count
+    if lCount != rCount { return lCount < rCount }
+    return lhs.utf8.lexicographicallyPrecedes(rhs.utf8)
+}
+
+private func cborPreframedKeyLiteral(_ key: String) -> String {
+    let count = key.utf8.count
+    precondition(count < 128, "cborPreframedKeyLiteral supports keys with UTF-8 length < 128")
+    var out = "\""
+    out.reserveCapacity(count + 16)
+    if count < 24 {
+        let hdr = String(UInt8(0x60 + count), radix: 16, uppercase: true)
+        out += "\\u{\(hdr)}"
+    } else {
+        let lenHex = String(UInt8(count), radix: 16, uppercase: true)
+        out += "\\u{78}\\u{\(lenHex)}"
+    }
+    appendSwiftEscapedStringContents(key, to: &out)
     out += "\""
     return out
 }
@@ -1238,8 +1276,8 @@ private func makeSingleFormatCodingFieldsEnum(
         "case .\($0.name): \(swiftStringLiteral($0.key))"
     } + (includesUnknown ? ["case .unknown: fatalError()"] : [])
     let joinedSwitchCases = switchCasesList.joined(separator: "\n")
-    let staticStringAttr = expansion.isJSONFormat ? "@inline(never)\n@_optimize(size)\n" : "@inline(__always)\n"
-    let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+    let staticStringAttr = expansion.usesOptimizedFormat ? "@inline(never)\n@_optimize(size)\n" : "@inline(__always)\n"
+    let commonWithUTF8Span = expansion.usesOptimizedFormat ? "" : """
 
 
     @_optimize(size)
@@ -1247,7 +1285,7 @@ private func makeSingleFormatCodingFieldsEnum(
         try _NewCodableMacroSupport.withUTF8Span(self.staticString, closure)
     }
     """
-    let commonMatches = (!expansion.isJSONFormat && includesKeyLookup) ? """
+    let commonMatches = (!expansion.usesOptimizedFormat && includesKeyLookup) ? """
 
 
     @_optimize(size)
@@ -1268,11 +1306,11 @@ private func makeSingleFormatCodingFieldsEnum(
         let fieldForKeyMethods = generateSingleFormatFieldForKeyMethods(
             entries: entries,
             fieldTypeName: expansion.fieldTypeName,
-            isJSONFormat: expansion.isJSONFormat,
+            isJSONFormat: expansion.usesOptimizedFormat,
             includesUnknown: includesUnknown
         )
         let decodeStateSection: String
-        if expansion.isJSONFormat {
+        if expansion.usesOptimizedFormat {
             decodeStateSection = "\n\n" + makeJSONDecodeStateDecl(
                 for: typeName,
                 properties: properties
@@ -1391,8 +1429,8 @@ private func makeWrapperFieldsStruct(
         prop.key.utf8.allSatisfy { $0 < 0x80 }
             && prop.aliases.allSatisfy { $0.utf8.allSatisfy { $0 < 0x80 } }
     }
-    let wrapperStaticStringAttr = expansion.isJSONFormat ? "@inline(never)\n@_optimize(size)\n" : "@inline(__always)\n"
-    let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+    let wrapperStaticStringAttr = expansion.usesOptimizedFormat ? "@inline(never)\n@_optimize(size)\n" : "@inline(__always)\n"
+    let commonWithUTF8Span = expansion.usesOptimizedFormat ? "" : """
 
 
     @_optimize(size)
@@ -1402,7 +1440,7 @@ private func makeWrapperFieldsStruct(
     """
     let decl: DeclSyntax
     if expansion.type.requiresCodingFieldLookup {
-        if expansion.isJSONFormat {
+        if expansion.usesOptimizedFormat {
             let decodeStateSection = "\n\n" + makeJSONDecodeStateDecl(
                 for: typeName,
                 properties: properties
@@ -1612,6 +1650,64 @@ func makeEncodableExtension(
             }
             """
         }
+    } else if expansion.isCBORFormat {
+        let sortedProperties = properties.sorted { cborCanonicalKeyPrecedes($0.key, $1.key) }
+        let fieldCount = sortedProperties.count
+        if sortedProperties.allSatisfy({ $0.key.utf8.count < 128 }) {
+            var estimatedCapacity = 0
+            var bodyLines: [String] = []
+            bodyLines.reserveCapacity(fieldCount)
+            for prop in sortedProperties {
+                let hdrLen = prop.key.utf8.count < 24 ? 1 : 2
+                estimatedCapacity += hdrLen + prop.key.utf8.count + 8
+                let keyLit = cborPreframedKeyLiteral(prop.key)
+                if let encodingStrat = prop.encodingStrategy {
+                    bodyLines.append("try structEncoder._encodePreformattedCBOR(\(keyLit)) { valueEncoder throws(CodingError.Encoding) in try valueEncoder.encode(self.\(prop.name), using: \(encodingStrat.strategy)) }")
+                } else {
+                    bodyLines.append("try structEncoder._encodePreformattedCBOR(\(keyLit), value: self.\(prop.name))")
+                }
+            }
+            let joinedBody = bodyLines.joined(separator: "\n")
+            extensionDecl = """
+            extension \(typeName): \(raw: expansion.encodableProtocolName) {
+                \(raw: accessLevelPrefix)func encode(to encoder: inout \(raw: expansion.encoderType)) throws(CodingError.Encoding) {
+                    try encoder._withCanonicalMap(count: \(raw: fieldCount), estimatedCapacity: \(raw: estimatedCapacity)) { structEncoder throws(CodingError.Encoding) in
+                        \(raw: joinedBody)
+                    }
+                }
+            }
+            """
+        } else {
+            let fieldType = expansion.fieldTypeName
+            let encodeStatements = sortedProperties.map { prop in
+                if peerInfo.multiFormat {
+                    if let encodingStrat = prop.encodingStrategy {
+                        return """
+                        try structEncoder.encode(field: \(fieldType)(.\(prop.name))) { valueEncoder throws(CodingError.Encoding) in try valueEncoder.encode(self.\(prop.name), using: \(encodingStrat.strategy)) }
+                        """
+                    } else {
+                        return "try structEncoder.encode(field: \(fieldType)(.\(prop.name)), value: self.\(prop.name))"
+                    }
+                } else {
+                    if let encodingStrat = prop.encodingStrategy {
+                        return """
+                        try structEncoder.encode(field: \(fieldType).\(prop.name)) { valueEncoder throws(CodingError.Encoding) in try valueEncoder.encode(self.\(prop.name), using: \(encodingStrat.strategy)) }
+                        """
+                    } else {
+                        return "try structEncoder.encode(field: \(fieldType).\(prop.name), value: self.\(prop.name))"
+                    }
+                }
+            }.joined(separator: "\n")
+            extensionDecl = """
+            extension \(typeName): \(raw: expansion.encodableProtocolName) {
+                \(raw: accessLevelPrefix)func encode(to encoder: inout \(raw: expansion.encoderType)) throws(CodingError.Encoding) {
+                    try encoder.encodeStructFields(count: \(raw: fieldCount)) { structEncoder throws(CodingError.Encoding) in
+                        \(raw: encodeStatements)
+                    }
+                }
+            }
+            """
+        }
     } else {
         let fieldType = expansion.fieldTypeName
         let encodeStatements: String
@@ -1739,6 +1835,10 @@ private func generateStructGuardAndReturn(
 
 private let fusedSpecPrimitiveTypes: Set<String> = [
     "String", "Int", "Int64", "Int32", "UInt64", "UInt32", "Bool", "Double",
+]
+
+private let cborFusedSpecPrimitiveTypes: Set<String> = [
+    "String", "Int", "Int64", "Int32", "UInt64", "UInt32", "Bool", "Double", "[UInt8]",
 ]
 
 func makeDecodableExtension(
@@ -1918,6 +2018,173 @@ func makeDecodableExtension(
             }
         }
         """
+    } else if expansion.isCBORFormat {
+        let propertyCount = properties.count
+        var indexByPropName: [String: Int] = [:]
+        indexByPropName.reserveCapacity(propertyCount)
+        for (idx, prop) in properties.enumerated() {
+            indexByPropName[prop.name] = idx
+        }
+
+        let pullSwitchCases = properties.enumerated().map { idx, prop -> String in
+            let (seenField, mask) = seenBitInfo(index: idx, propertyCount: propertyCount)
+            let decodeBody: String
+            if prop.decodingStrategy == nil && !prop.isOptional && cborFusedSpecPrimitiveTypes.contains(prop.typeName) {
+                decodeBody = "try _d._decodeField(into: &_s.\(prop.name))"
+            } else if prop.decodingStrategy == nil && prop.isOptional && prop.typeName == "String" {
+                decodeBody = "try _d._decodeOptionalField(into: &_s.\(prop.name))"
+            } else {
+                let valueProducer: String
+                if let strat = prop.decodingStrategy {
+                    valueProducer = "_d.decode(using: \(strat.strategy))"
+                } else if prop.isOptional {
+                    valueProducer = "_d.decode(\(prop.typeName)?.self)"
+                } else {
+                    valueProducer = "_d.decode(\(prop.typeName).self)"
+                }
+                decodeBody = "_s.\(prop.name) = try \(valueProducer)"
+            }
+            return """
+            case .\(prop.name):
+                if (_s.\(seenField) & \(mask)) != 0 {
+                    try _d._skipUnknownValue(&_c)
+                } else {
+                    _s.\(seenField) |= \(mask)
+                    \(decodeBody)
+                }
+            """
+        }.joined(separator: "\n")
+
+        let pullSwitchExpr = peerInfo.multiFormat
+            ? "try _d._readFieldKey(\(expansion.fieldTypeName).self, cursor: &_c).base"
+            : "try _d._readFieldKey(\(expansion.fieldTypeName).self, cursor: &_c)"
+
+        let canonicalProperties = properties.sorted { cborCanonicalKeyPrecedes($0.key, $1.key) }
+        let canSpeculate = properties.count >= 2
+            && properties.count <= 32
+            && properties.allSatisfy { $0.key.utf8.count < 128 && $0.decodingStrategy == nil }
+            && properties.contains { cborFusedSpecPrimitiveTypes.contains($0.typeName) }
+
+        let specBlock: String
+        if canSpeculate {
+            let specLines = canonicalProperties.map { prop -> String in
+                let idx = indexByPropName[prop.name]!
+                let (seenField, mask) = seenBitInfo(index: idx, propertyCount: propertyCount)
+                let keyLit = cborPreframedKeyLiteral(prop.key)
+                if !prop.isOptional && cborFusedSpecPrimitiveTypes.contains(prop.typeName) {
+                    if prop.isRequired {
+                        return """
+                        guard try _d._trySpecField(\(keyLit), into: &_s.\(prop.name), cursor: &_c) else { break _spec }
+                        _s.\(seenField) |= \(mask)
+                        """
+                    } else {
+                        return """
+                        if try _d._trySpecField(\(keyLit), into: &_s.\(prop.name), cursor: &_c) {
+                            _s.\(seenField) |= \(mask)
+                        }
+                        """
+                    }
+                } else if prop.isOptional && prop.typeName == "String" {
+                    return """
+                    if try _d._trySpecOptionalField(\(keyLit), into: &_s.\(prop.name), cursor: &_c) {
+                        _s.\(seenField) |= \(mask)
+                    }
+                    """
+                } else {
+                    let decodeCall = prop.isOptional
+                        ? "_d.decode(\(prop.typeName)?.self)"
+                        : "_d.decode(\(prop.typeName).self)"
+                    if prop.isRequired {
+                        return """
+                        guard _d._tryMatchCanonicalCBORKey(\(keyLit), cursor: &_c) else { break _spec }
+                        _s.\(prop.name) = try \(decodeCall)
+                        _s.\(seenField) |= \(mask)
+                        _c.hasMore = try _d._advanceObjectField(&_c)
+                        """
+                    } else {
+                        return """
+                        if _d._tryMatchCanonicalCBORKey(\(keyLit), cursor: &_c) {
+                            _s.\(prop.name) = try \(decodeCall)
+                            _s.\(seenField) |= \(mask)
+                            _c.hasMore = try _d._advanceObjectField(&_c)
+                        }
+                        """
+                    }
+                }
+            }.joined(separator: "\n")
+            specBlock = """
+            _spec: do {
+                \(specLines)
+            }
+            """
+        } else {
+            specBlock = ""
+        }
+
+        let stateInit = "var _s = \(expansion.fieldTypeName)._DecodeState()"
+        let concreteBodyPrefix = specBlock.isEmpty ? stateInit : "\(stateInit)\n\(specBlock)"
+        let finishReturn = canShareDecodeStateFinish(properties)
+            ? "return try _s._finish()"
+            : generateStructGuardAndReturn(for: typeName, properties: properties, stateVar: "_s")
+
+        let coldSwitchCases = properties.enumerated().map { idx, prop -> String in
+            let (seenField, mask) = seenBitInfo(index: idx, propertyCount: propertyCount)
+            let valueProducer: String
+            if let strat = prop.decodingStrategy {
+                valueProducer = "_valueDecoder.decode(using: \(strat.strategy))"
+            } else if prop.isOptional {
+                valueProducer = "_valueDecoder.decode(\(prop.typeName)?.self)"
+            } else {
+                valueProducer = "_valueDecoder.decode(\(prop.typeName).self)"
+            }
+            return """
+            case .\(prop.name):
+                if (_s.\(seenField) & \(mask)) != 0 { return }
+                _s.\(seenField) |= \(mask)
+                _s.\(prop.name) = try \(valueProducer)
+            """
+        }.joined(separator: "\n")
+        let coldSwitchExpr = peerInfo.multiFormat ? "_field.base" : "_field"
+
+        decl = """
+        extension \(typeName): \(raw: expansion.decodableProtocolName) {
+            @inline(never)
+            \(raw: accessLevelPrefix)static func decode(from decoder: inout CBORParserDecoder) throws(CodingError.Decoding) -> \(typeName) {
+                try decoder._decodeStructFast { _d, _c throws(CodingError.Decoding) in
+                    \(raw: concreteBodyPrefix)
+                    while _c.hasMore {
+                        switch \(raw: pullSwitchExpr) {
+                        \(raw: pullSwitchCases)
+                        case .unknown: try _d._skipUnknownValue(&_c)
+                        }
+                        _c.hasMore = try _d._advanceObjectField(&_c)
+                    }
+                    \(raw: finishReturn)
+                }
+            }
+
+            @_optimize(size)
+            \(raw: accessLevelPrefix)static func decode(from decoder: inout \(raw: expansion.decoderType)) throws(CodingError.Decoding) -> \(typeName) {
+                @_optimize(size)
+                @inline(never)
+                func _decodeValue(
+                    _ _s: inout \(raw: expansion.fieldTypeName)._DecodeState,
+                    _ _field: \(raw: expansion.fieldTypeName),
+                    _ _valueDecoder: inout \(raw: expansion.decoderType)
+                ) throws(CodingError.Decoding) {
+                    switch \(raw: coldSwitchExpr) {
+                    \(raw: coldSwitchCases)
+                    case .unknown: break
+                    }
+                }
+                var _s = \(raw: expansion.fieldTypeName)._DecodeState()
+                try decoder._decodeStructCold(into: &_s, fieldType: \(raw: expansion.fieldTypeName).self) { _s, _field, _d throws(CodingError.Decoding) in
+                    try _decodeValue(&_s, _field, &_d)
+                }
+                \(raw: finishReturn)
+            }
+        }
+        """
     } else {
         let varDeclarations = properties.map {
             "var \($0.name): \($0.typeName)?"
@@ -2027,8 +2294,8 @@ private func makeSingleFormatEnumCodingFields(
         "case .\($0.name): \(swiftStringLiteral($0.key))"
     }
     let joinedSwitchCases = switchCasesList.joined(separator: "\n")
-    let staticStringAttr = expansion.isJSONFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
-    let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+    let staticStringAttr = expansion.usesOptimizedFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
+    let commonWithUTF8Span = expansion.usesOptimizedFormat ? "" : """
 
 
     @_optimize(size)
@@ -2053,7 +2320,7 @@ private func makeSingleFormatEnumCodingFields(
         let fieldForKeyMethods = generateSingleFormatFieldForKeyMethods(
             entries: entries,
             fieldTypeName: expansion.fieldTypeName,
-            isJSONFormat: expansion.isJSONFormat,
+            isJSONFormat: expansion.usesOptimizedFormat,
             includesUnknown: false
         )
 
@@ -2225,8 +2492,8 @@ private func makeEnumWrapperFieldsStruct(
         c.key.utf8.allSatisfy { $0 < 0x80 }
             && c.aliases.allSatisfy { $0.utf8.allSatisfy { $0 < 0x80 } }
     }
-    let wrapperStaticStringAttr = expansion.isJSONFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
-    let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+    let wrapperStaticStringAttr = expansion.usesOptimizedFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
+    let commonWithUTF8Span = expansion.usesOptimizedFormat ? "" : """
 
 
     @_optimize(size)
@@ -2239,7 +2506,7 @@ private func makeEnumWrapperFieldsStruct(
 
     let decl: DeclSyntax
     if expansion.type.requiresCodingFieldLookup {
-        if expansion.isJSONFormat {
+        if expansion.usesOptimizedFormat {
             decl = """
             extension \(typeName) {
             struct \(raw: expansion.fieldTypeName): \(raw: fieldProtocolName) {
@@ -2333,7 +2600,7 @@ private func generatePerCaseFieldEnums(
     let effectiveFieldExpansionType = codingFieldsExpansionOverride ?? expansion.type
     let includesKeyLookup = effectiveFieldExpansionType.requiresCodingFieldLookup
     let includesDecode = effectiveFieldExpansionType != .encodingOnly
-    let staticStringAttr = expansion.isJSONFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
+    let staticStringAttr = expansion.usesOptimizedFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
     let perCaseFieldEnums = casesWithAssociatedValues.map { enumCase -> String in
         let fieldsEnumName = "\(capitalizedCaseName(enumCase.name))Fields"
         let allAssocSafe = enumCase.associatedValues.allSatisfy { isJSONSafeKey($0.encodedName) }
@@ -2366,7 +2633,7 @@ private func generatePerCaseFieldEnums(
                 }
             }.joined(separator: ", ")
 
-            let decodeEachCall = expansion.isJSONFormat ? "decoder._decodeEachFieldCompact" : "decoder.decodeEachField"
+            let decodeEachCall = expansion.usesOptimizedFormat ? "decoder._decodeEachFieldCompact" : "decoder.decodeEachField"
             decodeSection = """
 
 
@@ -2391,7 +2658,7 @@ private func generatePerCaseFieldEnums(
             decodeSection = ""
         }
 
-        let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+        let commonWithUTF8Span = expansion.usesOptimizedFormat ? "" : """
 
 
         @_optimize(size)
@@ -2405,7 +2672,7 @@ private func generatePerCaseFieldEnums(
             let fieldForKeyMethods = generateSingleFormatFieldForKeyMethods(
                 entries: entries,
                 fieldTypeName: fieldsEnumName,
-                isJSONFormat: expansion.isJSONFormat,
+                isJSONFormat: expansion.usesOptimizedFormat,
                 includesUnknown: false
             )
 
@@ -2450,7 +2717,7 @@ private func generatePerCaseFieldWrapperStructs(
     if casesWithAssociatedValues.isEmpty { return "" }
 
     let includesDecode = expansion.type != .encodingOnly
-    let wrapperStaticStringAttr = expansion.isJSONFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
+    let wrapperStaticStringAttr = expansion.usesOptimizedFormat ? "@_optimize(size)\n" : "@inline(__always)\n"
 
     let perCaseFieldWrappers = casesWithAssociatedValues.map { enumCase -> String in
         let fieldsEnumName = "\(capitalizedCaseName(enumCase.name))Fields"
@@ -2481,7 +2748,7 @@ private func generatePerCaseFieldWrapperStructs(
                 }
             }.joined(separator: ", ")
 
-            let decodeEachCall = expansion.isJSONFormat ? "decoder._decodeEachFieldCompact" : "decoder.decodeEachField"
+            let decodeEachCall = expansion.usesOptimizedFormat ? "decoder._decodeEachFieldCompact" : "decoder.decodeEachField"
             decodeSection = """
 
 
@@ -2506,7 +2773,7 @@ private func generatePerCaseFieldWrapperStructs(
             decodeSection = ""
         }
 
-        let commonWithUTF8Span = expansion.isJSONFormat ? "" : """
+        let commonWithUTF8Span = expansion.usesOptimizedFormat ? "" : """
 
 
         @_optimize(size)
@@ -2516,7 +2783,7 @@ private func generatePerCaseFieldWrapperStructs(
         """
 
         if expansion.type.requiresCodingFieldLookup {
-            if expansion.isJSONFormat {
+            if expansion.usesOptimizedFormat {
                 return """
                 struct \(fieldsEnumName): \(protocolName) {
                     var base: CodingFields.\(fieldsEnumName)
