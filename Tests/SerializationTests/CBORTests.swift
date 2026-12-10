@@ -519,6 +519,29 @@ struct CBORTests {
     }
 
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test func dagCBORMixedASCIIAndKelvinSignKeys() throws {
+        let kelvin = "\u{212A}"
+        for asciiKeys in [["K"], (65...81).map { String(UnicodeScalar($0)!) }] {
+            let keys = asciiKeys + [kelvin]
+            var bytes = [UInt8(0xa0 + keys.count)]
+            for key in keys {
+                bytes.append(UInt8(0x60 + key.utf8.count))
+                bytes.append(contentsOf: key.utf8)
+                bytes.append(0x01)
+            }
+            #expect(throws: (any Error).self) { _ = try NewCBORDecoder.validateDAGCBOR(bytes.span.bytes) }
+            #expect(throws: (any Error).self) { _ = try decodeDAG(CBORPrimitive.self, bytes) }
+            #expect(throws: (any Error).self) {
+                _ = try encodeDAG(CBORPrimitive.map(keys.map { (.textString($0), .unsigned(1)) }))
+            }
+        }
+        let distinct = CBORPrimitive.map([(.textString("k"), .unsigned(1)), (.textString(kelvin), .unsigned(2))])
+        let bytes = try encodeDAG(distinct)
+        #expect(try NewCBORDecoder.validateDAGCBOR(bytes.span.bytes) == bytes.count)
+        #expect(try decodeDAG(CBORPrimitive.self, bytes) == distinct)
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test func dagCBORTag42AndTagPolicies() throws {
         // Valid Tag 42 CID (0x00 + 36-byte CIDv1 payload)
         let cidPayload = [UInt8](repeating: 0xAB, count: 36)

@@ -1323,45 +1323,40 @@ public struct CBORDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         base: UnsafePointer<UInt8>,
         codingPath: CodingPath
     ) throws(CodingError.Encoding) {
-        var nonASCII = [(start: Int, len: Int)]()
-        for entry in entries where !entry.isASCII {
-            nonASCII.append((entry.keyPayloadStart, entry.keyPayloadLen))
-        }
-        guard nonASCII.count >= 2 else { return }
-        if nonASCII.count <= 16 {
-            for i in 0..<nonASCII.count {
-                let si = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: nonASCII[i].start), count: nonASCII[i].len), isKnownASCII: false)
-                for j in (i &+ 1)..<nonASCII.count {
-                    let sj = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: nonASCII[j].start), count: nonASCII[j].len), isKnownASCII: false)
-                    if si.isCanonicallyEquivalent(to: sj) {
-                        throw CodingError.invalidEncodedValue(
-                            valueDescription: "canonically equivalent map keys",
-                            at: codingPath,
-                            debugDescription: "DAG-CBOR map contains canonically equivalent Unicode keys"
-                        )
-                    }
+        // Include ASCII peers because some non-ASCII keys normalize to ASCII.
+        #if !hasFeature(Embedded)
+        if entries.count > 16 {
+            var seen = Set<String>(minimumCapacity: entries.count)
+            for entry in entries {
+                let key = String(copying: UTF8Span(
+                    unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: entry.keyPayloadStart), count: entry.keyPayloadLen),
+                    isKnownASCII: entry.isASCII
+                ))
+                if !seen.insert(key).inserted {
+                    throw CodingError.invalidEncodedValue(
+                        valueDescription: key,
+                        at: codingPath,
+                        debugDescription: "DAG-CBOR map contains canonically equivalent Unicode keys"
+                    )
                 }
             }
             return
         }
-#if !hasFeature(Embedded)
-        var seen = Set<String>(minimumCapacity: nonASCII.count)
-        for item in nonASCII {
-            let s = String(copying: UTF8Span(unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: item.start), count: item.len), isKnownASCII: false))
-            if !seen.insert(s).inserted {
-                throw CodingError.invalidEncodedValue(
-                    valueDescription: s,
-                    at: codingPath,
-                    debugDescription: "DAG-CBOR map contains canonically equivalent Unicode keys"
+        #endif
+        for i in entries.indices {
+            let first = entries[i]
+            let lhs = UTF8Span(
+                unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: first.keyPayloadStart), count: first.keyPayloadLen),
+                isKnownASCII: first.isASCII
+            )
+            for j in (i &+ 1)..<entries.count {
+                let second = entries[j]
+                if first.isASCII && second.isASCII { continue }
+                let rhs = UTF8Span(
+                    unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: second.keyPayloadStart), count: second.keyPayloadLen),
+                    isKnownASCII: second.isASCII
                 )
-            }
-        }
-        #else
-        for i in 0..<nonASCII.count {
-            let si = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: nonASCII[i].start), count: nonASCII[i].len), isKnownASCII: false)
-            for j in (i &+ 1)..<nonASCII.count {
-                let sj = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: nonASCII[j].start), count: nonASCII[j].len), isKnownASCII: false)
-                if si.isCanonicallyEquivalent(to: sj) {
+                if lhs.isCanonicallyEquivalent(to: rhs) {
                     throw CodingError.invalidEncodedValue(
                         valueDescription: "canonically equivalent map keys",
                         at: codingPath,
@@ -1370,7 +1365,6 @@ public struct CBORDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
                 }
             }
         }
-        #endif
     }
 
     // MARK: - Enum Case Encoding

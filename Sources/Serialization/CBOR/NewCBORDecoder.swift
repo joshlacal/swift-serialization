@@ -130,7 +130,7 @@ extension NewCBORDecoder {
     }
 
     /// Validates a complete CBOR / DAG-CBOR item in `bytes` with zero heap allocations
-    /// (for ASCII and `<= 16`-non-ASCII-key maps) and returns the number of bytes consumed.
+    /// (for ASCII-only maps and mixed maps with up to 16 keys) and returns the number of bytes consumed.
     @inline(never)
     public static func validateDAGCBOR(
         _ bytes: RawSpan,
@@ -417,7 +417,7 @@ internal enum _CBORWireValidator {
     }
 
     /// Cold NFC/NFD collision check over an already-validated DAG-CBOR map starting at `mapBodyStart`.
-    /// Uses an inline stack buffer for `<= 16` non-ASCII keys (zero heap allocations).
+    /// Uses an inline stack buffer for maps with up to 16 keys.
     @usableFromInline
     @inline(never)
     @_optimize(size)
@@ -447,29 +447,19 @@ internal enum _CBORWireValidator {
             let keyEnd = keyStart &+ keyLen
             offset = keyEnd
 
-            // Check if this key is non-ASCII (ASCII keys can never canonically collide with non-ASCII keys).
-            var hasNonASCII = false
-            var k = keyStart
-            while k < keyEnd {
-                if base[k] >= 0x80 {
-                    hasNonASCII = true
-                    break
-                }
-                k &+= 1
-            }
-            if hasNonASCII {
-                if stackCount < 16 {
-                    stackSlices[stackCount] = (keyStart, keyLen)
-                    stackCount &+= 1
-                } else {
-                    if overflowSlices.isEmpty {
-                        overflowSlices.reserveCapacity(pairCount)
-                        for j in 0..<16 {
-                            overflowSlices.append(stackSlices[j])
-                        }
+            // Unicode canonical equivalence can cross the ASCII boundary (K and K).
+            // The caller already established that this map has a non-ASCII key.
+            if stackCount < 16 {
+                stackSlices[stackCount] = (keyStart, keyLen)
+                stackCount &+= 1
+            } else {
+                if overflowSlices.isEmpty {
+                    overflowSlices.reserveCapacity(pairCount)
+                    for j in 0..<16 {
+                        overflowSlices.append(stackSlices[j])
                     }
-                    overflowSlices.append((keyStart, keyLen))
                 }
+                overflowSlices.append((keyStart, keyLen))
             }
 
             // Skip already-validated value using a throwaway node budget.
