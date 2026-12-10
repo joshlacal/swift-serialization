@@ -1,19 +1,19 @@
 # Swift Serialization (SIMD fork)
 
-`swift-serialization-simd` is a fork of [`swiftlang/swift-serialization`](https://github.com/swiftlang/swift-serialization), based on upstream commit `d8815e97`. It keeps the upstream module name (`NewCodable`) and public API, with a few additions, and adds JSON decoding and encoding performance work, input-safety fixes, and a few behavior changes that are listed under [Fork Notes](#fork-notes). It is not an official Swift project release; for the upstream package, its documentation and its issue tracker, use the link above.
+`swift-serialization-simd` is a fork of [`swiftlang/swift-serialization`](https://github.com/swiftlang/swift-serialization), based on upstream commit `d8815e97`. Its module is named `SIMDSerialization` (upstream names it `NewCodable`). It follows the upstream public API, with a few additions, and adds JSON decoding and encoding performance work, a CBOR and DAG-CBOR encoder and decoder, input-safety fixes, and a few behavior changes that are listed under [Fork Notes](#fork-notes). It is not an official Swift project release; for the upstream package, its documentation and its issue tracker, use the link above.
 
 Swift Serialization is a cross-platform Swift package for decoding and encoding directly to and from Swift values. It's designed as an alternative to `Codable` with an emphasis on Embedded Swift support, enhanced performance, and adoption of modern Swift features like noncopyable types, spans, and typed throws.
 
 
 ## Getting Started
 
-Add this fork as a dependency of your package. It has no version tags yet, so pin a revision or follow `main`:
+Add this fork as a dependency of your package. It is pre-1.0, so a minor release can change the API; require one minor series:
 
 ```swift
 dependencies: [
     .package(
         url: "https://github.com/joshlacal/swift-serialization-simd.git",
-        branch: "main"
+        .upToNextMinor(from: "0.2.0")
     )
 ]
 ```
@@ -24,18 +24,20 @@ Then add the library to the target that needs it:
 .target(
     name: "MyTarget",
     dependencies: [
-        .product(name: "NewCodable", package: "swift-serialization-simd")
+        .product(name: "SIMDSerialization", package: "swift-serialization-simd")
     ]
 )
 ```
 
-A package graph can hold only one package that provides the `NewCodable` module, so don't depend on this fork and on `swiftlang/swift-serialization` at the same time.
+Releases up to `0.1.x` named the module and the product `NewCodable`, as upstream does. From `0.2.0` both are `SIMDSerialization`: when you move to `0.2.0`, change the product name, every `import NewCodable`, and any name qualified with `NewCodable.`.
 
 ### Swift Versions
 
 | Swift Serialization | Minimum Swift |
 | ------------------- | ------------- |
 | `0.0.x`             | 6.4           |
+| `0.1.x`             | 6.4           |
+| `0.2.x`             | 6.4           |
 
 ## Compared to Codable
 
@@ -56,7 +58,7 @@ Swift Serialization is pre-1.0 and requires Swift 6.4, and a deployment target o
 Annotate a type with `@CommonCodable` to derive both serialization and deserialization implementations. `@CommonEncodable` and `@CommonDecodable` derive each direction on its own.
 
 ```swift
-import NewCodable
+import SIMDSerialization
 
 @CommonCodable
 struct Person {
@@ -172,6 +174,7 @@ Swift Serialization targets the following platforms:
 - **Input safety.** Input-reachable traps in the parser, the primitive decoder and the encoder are replaced with thrown errors; recursion depth is bounded on every container path; floating-point fallback parsing no longer depends on the process locale.
 - **Raw JSON.** Raw JSON encoding is split into unchecked and validated APIs.
 - **Duplicate object keys.** Dictionary decoding keeps the first occurrence of a duplicate key; see below.
+- **CBOR and DAG-CBOR (from `0.2.0`).** `NewCBOREncoder`, `NewCBORDecoder` and the `@CBORCodable`, `@CBOREncodable` and `@CBORDecodable` macros read and write CBOR under one of two profiles: general RFC 8949, or strict DAG-CBOR (shortest-form integers and lengths, no indefinite lengths, map keys in canonical order, tag 42 links only, no floats unless enabled, and then finite 64-bit floats only). `NewCBORDecoder.validateDAGCBOR` checks one item without decoding it. Under the DAG-CBOR profile a map with two keys that are canonically equivalent Unicode strings is rejected, which is stricter than the DAG-CBOR specification, and the CID inside a tag 42 link is left for the decoding type to check. These APIs need macOS 26, iOS 26, tvOS 26, watchOS 26 or visionOS 26.
 
 ### Duplicate Object Keys
 
@@ -195,7 +198,7 @@ swift package benchmark
 The API documentation is built with DocC and published for the upstream package on the [Swift Package Index](https://swiftpackageindex.com/swiftlang/swift-serialization). To preview this fork's documentation locally:
 
 ```sh
-swift package --disable-sandbox preview-documentation --target NewCodable
+swift package --disable-sandbox preview-documentation --target SIMDSerialization
 ```
 
 ## Contributing to Swift Serialization
