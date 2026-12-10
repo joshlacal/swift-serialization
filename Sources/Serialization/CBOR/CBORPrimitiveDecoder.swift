@@ -1006,9 +1006,3 @@ public struct CBORPrimitiveDecoder: CBORDecoderProtocol {
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CBORPrimitiveDecoder.FieldDecoder: CommonFieldDecoder {}
-
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-extension CBORPrimitiveDecoder.ArrayDecoder: CommonArrayDecoder {}
-
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-extension CBORPrimitiveDecoder.StructDecoder: CommonStructDecoder, CommonDictionaryDecoder {}

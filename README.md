@@ -7,13 +7,13 @@ Swift Serialization is a cross-platform Swift package for decoding and encoding 
 
 ## Getting Started
 
-Add this fork as a dependency of your package. It is pre-1.0, so a minor release can change the API; require one minor series:
+Add this fork as a dependency of your package. It is pre-1.0, so a minor release can change the API; require one minor series: Use `0.2.1` or later: `0.2.0` does not compile on Linux.
 
 ```swift
 dependencies: [
     .package(
         url: "https://github.com/joshlacal/swift-serialization-simd.git",
-        .upToNextMinor(from: "0.2.0")
+        .upToNextMinor(from: "0.2.1")
     )
 ]
 ```

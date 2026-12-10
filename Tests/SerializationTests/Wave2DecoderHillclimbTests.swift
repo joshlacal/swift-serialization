@@ -402,7 +402,7 @@ private struct Wave3InlineByte65 { let buf: InlineArray<65, UInt8> }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @JSONDecodable
-private struct Wave3NonConformingFloats: JSONDecodable {
+private struct Wave3NonConformingFloats {
     let d: Double
     let f: Float
 }
