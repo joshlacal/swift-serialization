@@ -521,7 +521,9 @@ internal enum _CBORWireValidator {
 
     /// Keep the active traversal frames in one stack value so pushing does not box captured locals.
     private struct _SkipStack: ~Copyable {
-        private var frames = InlineArray<65, _SkipFrame>(repeating: _SkipFrame(kind: 0))
+        let frames: UnsafeMutableBufferPointer<_SkipFrame>
+
+        init(frames: UnsafeMutableBufferPointer<_SkipFrame>) { self.frames = frames }
         private var overflow: [_SkipFrame] = []
         private(set) var count = 0
 
@@ -560,7 +562,7 @@ internal enum _CBORWireValidator {
     }
 
     /// Non-recursive iterative CBOR validator and skipper.
-    /// Uses `InlineArray<65, _SkipFrame>` (0 heap allocations for depth <= 64).
+    /// Keeps the first 65 traversal frames in temporary stack storage.
     @usableFromInline
     @inline(never)
     internal static func validateAndSkipItem(
@@ -572,12 +574,39 @@ internal enum _CBORWireValidator {
         options: NewCBORDecoder.Options,
         allowSkippedFiniteFloat64: Bool
     ) throws(CBORError) -> Int {
+        var storage = InlineArray<65, _SkipFrame>(repeating: _SkipFrame(kind: 0))
+        var span = storage.mutableSpan
+        return try span.withUnsafeMutableBufferPointer { frames throws(CBORError) in
+            var stack = _SkipStack(frames: frames)
+            return try scanItem(
+                base: base,
+                start: start,
+                end: end,
+                initialDepth: initialDepth,
+                nodesRemaining: &nodesRemaining,
+                options: options,
+                allowSkippedFiniteFloat64: allowSkippedFiniteFloat64,
+                stack: &stack
+            )
+        }
+    }
+
+    @inline(never)
+    private static func scanItem(
+        base: UnsafePointer<UInt8>,
+        start: Int,
+        end: Int,
+        initialDepth: Int,
+        nodesRemaining: inout Int,
+        options: NewCBORDecoder.Options,
+        allowSkippedFiniteFloat64: Bool,
+        stack: inout _SkipStack
+    ) throws(CBORError) -> Int {
         let isDAG = (options.profile == .dagCBOR)
         let maxDepth = options.maximumRecursionDepth
         let maxElems = options.maximumContainerElements
 
         var offset = start
-        var stack = _SkipStack()
 
         // Loop until the stack is empty and we have consumed the top-level item.
         var readingTop = true
