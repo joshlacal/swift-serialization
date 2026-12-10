@@ -242,6 +242,28 @@ struct CBORTests {
         try NewCBORDecoder(options: options).decode(type, from: bytes.span.bytes)
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test func checkedRawItemsUseDestinationOptionsAndRemainingDepth() throws {
+        struct Raw: CBOREncodable {
+            let bytes: [UInt8]
+
+            func encode(to encoder: inout CBORDirectEncoder) throws(CodingError.Encoding) {
+                try encoder.encodeRawCBOR(bytes.span.bytes)
+            }
+        }
+
+        let highInteger = Raw(bytes: hexBytes("1bffffffffffffffff"))
+        #expect(try encodeDAG(highInteger) == highInteger.bytes)
+        #expect(throws: (any Error).self) { _ = try encodeDAG(highInteger, options: .dagCBORRepositoryBlock) }
+
+        var oneLevel = NewCBOREncoder.Options.dagCBOR
+        oneLevel.maximumRecursionDepth = 1
+        let nested = Raw(bytes: hexBytes("8101"))
+        #expect(try encodeDAG(nested, options: oneLevel) == nested.bytes)
+        #expect(throws: (any Error).self) { _ = try encodeDAG([nested], options: oneLevel) }
+        #expect(throws: (any Error).self) { _ = try encodeDAG(Raw(bytes: [1, 2])) }
+    }
+
     // MARK: - RFC 8949 Appendix A Vectors
 
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)

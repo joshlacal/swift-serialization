@@ -851,6 +851,34 @@ public struct CBORDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         _appendPreformattedCBOR(preframedBytes)
     }
 
+    /// Validates a complete wire item against the destination encoder's policy and nesting budget,
+    /// then appends it verbatim. Use this when forwarding bytes from another decoder or profile.
+    @inlinable
+    @_lifetime(self: copy self)
+    public mutating func encodeRawCBOR(_ bytes: RawSpan) throws(CodingError.Encoding) {
+        let options = state.options
+        let validation = NewCBORDecoder.Options(
+            profile: options.profile,
+            disallowFloats: options.disallowFloats,
+            tagPolicy: options.tagPolicy,
+            requireSigned64BitIntegers: options.requireSigned64BitIntegers,
+            safe53BitIntegersOnly: options.safe53BitIntegersOnly,
+            maximumRecursionDepth: max(0, options.maximumRecursionDepth) - state.depth,
+            maximumNodeCount: .max,
+            maximumContainerElements: .max
+        )
+        do {
+            _ = try NewCBORDecoder.validateDAGCBOR(bytes, options: validation)
+        } catch {
+            throw CodingError.invalidEncodedValue(
+                valueDescription: "raw CBOR",
+                at: codingPath,
+                debugDescription: error.debugDescription
+            )
+        }
+        try _appendUncheckedRawCBOR(bytes)
+    }
+
     /// Appends one already-validated CBOR / DAG-CBOR data item verbatim without parsing or re-encoding.
     @inlinable
     @inline(__always)

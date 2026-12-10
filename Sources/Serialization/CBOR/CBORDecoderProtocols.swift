@@ -376,11 +376,16 @@ public protocol CBORDecoderProtocol: CommonDecoder & ~Escapable where
     mutating func decode<T: Decodable>(_ t: T.Type) throws(CodingError.Decoding) -> T
 #endif
 
+    /// Whether `withRawCBORBytes` delivers one canonical DAG-CBOR item with no floats and only CID tags.
+    var rawCBORBytesAreCanonicalDAGCBOR: Bool { get }
+
     var codingPath: CodingPath { get }
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 extension CBORDecoderProtocol where Self: ~Escapable {
+    public var rawCBORBytesAreCanonicalDAGCBOR: Bool { false }
+
     @_lifetime(self: copy self)
     @inline(__always)
     @_alwaysEmitIntoClient

@@ -106,6 +106,13 @@ public struct CBORParserDecoder: CBORDecoderProtocol, ~Escapable {
     }
 
     @inlinable
+    public var rawCBORBytesAreCanonicalDAGCBOR: Bool {
+        let options = state.options[]
+        return options.profile == .dagCBOR && options.tagPolicy == .dagCBORLinkOnly
+            && options.disallowFloats && !options.allowFiniteFloat64InSkippedFields
+    }
+
+    @inlinable
     public var codingPath: CodingPath {
         state.currentTopCodingPathNode.pointee.path(in: state.reader.bytes)
     }
