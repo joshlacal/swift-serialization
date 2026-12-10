@@ -19,7 +19,7 @@ import Foundation
 #elseif canImport(FoundationEssentials)
 import FoundationEssentials
 #endif
-import NewCodable
+import SIMDSerialization
 
 // Regression coverage for JSONParserDecoder.JSONParserStringByteIterator.finish():
 // when a bytes visitor stops early on a base64 string, finish() skips to the closing
@@ -75,7 +75,7 @@ struct StringBytesFinishTests {
     /// fails the test after `seconds` instead of hanging the whole run.
     /// Returns "ok:<bytes>", "decodingError", "otherError", or nil on timeout.
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-    private func decodeWithDeadline<T: JSONDecodable>(
+    private func decodeWithDeadline<T: JSONDecodable & SendableMetatype>(
         _: T.Type, _ json: String, seconds: Int = 10, describe: @escaping @Sendable (T) -> String
     ) -> String? {
         let box = OutcomeBox()

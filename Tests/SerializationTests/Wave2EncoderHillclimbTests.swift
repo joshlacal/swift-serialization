@@ -16,7 +16,7 @@ import Foundation
 #elseif canImport(FoundationEssentials)
 import FoundationEssentials
 #endif
-@testable import NewCodable
+@testable import SIMDSerialization
 
 // MARK: - Deterministic PRNG
 

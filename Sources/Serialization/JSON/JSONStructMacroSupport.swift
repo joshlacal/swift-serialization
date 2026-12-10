@@ -76,24 +76,6 @@ public extension JSONOptimizedEncodingField where Self: ~Escapable {
     }
 }
 
-/// Internal protocol conformed to by macro-generated JSON field enums/wrappers so
-/// `JSONParserDecoder._readFieldKey` can match unescaped UTF-8 key bytes directly from the input
-/// buffer without constructing a `UTF8Span` or `ParsedString` per field.
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-public protocol _JSONRawKeyDecodingField: DecodingField {
-    static func _fieldRawBytes(_ base: UnsafePointer<UInt8>, count: Int) throws(CodingError.Decoding) -> Self
-}
-
-@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-public extension _JSONRawKeyDecodingField {
-    @inline(never)
-    @_optimize(size)
-    static func field(for key: UTF8Span) throws(CodingError.Decoding) -> Self {
-        let cmp = DecodingFieldUTF8SpanRawByteEquivalanceComparator(key)
-        let buf = cmp.buffer
-        return try _fieldRawBytes(buf.baseAddress ?? _NewCodableMacroSupport._emptyPtr, count: buf.count)
-    }
-}
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 public extension JSONDictionaryDecoder where Self: ~Escapable {
@@ -625,12 +607,12 @@ extension JSONParserDecoder {
         return field
     }
 
-    /// Zero-`UTF8Span` raw-byte field key lookup for `_JSONRawKeyDecodingField` types.
+    /// Zero-`UTF8Span` raw-byte field key lookup for `_RawKeyDecodingField` types.
     /// Avoids per-struct `_readFieldKey` specialization bloat (~450 B/struct) and eliminates
     /// `UTF8Span` + `ParsedString` overhead on the unescaped key fast path.
     @inlinable
     @_lifetime(self: copy self)
-    public mutating func _readFieldKey<F: _JSONRawKeyDecodingField>(_ fieldType: F.Type) throws(CodingError.Decoding) -> F {
+    public mutating func _readFieldKey<F: _RawKeyDecodingField>(_ fieldType: F.Type) throws(CodingError.Decoding) -> F {
         let (start, count) = try _scanKeyAndColon()
         if _fastPath(count >= 0) {
             return try state.reader.bytes.withUnsafeBytes { rawBuf throws(CodingError.Decoding) in

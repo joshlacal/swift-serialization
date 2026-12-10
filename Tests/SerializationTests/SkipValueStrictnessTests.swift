@@ -16,7 +16,7 @@ import FoundationEssentials
 #elseif FOUNDATION_FRAMEWORK
 import Foundation
 #endif
-import NewCodable
+import SIMDSerialization
 
 /// Decodes only `"a"`; every other member goes through `ParserState.skipValue()`.
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)

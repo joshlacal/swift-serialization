@@ -11,7 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 
-import NewCodable
+import SIMDSerialization
 
 struct CoordinateFormat : Codable, Equatable {
     struct CoordinateDescription : Codable, Equatable {

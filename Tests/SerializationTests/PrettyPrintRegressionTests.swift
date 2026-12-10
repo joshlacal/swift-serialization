@@ -18,7 +18,7 @@ import Foundation
 #elseif canImport(FoundationEssentials)
 import FoundationEssentials
 #endif
-@testable import NewCodable
+@testable import SIMDSerialization
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 private func encodePrettyString<T: JSONEncodable>(

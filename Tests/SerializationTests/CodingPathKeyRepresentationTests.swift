@@ -16,7 +16,7 @@ import FoundationEssentials
 #elseif FOUNDATION_FRAMEWORK
 import Foundation
 #endif
-import NewCodable
+import SIMDSerialization
 
 struct CodingPathKeyRepresentationTests {
     static let combinedEscapedKey = "slash/\u{08}\u{0C}\n\r\t"

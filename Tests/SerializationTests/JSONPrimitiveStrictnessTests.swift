@@ -16,7 +16,7 @@ import FoundationEssentials
 #elseif FOUNDATION_FRAMEWORK
 import Foundation
 #endif
-import NewCodable
+import SIMDSerialization
 
 /// Visitor that eagerly walks every value through `decodeAny`, never asking for
 /// arbitrary-precision numbers (the opposite of `JSONPrimitive`'s internal visitor).

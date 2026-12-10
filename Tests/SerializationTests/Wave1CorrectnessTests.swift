@@ -21,7 +21,7 @@ import FoundationEssentials
 #elseif FOUNDATION_FRAMEWORK
 import Foundation
 #endif
-import NewCodable
+import SIMDSerialization
 
 // MARK: - Helpers
 

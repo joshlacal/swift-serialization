@@ -1790,6 +1790,81 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
 
     @usableFromInline
     @_lifetime(self: copy self)
+    internal mutating func _decodeUInt32Array(sizeHint: Int) throws(CodingError.Decoding) -> [UInt32] {
+        try _decodeTrivialArray(UInt32.self, sizeHint: sizeHint) { state, firstByte throws(CodingError.Decoding) in
+            let start = state.reader.readOffset
+            let v = try state._decodeUInt64(firstByte: firstByte)
+            if _fastPath(v <= UInt64(UInt32.max)) {
+                return UInt32(truncatingIfNeeded: v)
+            }
+            try state._throwNumberNotRepresentable(from: start, to: state.reader.readOffset)
+        }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _decodeUIntArray(sizeHint: Int) throws(CodingError.Decoding) -> [UInt] {
+        try _decodeTrivialArray(UInt.self, sizeHint: sizeHint) { state, firstByte throws(CodingError.Decoding) in
+            #if _pointerBitWidth(_64)
+            return UInt(truncatingIfNeeded: try state._decodeUInt64(firstByte: firstByte))
+            #else
+            return try state._decodeUnsignedNarrow(UInt.self, firstByte: firstByte)
+            #endif
+        }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _decodeInt16Array(sizeHint: Int) throws(CodingError.Decoding) -> [Int16] {
+        try _decodeTrivialArray(Int16.self, sizeHint: sizeHint) { state, firstByte throws(CodingError.Decoding) in
+            let start = state.reader.readOffset
+            let v = try state._decodeInt64(firstByte: firstByte)
+            if _fastPath(v >= Int64(Int16.min) && v <= Int64(Int16.max)) {
+                return Int16(truncatingIfNeeded: v)
+            }
+            try state._throwNumberNotRepresentable(from: start, to: state.reader.readOffset)
+        }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _decodeUInt16Array(sizeHint: Int) throws(CodingError.Decoding) -> [UInt16] {
+        try _decodeTrivialArray(UInt16.self, sizeHint: sizeHint) { state, firstByte throws(CodingError.Decoding) in
+            let start = state.reader.readOffset
+            let v = try state._decodeUInt64(firstByte: firstByte)
+            if _fastPath(v <= UInt64(UInt16.max)) {
+                return UInt16(truncatingIfNeeded: v)
+            }
+            try state._throwNumberNotRepresentable(from: start, to: state.reader.readOffset)
+        }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _decodeInt8Array(sizeHint: Int) throws(CodingError.Decoding) -> [Int8] {
+        try _decodeTrivialArray(Int8.self, sizeHint: sizeHint) { state, firstByte throws(CodingError.Decoding) in
+            let start = state.reader.readOffset
+            let v = try state._decodeInt64(firstByte: firstByte)
+            if _fastPath(v >= Int64(Int8.min) && v <= Int64(Int8.max)) {
+                return Int8(truncatingIfNeeded: v)
+            }
+            try state._throwNumberNotRepresentable(from: start, to: state.reader.readOffset)
+        }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
+    internal mutating func _decodeBoolArray(sizeHint: Int) throws(CodingError.Decoding) -> [Bool] {
+        try _decodeTrivialArray(Bool.self, sizeHint: sizeHint) { state, firstByte throws(CodingError.Decoding) in
+            if _fastPath(firstByte == UInt8(ascii: "t") || firstByte == UInt8(ascii: "f")) {
+                return try state.readBoolDecoding(firstByte: firstByte)
+            }
+            try state._throwDecodingError(expectedTypeDescription: "boolean")
+        }
+    }
+
+    @usableFromInline
+    @_lifetime(self: copy self)
     internal mutating func _decodeStringArray(sizeHint: Int) throws(CodingError.Decoding) -> [String] {
         #if _endian(little)
         let fastStart = state.reader.readOffset
@@ -2455,6 +2530,24 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
         if Element.self == Int32.self {
             return unsafeBitCast(try _decodeInt32Array(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == UInt32.self {
+            return unsafeBitCast(try _decodeUInt32Array(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == UInt.self {
+            return unsafeBitCast(try _decodeUIntArray(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == Int16.self {
+            return unsafeBitCast(try _decodeInt16Array(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == UInt16.self {
+            return unsafeBitCast(try _decodeUInt16Array(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == Int8.self {
+            return unsafeBitCast(try _decodeInt8Array(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == Bool.self {
+            return unsafeBitCast(try _decodeBoolArray(sizeHint: sizeHint), to: [Element].self)
         }
         if Element.self == String.self {
             return unsafeBitCast(try _decodeStringArray(sizeHint: sizeHint), to: [Element].self)
@@ -3139,6 +3232,24 @@ extension JSONParserDecoder: CommonDecoder {
         }
         if Element.self == Int32.self {
             return unsafeBitCast(try _decodeInt32Array(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == UInt32.self {
+            return unsafeBitCast(try _decodeUInt32Array(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == UInt.self {
+            return unsafeBitCast(try _decodeUIntArray(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == Int16.self {
+            return unsafeBitCast(try _decodeInt16Array(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == UInt16.self {
+            return unsafeBitCast(try _decodeUInt16Array(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == Int8.self {
+            return unsafeBitCast(try _decodeInt8Array(sizeHint: sizeHint), to: [Element].self)
+        }
+        if Element.self == Bool.self {
+            return unsafeBitCast(try _decodeBoolArray(sizeHint: sizeHint), to: [Element].self)
         }
         if Element.self == String.self {
             return unsafeBitCast(try _decodeStringArray(sizeHint: sizeHint), to: [Element].self)

@@ -297,7 +297,7 @@ enum CodableTypeDeclaration {
     func makeCodingFieldsExtension(expansion: some CodableExpansion, peers: PeerMacroInfo) -> [ExtensionDeclSyntax] {
         switch self {
         case .structDecl(let typeName, let properties):
-            return Self.applyingAvailability(NewCodableMacros.makeCodingFieldsExtension(for: typeName, from: properties, expansion: expansion, peers: peers))
+            return Self.applyingAvailability(SIMDSerializationMacros.makeCodingFieldsExtension(for: typeName, from: properties, expansion: expansion, peers: peers))
         case .enumDecl(let typeName, let cases):
             return Self.applyingAvailability(makeEnumCodingFieldsExtension(for: typeName, from: cases, expansion: expansion, peers: peers))
         }
@@ -307,7 +307,7 @@ enum CodableTypeDeclaration {
         let ext: ExtensionDeclSyntax?
         switch self {
         case .structDecl(let typeName, let properties):
-            ext = NewCodableMacros.makeEncodableExtension(for: typeName, with: properties, expansion: expansion, peerInfo: peers)
+            ext = SIMDSerializationMacros.makeEncodableExtension(for: typeName, with: properties, expansion: expansion, peerInfo: peers)
         case .enumDecl(let typeName, let cases):
             ext = makeEnumEncodableExtension(for: typeName, with: cases, expansion: expansion, peerInfo: peers)
         }
@@ -317,7 +317,7 @@ enum CodableTypeDeclaration {
     func makeDecodableExtension(expansion: some CodableExpansion, peers: PeerMacroInfo) -> [ExtensionDeclSyntax] {
         switch self {
         case .structDecl(let typeName, let properties):
-            if let ext = NewCodableMacros.makeDecodableExtension(for: typeName, with: properties, expansion: expansion, peerInfo: peers) {
+            if let ext = SIMDSerializationMacros.makeDecodableExtension(for: typeName, with: properties, expansion: expansion, peerInfo: peers) {
                 return Self.applyingAvailability([ext])
             }
             return []
@@ -1155,6 +1155,17 @@ private func canShareDecodeStateFinish(_ properties: [DetailedStoredProperty]) -
     properties.allSatisfy { $0.defaultExpr == nil }
 }
 
+private func seenWordCount(for propertyCount: Int) -> Int {
+    propertyCount <= 64 ? 1 : (propertyCount + 63) / 64
+}
+
+private func seenBitInfo(index: Int, propertyCount: Int) -> (field: String, mask: String) {
+    let field = propertyCount <= 64 ? "_seen" : "_seen\(index / 64)"
+    let shift = index % 64
+    let mask = "0x\(String(UInt64(1) << shift, radix: 16))"
+    return (field, mask)
+}
+
 /// Generates a plain `~Copyable` state bag nested inside `JSONCodingFields` (zero protocol
 /// conformances, zero associated types) so no nested type (`Field`, `Output`, `V`, etc.) or
 /// property name (`field`, `valueDecoder`, etc.) is ever shadowed. When no property has a default
@@ -1167,12 +1178,20 @@ private func makeJSONDecodeStateDecl(
     let stateVarDeclarations = properties.map {
         let resolvedType = replacingSelfType(in: $0.typeName, with: typeName.trimmedDescription)
         return "var \($0.name): \(resolvedType)? = nil"
-    }.joined(separator: "\n")
+    }
+    let seenWordDecls: [String]
+    if properties.count <= 64 {
+        seenWordDecls = ["var _seen: UInt64 = 0"]
+    } else {
+        let words = seenWordCount(for: properties.count)
+        seenWordDecls = (0..<words).map { "var _seen\($0): UInt64 = 0" }
+    }
+    let allVarDeclarations = (stateVarDeclarations + seenWordDecls).joined(separator: "\n")
     if canShareDecodeStateFinish(properties) {
         let finishBody = generateStructGuardAndReturn(for: typeName, properties: properties, stateVar: "self")
         return """
         struct _DecodeState: ~Copyable {
-            \(stateVarDeclarations)
+            \(allVarDeclarations)
             init() {}
 
             @_optimize(size)
@@ -1185,7 +1204,7 @@ private func makeJSONDecodeStateDecl(
     }
     return """
     struct _DecodeState: ~Copyable {
-        \(stateVarDeclarations)
+        \(allVarDeclarations)
         init() {}
     }
     """
@@ -1505,7 +1524,7 @@ enum SharedMacroDiagnostic: DiagnosticMessage {
     }
 
     var diagnosticID: MessageID {
-        MessageID(domain: "NewCodableMacros", id: self.id)
+        MessageID(domain: "SIMDSerializationMacros", id: self.id)
     }
 
     var severity: DiagnosticSeverity { .error }
@@ -1531,41 +1550,68 @@ func makeEncodableExtension(
         }
         """
     } else if expansion.isJSONFormat {
-        var reserveBytes = 2
-        var lines: [String] = []
-        lines.reserveCapacity(properties.count + 1)
-        for (index, prop) in properties.enumerated() {
-            let prefixOverhead = index == 0 ? 3 : 4
-            reserveBytes += prop.key.utf8.count + prefixOverhead + 8
-            if isJSONSafeKey(prop.key) {
-                let rawPrefix = index == 0 ? "\"\(prop.key)\":" : ",\"\(prop.key)\":"
-                let prefixLiteral = swiftStringLiteral(rawPrefix)
-                if let encodingStrat = prop.encodingStrategy {
-                    lines.append("try structEncoder._encodePreformatted(\(prefixLiteral)) { valueEncoder throws(CodingError.Encoding) in try valueEncoder.encode(self.\(prop.name), using: \(encodingStrat.strategy)) }")
+        func buildJSONStructEncodeBody(_ orderedProps: [DetailedStoredProperty]) -> String {
+            var reserveBytes = 2
+            var lines: [String] = []
+            lines.reserveCapacity(orderedProps.count + 1)
+            for (index, prop) in orderedProps.enumerated() {
+                let prefixOverhead = index == 0 ? 3 : 4
+                reserveBytes += prop.key.utf8.count + prefixOverhead + 8
+                if isJSONSafeKey(prop.key) {
+                    let rawPrefix = index == 0 ? "\"\(prop.key)\":" : ",\"\(prop.key)\":"
+                    let prefixLiteral = swiftStringLiteral(rawPrefix)
+                    if let encodingStrat = prop.encodingStrategy {
+                        lines.append("try structEncoder._encodePreformatted(\(prefixLiteral)) { valueEncoder throws(CodingError.Encoding) in try valueEncoder.encode(self.\(prop.name), using: \(encodingStrat.strategy)) }")
+                    } else {
+                        lines.append("try structEncoder._encodePreformatted(\(prefixLiteral), value: self.\(prop.name))")
+                    }
                 } else {
-                    lines.append("try structEncoder._encodePreformatted(\(prefixLiteral), value: self.\(prop.name))")
-                }
-            } else {
-                let keyLiteral = swiftStringLiteral(prop.key)
-                if let encodingStrat = prop.encodingStrategy {
-                    lines.append("try structEncoder.encode(key: \(keyLiteral)) { valueEncoder throws(CodingError.Encoding) in try valueEncoder.encode(self.\(prop.name), using: \(encodingStrat.strategy)) }")
-                } else {
-                    lines.append("try structEncoder.encode(key: \(keyLiteral), value: self.\(prop.name))")
+                    let keyLiteral = swiftStringLiteral(prop.key)
+                    if let encodingStrat = prop.encodingStrategy {
+                        lines.append("try structEncoder.encode(key: \(keyLiteral)) { valueEncoder throws(CodingError.Encoding) in try valueEncoder.encode(self.\(prop.name), using: \(encodingStrat.strategy)) }")
+                    } else {
+                        lines.append("try structEncoder.encode(key: \(keyLiteral), value: self.\(prop.name))")
+                    }
                 }
             }
+            return (["structEncoder._reserveCompactCapacity(\(reserveBytes))"] + lines).joined(separator: "\n")
         }
-        let bodyLines = (["structEncoder._reserveCompactCapacity(\(reserveBytes))"] + lines).joined(separator: "\n")
-        let fieldCount = properties.count
 
-        extensionDecl = """
-        extension \(typeName): \(raw: expansion.encodableProtocolName) {
-            \(raw: accessLevelPrefix)func encode(to encoder: inout \(raw: expansion.encoderType)) throws(CodingError.Encoding) {
-                try encoder.encodeStructFields(count: \(raw: fieldCount)) { structEncoder throws(CodingError.Encoding) in
-                    \(raw: bodyLines)
+        let fieldCount = properties.count
+        let sortedProperties = properties.sorted { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
+        let alreadySorted = properties.count <= 1 || zip(properties, sortedProperties).allSatisfy { $0.0.name == $0.1.name }
+
+        if alreadySorted {
+            let bodyLines = buildJSONStructEncodeBody(properties)
+            let encodeCall = properties.count <= 1 ? "encodeStructFields" : "_encodeStructFieldsSorted"
+            extensionDecl = """
+            extension \(typeName): \(raw: expansion.encodableProtocolName) {
+                \(raw: accessLevelPrefix)func encode(to encoder: inout \(raw: expansion.encoderType)) throws(CodingError.Encoding) {
+                    try encoder.\(raw: encodeCall)(count: \(raw: fieldCount)) { structEncoder throws(CodingError.Encoding) in
+                        \(raw: bodyLines)
+                    }
                 }
             }
+            """
+        } else {
+            let bodyLines = buildJSONStructEncodeBody(properties)
+            let sortedBodyLines = buildJSONStructEncodeBody(sortedProperties)
+            extensionDecl = """
+            extension \(typeName): \(raw: expansion.encodableProtocolName) {
+                \(raw: accessLevelPrefix)func encode(to encoder: inout \(raw: expansion.encoderType)) throws(CodingError.Encoding) {
+                    if _slowPath(encoder._sortedKeys) {
+                        try encoder._encodeStructFieldsSorted(count: \(raw: fieldCount)) { structEncoder throws(CodingError.Encoding) in
+                            \(raw: sortedBodyLines)
+                        }
+                    } else {
+                        try encoder.encodeStructFields(count: \(raw: fieldCount)) { structEncoder throws(CodingError.Encoding) in
+                            \(raw: bodyLines)
+                        }
+                    }
+                }
+            }
+            """
         }
-        """
     } else {
         let fieldType = expansion.fieldTypeName
         let encodeStatements: String
@@ -1714,24 +1760,34 @@ func makeDecodableExtension(
         }
         """
     } else if expansion.isJSONFormat {
-        let pullSwitchCases = properties.map { prop -> String in
-            if prop.decodingStrategy == nil {
-                if !prop.isOptional && fusedSpecPrimitiveTypes.contains(prop.typeName) {
-                    return "case .\(prop.name): try _d._decodeField(into: &_s.\(prop.name))"
-                }
-                if prop.isOptional && prop.typeName == "String" {
-                    return "case .\(prop.name): try _d._decodeOptionalField(into: &_s.\(prop.name))"
-                }
-            }
-            let valueProducer: String
-            if let strat = prop.decodingStrategy {
-                valueProducer = "_d.decode(using: \(strat.strategy))"
-            } else if prop.isOptional {
-                valueProducer = "_d.decode(\(prop.typeName)?.self)"
+        let propertyCount = properties.count
+        let pullSwitchCases = properties.enumerated().map { idx, prop -> String in
+            let (seenField, mask) = seenBitInfo(index: idx, propertyCount: propertyCount)
+            let decodeBody: String
+            if prop.decodingStrategy == nil && !prop.isOptional && fusedSpecPrimitiveTypes.contains(prop.typeName) {
+                decodeBody = "try _d._decodeField(into: &_s.\(prop.name))"
+            } else if prop.decodingStrategy == nil && prop.isOptional && prop.typeName == "String" {
+                decodeBody = "try _d._decodeOptionalField(into: &_s.\(prop.name))"
             } else {
-                valueProducer = "_d.decode(\(prop.typeName).self)"
+                let valueProducer: String
+                if let strat = prop.decodingStrategy {
+                    valueProducer = "_d.decode(using: \(strat.strategy))"
+                } else if prop.isOptional {
+                    valueProducer = "_d.decode(\(prop.typeName)?.self)"
+                } else {
+                    valueProducer = "_d.decode(\(prop.typeName).self)"
+                }
+                decodeBody = "_s.\(prop.name) = try \(valueProducer)"
             }
-            return "case .\(prop.name): _s.\(prop.name) = try \(valueProducer)"
+            return """
+            case .\(prop.name):
+                if (_s.\(seenField) & \(mask)) != 0 {
+                    try _d._skipUnknownValue(&_c)
+                } else {
+                    _s.\(seenField) |= \(mask)
+                    \(decodeBody)
+                }
+            """
         }.joined(separator: "\n")
 
         let pullSwitchExpr = peerInfo.multiFormat
@@ -1745,16 +1801,28 @@ func makeDecodableExtension(
 
         let specBlock: String
         if canSpeculate {
-            let specLines = properties.map { prop -> String in
+            let specLines = properties.enumerated().map { idx, prop -> String in
+                let (seenField, mask) = seenBitInfo(index: idx, propertyCount: propertyCount)
                 let keyLit = swiftStringLiteral("\"\(prop.key)\":")
                 if !prop.isOptional && fusedSpecPrimitiveTypes.contains(prop.typeName) {
                     if prop.isRequired {
-                        return "guard try _d._trySpecField(\(keyLit), into: &_s.\(prop.name), cursor: &_c) else { break _spec }"
+                        return """
+                        guard try _d._trySpecField(\(keyLit), into: &_s.\(prop.name), cursor: &_c) else { break _spec }
+                        _s.\(seenField) |= \(mask)
+                        """
                     } else {
-                        return "_ = try _d._trySpecField(\(keyLit), into: &_s.\(prop.name), cursor: &_c)"
+                        return """
+                        if try _d._trySpecField(\(keyLit), into: &_s.\(prop.name), cursor: &_c) {
+                            _s.\(seenField) |= \(mask)
+                        }
+                        """
                     }
                 } else if prop.isOptional && prop.typeName == "String" {
-                    return "_ = try _d._trySpecOptionalField(\(keyLit), into: &_s.\(prop.name), cursor: &_c)"
+                    return """
+                    if try _d._trySpecOptionalField(\(keyLit), into: &_s.\(prop.name), cursor: &_c) {
+                        _s.\(seenField) |= \(mask)
+                    }
+                    """
                 } else {
                     let decodeCall = prop.isOptional
                         ? "_d.decode(\(prop.typeName)?.self)"
@@ -1763,12 +1831,14 @@ func makeDecodableExtension(
                         return """
                         guard _d._tryMatchSpecKey(\(keyLit), cursor: _c) else { break _spec }
                         _s.\(prop.name) = try \(decodeCall)
+                        _s.\(seenField) |= \(mask)
                         _c.hasMore = try _d._advanceObjectField(&_c)
                         """
                     } else {
                         return """
                         if _d._tryMatchSpecKey(\(keyLit), cursor: _c) {
                             _s.\(prop.name) = try \(decodeCall)
+                            _s.\(seenField) |= \(mask)
                             _c.hasMore = try _d._advanceObjectField(&_c)
                         }
                         """
@@ -1790,7 +1860,8 @@ func makeDecodableExtension(
             ? "return try _s._finish()"
             : generateStructGuardAndReturn(for: typeName, properties: properties, stateVar: "_s")
 
-        let coldSwitchCases = properties.map { prop -> String in
+        let coldSwitchCases = properties.enumerated().map { idx, prop -> String in
+            let (seenField, mask) = seenBitInfo(index: idx, propertyCount: propertyCount)
             let valueProducer: String
             if let strat = prop.decodingStrategy {
                 valueProducer = "_valueDecoder.decode(using: \(strat.strategy))"
@@ -1799,7 +1870,12 @@ func makeDecodableExtension(
             } else {
                 valueProducer = "_valueDecoder.decode(\(prop.typeName).self)"
             }
-            return "case .\(prop.name): _s.\(prop.name) = try \(valueProducer)"
+            return """
+            case .\(prop.name):
+                if (_s.\(seenField) & \(mask)) != 0 { return }
+                _s.\(seenField) |= \(mask)
+                _s.\(prop.name) = try \(valueProducer)
+            """
         }.joined(separator: "\n")
         let coldSwitchExpr = peerInfo.multiFormat ? "_field.base" : "_field"
 

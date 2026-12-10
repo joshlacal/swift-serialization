@@ -16,7 +16,7 @@ import Foundation
 #elseif canImport(FoundationEssentials)
 import FoundationEssentials
 #endif
-@testable import NewCodable
+@testable import SIMDSerialization
 
 // MARK: - Helpers
 
@@ -397,7 +397,8 @@ struct Wave2MacroHillclimbTests {
         #expect(try decodeCommon(DualOrderFixture.self, from: cleanJSON) == expected)
         #expect(try decodeViaPrimitive(DualOrderFixture.self, from: cleanJSON) == expected)
 
-        // Duplicate keys on streaming parser: struct decodeEachField yields in wire order (last-wins).
+        // Duplicate keys on streaming parser: `@JSONDecodable` uses first-occurrence-wins (matching JSONPrimitiveDecoder
+        // and Foundation/AdaptorDecoder), while `@CommonDecodable` yields in wire order (last-wins).
         let dupJSON = #"""
         {
           "score": 1.5,
@@ -409,7 +410,9 @@ struct Wave2MacroHillclimbTests {
           "name": "Alice"
         }
         """#
-        #expect(try decodeJSON(DualOrderFixture.self, from: dupJSON) == expected)
+        let expectedFirstWins = DualOrderFixture(name: "first", age: 10, active: false, note: "fallback", score: 1.5)
+        #expect(try decodeJSON(DualOrderFixture.self, from: dupJSON) == expectedFirstWins)
+        #expect(try decodeViaPrimitive(DualOrderFixture.self, from: dupJSON) == expectedFirstWins)
         #expect(try decodeCommon(DualOrderFixture.self, from: dupJSON) == expected)
 
         // Malformed duplicate earlier value must still be rejected even when a valid duplicate follows.
@@ -917,22 +920,21 @@ struct Wave2MacroHillclimbTests {
         #expect(throws: CodingError.Decoding.self) { _ = try decodeJSON(SpecWireOrderFixture.self, from: nullOnNonOptionalDefault) }
         #expect(throws: CodingError.Decoding.self) { _ = try decodeViaPrimitive(SpecWireOrderFixture.self, from: nullOnNonOptionalDefault) }
 
-        // 4. Duplicate key AFTER full speculative match (streaming parser is last-wins, matching decodeEachField;
-        //    JSONPrimitive object storage deduplicates first-wins)
+        // 4. Duplicate key AFTER full speculative match (first-wins parity with JSONPrimitiveDecoder)
         let dupAfter = #"{"id":1,"count":2,"score":1.0,"flag":false,"nested":[1],"id":999,"tailOpt":"dup"}"#
         let expectedDupAfter = SpecWireOrderFixture(
-            leadOpt: nil, id: 999, midOpt: nil, count: 2, score: 1.0, flag: false, nested: [1], tailOpt: "dup"
+            leadOpt: nil, id: 1, midOpt: nil, count: 2, score: 1.0, flag: false, nested: [1], tailOpt: "dup"
         )
         #expect(try decodeJSON(SpecWireOrderFixture.self, from: dupAfter) == expectedDupAfter)
-        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: dupAfter).id == 1)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: dupAfter) == expectedDupAfter)
 
-        // 5. Duplicate key in the MIDDLE of speculative sequence
+        // 5. Duplicate key in the MIDDLE of speculative sequence (first-wins parity with JSONPrimitiveDecoder)
         let dupMid = #"{"id":1,"id":2,"score":2.5,"flag":true,"nested":[4,5]}"#
         let expectedDupMid = SpecWireOrderFixture(
-            leadOpt: nil, id: 2, midOpt: nil, count: 42, score: 2.5, flag: true, nested: [4, 5], tailOpt: nil
+            leadOpt: nil, id: 1, midOpt: nil, count: 42, score: 2.5, flag: true, nested: [4, 5], tailOpt: nil
         )
         #expect(try decodeJSON(SpecWireOrderFixture.self, from: dupMid) == expectedDupMid)
-        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: dupMid).id == 1)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: dupMid) == expectedDupMid)
 
         // 6. Leading, interspersed, and trailing unknown keys (with nested objects/arrays) + trailing comma
         let unknowns = #"{"extraLead":{"a":[1,2]},"id":77,"extraMid":[true,null],"score":4.0,"flag":true,"nested":[],"extraTail":"bye",}"#

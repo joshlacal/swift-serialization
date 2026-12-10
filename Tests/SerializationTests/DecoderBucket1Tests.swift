@@ -16,7 +16,7 @@ import FoundationEssentials
 #elseif FOUNDATION_FRAMEWORK
 import Foundation
 #endif
-import NewCodable
+import SIMDSerialization
 
 // MARK: - Helper Models for Item 6 Tests
 

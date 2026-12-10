@@ -14,7 +14,7 @@ import SwiftSyntaxMacros
 import SwiftSyntaxMacrosTestSupport
 import SwiftSyntaxMacrosGenericTestSupport
 import Testing
-import NewCodableMacros
+import SIMDSerializationMacros
 
 let testMacros: [String: Macro.Type] = [
     "JSONEncodable": JSONEncodableMacro.self,
@@ -62,10 +62,18 @@ struct JSONEncodableMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        structEncoder._reserveCompactCapacity(32)
-                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
-                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                    if _slowPath(encoder._sortedKeys) {
+                        try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(32)
+                            try structEncoder._encodePreformatted("\"age\":", value: self.age)
+                            try structEncoder._encodePreformatted(",\"name\":", value: self.name)
+                        }
+                    } else {
+                        try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(32)
+                            try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                            try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                        }
                     }
                 }
             }
@@ -111,7 +119,7 @@ struct JSONEncodableMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                    try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
                         structEncoder._reserveCompactCapacity(44)
                         try structEncoder._encodePreformatted("\"date_published\":", value: self.publishDate)
                         try structEncoder._encodePreformatted(",\"title\":", value: self.title)
@@ -160,7 +168,7 @@ struct JSONEncodableMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                    try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
                         structEncoder._reserveCompactCapacity(35)
                         try structEncoder._encodePreformatted("\"name\":", value: self.name)
                         try structEncoder._encodePreformatted(",\"rating\":", value: self.rating)
@@ -391,10 +399,18 @@ struct JSONEncodableMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension WithDefault: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        structEncoder._reserveCompactCapacity(32)
-                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
-                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                    if _slowPath(encoder._sortedKeys) {
+                        try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(32)
+                            try structEncoder._encodePreformatted("\"age\":", value: self.age)
+                            try structEncoder._encodePreformatted(",\"name\":", value: self.name)
+                        }
+                    } else {
+                        try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(32)
+                            try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                            try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                        }
                     }
                 }
             }
@@ -440,10 +456,18 @@ struct JSONEncodableMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension User: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        structEncoder._reserveCompactCapacity(36)
-                        try structEncoder._encodePreformatted("\"userName\":", value: self.userName)
-                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                    if _slowPath(encoder._sortedKeys) {
+                        try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(36)
+                            try structEncoder._encodePreformatted("\"age\":", value: self.age)
+                            try structEncoder._encodePreformatted(",\"userName\":", value: self.userName)
+                        }
+                    } else {
+                        try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(36)
+                            try structEncoder._encodePreformatted("\"userName\":", value: self.userName)
+                            try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                        }
                     }
                 }
             }
@@ -493,7 +517,7 @@ struct JSONEncodableMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Observed: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                    try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
                         structEncoder._reserveCompactCapacity(34)
                         try structEncoder._encodePreformatted("\"count\":", value: self.count)
                         try structEncoder._encodePreformatted(",\"name\":", value: self.name)

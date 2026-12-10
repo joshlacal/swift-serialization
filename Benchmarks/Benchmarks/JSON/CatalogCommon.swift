@@ -11,7 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 
-import NewCodable
+import SIMDSerialization
 
 // MARK: - Catalog
 

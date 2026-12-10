@@ -18,7 +18,7 @@ import Foundation
 #elseif canImport(FoundationEssentials)
 import FoundationEssentials
 #endif
-import NewCodable
+import SIMDSerialization
 #if canImport(Foundation)
 import Foundation
 #endif

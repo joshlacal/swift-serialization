@@ -11,7 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 import Testing
-import NewCodable
+import SIMDSerialization
 
 private final class _ConcreteEntryDispatchRecorder: @unchecked Sendable {
     var concreteCalls = 0

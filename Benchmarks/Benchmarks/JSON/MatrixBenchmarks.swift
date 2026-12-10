@@ -13,7 +13,7 @@
 import Benchmark
 import BasicContainers
 import Foundation
-import NewCodable
+import SIMDSerialization
 
 // A 32x32 matrix of 0/1 values, used to compare array-decoding strategies.
 private let matrixData = Data("""

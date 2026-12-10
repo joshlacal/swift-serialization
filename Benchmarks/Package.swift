@@ -32,7 +32,7 @@ let package = Package(
             name: "JSONBenchmarks",
             dependencies: [
                 .product(name: "Benchmark", package: "benchmark"),
-                .product(name: "NewCodable", package: "swift-serialization-simd"),
+                .product(name: "SIMDSerialization", package: "swift-serialization-simd"),
                 .product(name: "BasicContainers", package: "swift-collections"),
                 .product(name: "OrderedCollections", package: "swift-collections"),
             ],

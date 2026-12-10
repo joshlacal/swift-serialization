@@ -11,7 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 
-import NewCodable
+import SIMDSerialization
 
 public struct Indices: Equatable {
     let _0: UInt8

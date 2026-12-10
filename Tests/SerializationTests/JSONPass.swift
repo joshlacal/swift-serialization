@@ -11,7 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 
-import NewCodable
+import SIMDSerialization
 #if canImport(FoundationEssentials)
 import FoundationEssentials
 #elseif FOUNDATION_FRAMEWORK

@@ -10,9 +10,9 @@
 //
 //===----------------------------------------------------------------------===//
 
-import NewCodable
+import SIMDSerialization
 
-// Structs borrowed from NewCodableTests
+// Structs borrowed from SIMDSerializationTests
 
 /// A JSON-specific decoding strategy that extracts the JSONPrimtivie.Number
 /// of a JSON number using `decodeNumber()` on `JSONDecoderProtocol`.

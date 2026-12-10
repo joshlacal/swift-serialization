@@ -33,7 +33,7 @@ import CRT
 import WASILibc
 #endif
 
-import NewCodable
+import SIMDSerialization
 
 // Temporarily .serailized to try working around a test issue.
 @Suite("JSON Encoding/Decoding", .serialized)
@@ -1313,7 +1313,7 @@ struct JSONEncodingDecodingTests {
                     }
                 }
                 
-                static func field(for key: UTF8Span) throws(NewCodable.CodingError.Decoding) -> Ordered.Field {
+                static func field(for key: UTF8Span) throws(SIMDSerialization.CodingError.Decoding) -> Ordered.Field {
                     switch UTF8SpanComparator(key) {
                     case "x": .x
                     case "y": .y

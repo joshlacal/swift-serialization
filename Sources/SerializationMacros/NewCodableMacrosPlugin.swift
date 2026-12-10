@@ -14,7 +14,7 @@ import SwiftSyntaxMacros
 import SwiftCompilerPlugin
 
 @main
-struct NewCodableMacrosPlugin: CompilerPlugin {
+struct SIMDSerializationMacrosPlugin: CompilerPlugin {
     var providingMacros: [Macro.Type] = [
         JSONEncodableMacro.self,
         JSONDecodableMacro.self,

@@ -18,7 +18,7 @@ import Foundation
 #elseif canImport(FoundationEssentials)
 import FoundationEssentials
 #endif
-import NewCodable
+import SIMDSerialization
 
 // MARK: - Helper Types for Raw Slice & Mid-Container Tests
 

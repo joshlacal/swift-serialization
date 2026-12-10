@@ -14,7 +14,7 @@ import SwiftSyntaxMacros
 import SwiftSyntaxMacrosTestSupport
 import SwiftSyntaxMacrosGenericTestSupport
 import Testing
-import NewCodableMacros
+import SIMDSerializationMacros
 
 let commonTestMacros: [String: Macro.Type] = [
     "CommonEncodable": CommonEncodableMacro.self,

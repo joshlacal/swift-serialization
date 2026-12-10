@@ -14,7 +14,7 @@
 
 import Foundation
 import Testing
-@testable import NewCodable
+@testable import SIMDSerialization
 
 #if canImport(Darwin)
 import Darwin

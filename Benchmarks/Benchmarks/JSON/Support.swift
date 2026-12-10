@@ -12,7 +12,7 @@
 
 import Benchmark
 import Foundation
-import NewCodable
+import SIMDSerialization
 
 // MARK: Top-level coder shims
 //

@@ -12,7 +12,7 @@
 
 import Benchmark
 import Foundation
-import NewCodable
+import SIMDSerialization
 
 // Each benchmark has a variant per implementation:
 //   old    - Foundation's JSONEncoder/JSONDecoder with Codable (the baseline)

@@ -18,8 +18,7 @@ import CompilerPluginSupport
 // `--toolset Toolsets/Embedded.json` (see .github/workflows/pull_request.yml).
 //
 // NOTE: Directories already use their final names (Serialization, SerializationMacros, ...).
-// The target/module names below are still the imported NewCodable names; they will be
-// renamed, and the JSON code split into SerializationJSON, in a later step.
+// Library and target names use the SIMDSerialization* module names.
 
 var dependencies: [Package.Dependency] = []
 
@@ -47,12 +46,12 @@ let macroSwiftSettings: [SwiftSetting] = [
 let package = Package(
     name: "swift-serialization-simd",
     products: [
-        .library(name: "NewCodable", targets: ["NewCodable"]),
+        .library(name: "SIMDSerialization", targets: ["SIMDSerialization"]),
     ],
     dependencies: dependencies,
     targets: [
         .macro(
-            name: "NewCodableMacros",
+            name: "SIMDSerializationMacros",
             dependencies: [
                 .product(name: "SwiftSyntax", package: "swift-syntax"),
                 .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
@@ -64,9 +63,9 @@ let package = Package(
             swiftSettings: macroSwiftSettings
         ),
         .target(
-            name: "NewCodable",
+            name: "SIMDSerialization",
             dependencies: [
-                "NewCodableMacros",
+                "SIMDSerializationMacros",
                 .product(name: "BasicContainers", package: "swift-collections"),
             ],
             path: "Sources/Serialization",
@@ -78,18 +77,18 @@ let package = Package(
             ]
         ),
         .target(
-            name: "NewCodableCompileSmokeTest",
-            dependencies: ["NewCodable"],
+            name: "SIMDSerializationCompileSmokeTest",
+            dependencies: ["SIMDSerialization"],
             path: "Sources/CompileSmokeTest"
         ),
 
         // Tests may use Foundation (FoundationEssentials where available) but the library must not.
-        // FoundationSupport/ holds temporary copies of the Foundation conformances for NewCodable
+        // FoundationSupport/ holds temporary copies of the Foundation conformances for SIMDSerialization
         // that will live in swift-foundation once the dependency is reversed.
         .testTarget(
-            name: "NewCodableTests",
+            name: "SIMDSerializationTests",
             dependencies: [
-                "NewCodable",
+                "SIMDSerialization",
                 .product(name: "OrderedCollections", package: "swift-collections"),
                 .product(name: "BasicContainers", package: "swift-collections"),
             ],
@@ -107,9 +106,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "NewCodableMacrosTests",
+            name: "SIMDSerializationMacrosTests",
             dependencies: [
-                "NewCodableMacros",
+                "SIMDSerializationMacros",
                 .product(name: "SwiftSyntaxMacrosTestSupport", package: "swift-syntax"),
             ],
             path: "Tests/SerializationMacrosTests",

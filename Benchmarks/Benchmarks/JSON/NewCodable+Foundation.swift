@@ -11,7 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 import Foundation
-import NewCodable
+import SIMDSerialization
 
 internal extension Data {
     init(_copying span: RawSpan) {

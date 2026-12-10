@@ -10,7 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-import NewCodable
+import SIMDSerialization
 
 struct Catalog : Codable, Equatable {
     let areaNames : [String:String]

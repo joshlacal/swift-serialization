@@ -16,7 +16,7 @@ import FoundationEssentials
 #elseif FOUNDATION_FRAMEWORK
 import Foundation
 #endif
-import NewCodable
+import SIMDSerialization
 
 // Input-reachable paths that used to trap (fatalError / precondition / force-unwrap)
 // or accept malformed JSON, and now throw typed errors.

@@ -11,7 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 
-import NewCodable
+import SIMDSerialization
 
 extension LanguageCode: CommonDecodable {
     static func decode(from decoder: inout some CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> LanguageCode {
@@ -76,7 +76,7 @@ extension Twitter.Field: EncodingField {
 }
 
 extension Status: CommonDecodable {
-    static func decode(from decoder: inout some NewCodable.CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Status {
+    static func decode(from decoder: inout some SIMDSerialization.CommonDecoder & ~Escapable) throws(CodingError.Decoding) -> Status {
         return try decoder.decodeStruct { structDecoder throws(CodingError.Decoding) in
             var metadata: Metadata?
             var created_at: String?

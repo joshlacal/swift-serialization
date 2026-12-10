@@ -16,7 +16,7 @@ import FoundationEssentials
 #elseif FOUNDATION_FRAMEWORK
 import Foundation
 #endif
-import NewCodable
+import SIMDSerialization
 
 // Regressions for number/escape edge cases reported against upstream swift-foundation's
 // JSON parser, pinned here so the SIMD fork never reintroduces them.

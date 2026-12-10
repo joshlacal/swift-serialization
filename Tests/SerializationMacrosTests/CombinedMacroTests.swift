@@ -14,7 +14,7 @@ import SwiftSyntaxMacros
 import SwiftSyntaxMacrosTestSupport
 import SwiftSyntaxMacrosGenericTestSupport
 import Testing
-import NewCodableMacros
+import SIMDSerializationMacros
 
 /// Tests that verify correct behavior when multiple codable macros are stacked
 /// on a single type. When peers are present:
@@ -121,6 +121,7 @@ struct CombinedMacroTests {
                     struct _DecodeState: ~Copyable {
                         var name: String? = nil
                 var age: Int? = nil
+                var _seen: UInt64 = 0
                         init() {
                 }
 
@@ -148,10 +149,18 @@ struct CombinedMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        structEncoder._reserveCompactCapacity(32)
-                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
-                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                    if _slowPath(encoder._sortedKeys) {
+                        try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(32)
+                            try structEncoder._encodePreformatted("\"age\":", value: self.age)
+                            try structEncoder._encodePreformatted(",\"name\":", value: self.name)
+                        }
+                    } else {
+                        try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(32)
+                            try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                            try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                        }
                     }
                 }
             }
@@ -166,16 +175,28 @@ struct CombinedMacroTests {
                             guard try _d._trySpecField("\"name\":", into: &_s.name, cursor: &_c) else {
                     break _spec
                 }
+                _s._seen |= 0x1
                 guard try _d._trySpecField("\"age\":", into: &_s.age, cursor: &_c) else {
                     break _spec
                 }
+                _s._seen |= 0x2
                         }
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self).base {
                             case .name:
-                                try _d._decodeField(into: &_s.name)
+                if (_s._seen & 0x1) != 0 {
+                    try _d._skipUnknownValue(&_c)
+                } else {
+                    _s._seen |= 0x1
+                    try _d._decodeField(into: &_s.name)
+                }
                             case .age:
-                                try _d._decodeField(into: &_s.age)
+                                if (_s._seen & 0x2) != 0 {
+                                    try _d._skipUnknownValue(&_c)
+                                } else {
+                                    _s._seen |= 0x2
+                                    try _d._decodeField(into: &_s.age)
+                                }
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
@@ -196,8 +217,16 @@ struct CombinedMacroTests {
                     ) throws(CodingError.Decoding) {
                         switch _field.base {
                         case .name:
-                            _s.name = try _valueDecoder.decode(String.self)
+                if (_s._seen & 0x1) != 0 {
+                    return
+                }
+                _s._seen |= 0x1
+                _s.name = try _valueDecoder.decode(String.self)
                         case .age:
+                            if (_s._seen & 0x2) != 0 {
+                    return
+                }
+                            _s._seen |= 0x2
                             _s.age = try _valueDecoder.decode(Int.self)
                         case .unknown:
                             break
@@ -477,6 +506,7 @@ struct CombinedMacroTests {
                     struct _DecodeState: ~Copyable {
                         var name: String? = nil
                 var age: Int? = nil
+                var _seen: UInt64 = 0
                         init() {
                 }
 
@@ -504,10 +534,18 @@ struct CombinedMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        structEncoder._reserveCompactCapacity(32)
-                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
-                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                    if _slowPath(encoder._sortedKeys) {
+                        try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(32)
+                            try structEncoder._encodePreformatted("\"age\":", value: self.age)
+                            try structEncoder._encodePreformatted(",\"name\":", value: self.name)
+                        }
+                    } else {
+                        try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(32)
+                            try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                            try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                        }
                     }
                 }
             }
@@ -522,16 +560,28 @@ struct CombinedMacroTests {
                             guard try _d._trySpecField("\"name\":", into: &_s.name, cursor: &_c) else {
                     break _spec
                 }
+                _s._seen |= 0x1
                 guard try _d._trySpecField("\"age\":", into: &_s.age, cursor: &_c) else {
                     break _spec
                 }
+                _s._seen |= 0x2
                         }
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self).base {
                             case .name:
-                                try _d._decodeField(into: &_s.name)
+                if (_s._seen & 0x1) != 0 {
+                    try _d._skipUnknownValue(&_c)
+                } else {
+                    _s._seen |= 0x1
+                    try _d._decodeField(into: &_s.name)
+                }
                             case .age:
-                                try _d._decodeField(into: &_s.age)
+                                if (_s._seen & 0x2) != 0 {
+                                    try _d._skipUnknownValue(&_c)
+                                } else {
+                                    _s._seen |= 0x2
+                                    try _d._decodeField(into: &_s.age)
+                                }
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
@@ -552,8 +602,16 @@ struct CombinedMacroTests {
                     ) throws(CodingError.Decoding) {
                         switch _field.base {
                         case .name:
-                            _s.name = try _valueDecoder.decode(String.self)
+                if (_s._seen & 0x1) != 0 {
+                    return
+                }
+                _s._seen |= 0x1
+                _s.name = try _valueDecoder.decode(String.self)
                         case .age:
+                            if (_s._seen & 0x2) != 0 {
+                    return
+                }
+                            _s._seen |= 0x2
                             _s.age = try _valueDecoder.decode(Int.self)
                         case .unknown:
                             break
@@ -659,7 +717,7 @@ struct CombinedMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Item: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                    try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
                         structEncoder._reserveCompactCapacity(34)
                         try structEncoder._encodePreformatted("\"name\":", value: self.name)
                         try structEncoder._encodePreformatted(",\"value\":", value: self.value)
@@ -868,6 +926,7 @@ struct CombinedMacroTests {
                     struct _DecodeState: ~Copyable {
                         var name: String? = nil
                 var value: Int? = nil
+                var _seen: UInt64 = 0
                         init() {
                 }
 
@@ -902,16 +961,28 @@ struct CombinedMacroTests {
                             guard try _d._trySpecField("\"name\":", into: &_s.name, cursor: &_c) else {
                     break _spec
                 }
+                _s._seen |= 0x1
                 guard try _d._trySpecField("\"value\":", into: &_s.value, cursor: &_c) else {
                     break _spec
                 }
+                _s._seen |= 0x2
                         }
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self).base {
                             case .name:
-                                try _d._decodeField(into: &_s.name)
+                if (_s._seen & 0x1) != 0 {
+                    try _d._skipUnknownValue(&_c)
+                } else {
+                    _s._seen |= 0x1
+                    try _d._decodeField(into: &_s.name)
+                }
                             case .value:
-                                try _d._decodeField(into: &_s.value)
+                                if (_s._seen & 0x2) != 0 {
+                                    try _d._skipUnknownValue(&_c)
+                                } else {
+                                    _s._seen |= 0x2
+                                    try _d._decodeField(into: &_s.value)
+                                }
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
@@ -932,8 +1003,16 @@ struct CombinedMacroTests {
                     ) throws(CodingError.Decoding) {
                         switch _field.base {
                         case .name:
-                            _s.name = try _valueDecoder.decode(String.self)
+                if (_s._seen & 0x1) != 0 {
+                    return
+                }
+                _s._seen |= 0x1
+                _s.name = try _valueDecoder.decode(String.self)
                         case .value:
+                            if (_s._seen & 0x2) != 0 {
+                    return
+                }
+                            _s._seen |= 0x2
                             _s.value = try _valueDecoder.decode(Int.self)
                         case .unknown:
                             break
@@ -1098,6 +1177,7 @@ struct CombinedMacroTests {
                     struct _DecodeState: ~Copyable {
                         var publishDate: String? = nil
                 var title: String? = nil
+                var _seen: UInt64 = 0
                         init() {
                 }
 
@@ -1125,7 +1205,7 @@ struct CombinedMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Post: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                    try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
                         structEncoder._reserveCompactCapacity(44)
                         try structEncoder._encodePreformatted("\"date_published\":", value: self.publishDate)
                         try structEncoder._encodePreformatted(",\"title\":", value: self.title)
@@ -1143,16 +1223,28 @@ struct CombinedMacroTests {
                             guard try _d._trySpecField("\"date_published\":", into: &_s.publishDate, cursor: &_c) else {
                     break _spec
                 }
+                _s._seen |= 0x1
                 guard try _d._trySpecField("\"title\":", into: &_s.title, cursor: &_c) else {
                     break _spec
                 }
+                _s._seen |= 0x2
                         }
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self).base {
                             case .publishDate:
-                                try _d._decodeField(into: &_s.publishDate)
+                if (_s._seen & 0x1) != 0 {
+                    try _d._skipUnknownValue(&_c)
+                } else {
+                    _s._seen |= 0x1
+                    try _d._decodeField(into: &_s.publishDate)
+                }
                             case .title:
-                                try _d._decodeField(into: &_s.title)
+                                if (_s._seen & 0x2) != 0 {
+                                    try _d._skipUnknownValue(&_c)
+                                } else {
+                                    _s._seen |= 0x2
+                                    try _d._decodeField(into: &_s.title)
+                                }
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
@@ -1173,8 +1265,16 @@ struct CombinedMacroTests {
                     ) throws(CodingError.Decoding) {
                         switch _field.base {
                         case .publishDate:
-                            _s.publishDate = try _valueDecoder.decode(String.self)
+                if (_s._seen & 0x1) != 0 {
+                    return
+                }
+                _s._seen |= 0x1
+                _s.publishDate = try _valueDecoder.decode(String.self)
                         case .title:
+                            if (_s._seen & 0x2) != 0 {
+                    return
+                }
+                            _s._seen |= 0x2
                             _s.title = try _valueDecoder.decode(String.self)
                         case .unknown:
                             break
@@ -1893,6 +1993,7 @@ struct CombinedMacroTests {
                     struct _DecodeState: ~Copyable {
                         var timestamp: Date? = nil
                 var name: String? = nil
+                var _seen: UInt64 = 0
                         init() {
                 }
 
@@ -1920,12 +2021,22 @@ struct CombinedMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Event: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        structEncoder._reserveCompactCapacity(38)
-                        try structEncoder._encodePreformatted("\"timestamp\":") { valueEncoder throws(CodingError.Encoding) in
-                            try valueEncoder.encode(self.timestamp, using: .dateFormat(.iso8601))
+                    if _slowPath(encoder._sortedKeys) {
+                        try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(38)
+                            try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                            try structEncoder._encodePreformatted(",\"timestamp\":") { valueEncoder throws(CodingError.Encoding) in
+                                try valueEncoder.encode(self.timestamp, using: .dateFormat(.iso8601))
+                            }
                         }
-                        try structEncoder._encodePreformatted(",\"name\":", value: self.name)
+                    } else {
+                        try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(38)
+                            try structEncoder._encodePreformatted("\"timestamp\":") { valueEncoder throws(CodingError.Encoding) in
+                                try valueEncoder.encode(self.timestamp, using: .dateFormat(.iso8601))
+                            }
+                            try structEncoder._encodePreformatted(",\"name\":", value: self.name)
+                        }
                     }
                 }
             }
@@ -1939,9 +2050,19 @@ struct CombinedMacroTests {
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self).base {
                             case .timestamp:
-                                _s.timestamp = try _d.decode(using: .dateFormat(.iso8601))
+                if (_s._seen & 0x1) != 0 {
+                    try _d._skipUnknownValue(&_c)
+                } else {
+                    _s._seen |= 0x1
+                    _s.timestamp = try _d.decode(using: .dateFormat(.iso8601))
+                }
                             case .name:
-                                try _d._decodeField(into: &_s.name)
+                                if (_s._seen & 0x2) != 0 {
+                                    try _d._skipUnknownValue(&_c)
+                                } else {
+                                    _s._seen |= 0x2
+                                    try _d._decodeField(into: &_s.name)
+                                }
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
@@ -1962,8 +2083,16 @@ struct CombinedMacroTests {
                     ) throws(CodingError.Decoding) {
                         switch _field.base {
                         case .timestamp:
-                            _s.timestamp = try _valueDecoder.decode(using: .dateFormat(.iso8601))
+                if (_s._seen & 0x1) != 0 {
+                    return
+                }
+                _s._seen |= 0x1
+                _s.timestamp = try _valueDecoder.decode(using: .dateFormat(.iso8601))
                         case .name:
+                            if (_s._seen & 0x2) != 0 {
+                    return
+                }
+                            _s._seen |= 0x2
                             _s.name = try _valueDecoder.decode(String.self)
                         case .unknown:
                             break
@@ -2149,6 +2278,7 @@ struct CombinedMacroTests {
 
                     struct _DecodeState: ~Copyable {
                         var events: [(Int, [Date])]? = nil
+                var _seen: UInt64 = 0
                         init() {
                 }
 
@@ -2185,7 +2315,12 @@ struct CombinedMacroTests {
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self).base {
                             case .events:
-                                _s.events = try _d.decode(using: .dictionary(key: .losslessStringConversion(), value: .array(.dateFormat(.iso8601))))
+                if (_s._seen & 0x1) != 0 {
+                    try _d._skipUnknownValue(&_c)
+                } else {
+                    _s._seen |= 0x1
+                    _s.events = try _d.decode(using: .dictionary(key: .losslessStringConversion(), value: .array(.dateFormat(.iso8601))))
+                }
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
@@ -2206,7 +2341,11 @@ struct CombinedMacroTests {
                     ) throws(CodingError.Decoding) {
                         switch _field.base {
                         case .events:
-                            _s.events = try _valueDecoder.decode(using: .dictionary(key: .losslessStringConversion(), value: .array(.dateFormat(.iso8601))))
+                if (_s._seen & 0x1) != 0 {
+                    return
+                }
+                _s._seen |= 0x1
+                _s.events = try _valueDecoder.decode(using: .dictionary(key: .losslessStringConversion(), value: .array(.dateFormat(.iso8601))))
                         case .unknown:
                             break
                         }
@@ -2368,6 +2507,7 @@ struct CombinedMacroTests {
                     struct _DecodeState: ~Copyable {
                         var name: String? = nil
                 var age: Int? = nil
+                var _seen: UInt64 = 0
                         init() {
                 }
 
@@ -2395,10 +2535,18 @@ struct CombinedMacroTests {
             @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
             extension Person: JSONEncodable {
                 func encode(to encoder: inout JSONDirectEncoder) throws(CodingError.Encoding) {
-                    try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
-                        structEncoder._reserveCompactCapacity(32)
-                        try structEncoder._encodePreformatted("\"name\":", value: self.name)
-                        try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                    if _slowPath(encoder._sortedKeys) {
+                        try encoder._encodeStructFieldsSorted(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(32)
+                            try structEncoder._encodePreformatted("\"age\":", value: self.age)
+                            try structEncoder._encodePreformatted(",\"name\":", value: self.name)
+                        }
+                    } else {
+                        try encoder.encodeStructFields(count: 2) { structEncoder throws(CodingError.Encoding) in
+                            structEncoder._reserveCompactCapacity(32)
+                            try structEncoder._encodePreformatted("\"name\":", value: self.name)
+                            try structEncoder._encodePreformatted(",\"age\":", value: self.age)
+                        }
                     }
                 }
             }
@@ -2413,16 +2561,28 @@ struct CombinedMacroTests {
                             guard try _d._trySpecField("\"name\":", into: &_s.name, cursor: &_c) else {
                     break _spec
                 }
+                _s._seen |= 0x1
                 guard try _d._trySpecField("\"age\":", into: &_s.age, cursor: &_c) else {
                     break _spec
                 }
+                _s._seen |= 0x2
                         }
                         while _c.hasMore {
                             switch try _d._readFieldKey(JSONCodingFields.self) {
                             case .name:
-                                try _d._decodeField(into: &_s.name)
+                if (_s._seen & 0x1) != 0 {
+                    try _d._skipUnknownValue(&_c)
+                } else {
+                    _s._seen |= 0x1
+                    try _d._decodeField(into: &_s.name)
+                }
                             case .age:
-                                try _d._decodeField(into: &_s.age)
+                                if (_s._seen & 0x2) != 0 {
+                                    try _d._skipUnknownValue(&_c)
+                                } else {
+                                    _s._seen |= 0x2
+                                    try _d._decodeField(into: &_s.age)
+                                }
                             case .unknown:
                                 try _d._skipUnknownValue(&_c)
                             }
@@ -2443,8 +2603,16 @@ struct CombinedMacroTests {
                     ) throws(CodingError.Decoding) {
                         switch _field {
                         case .name:
-                            _s.name = try _valueDecoder.decode(String.self)
+                if (_s._seen & 0x1) != 0 {
+                    return
+                }
+                _s._seen |= 0x1
+                _s.name = try _valueDecoder.decode(String.self)
                         case .age:
+                            if (_s._seen & 0x2) != 0 {
+                    return
+                }
+                            _s._seen |= 0x2
                             _s.age = try _valueDecoder.decode(Int.self)
                         case .unknown:
                             break
