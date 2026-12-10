@@ -519,6 +519,46 @@ internal enum _CBORWireValidator {
         }
     }
 
+    /// Keep the active traversal frames in one stack value so pushing does not box captured locals.
+    private struct _SkipStack: ~Copyable {
+        private var frames = InlineArray<65, _SkipFrame>(repeating: _SkipFrame(kind: 0))
+        private var overflow: [_SkipFrame] = []
+        private(set) var count = 0
+
+        @inline(__always)
+        subscript(index: Int) -> _SkipFrame {
+            get { overflow.isEmpty ? frames[index] : overflow[index] }
+            set {
+                if overflow.isEmpty { frames[index] = newValue } else { overflow[index] = newValue }
+            }
+        }
+
+        @inline(__always)
+        mutating func push(_ frame: _SkipFrame, initialDepth: Int, limit: Int, at offset: Int) throws(CBORError) {
+            guard _fastPath(initialDepth &+ count < limit) else {
+                throw .depthLimitExceeded(offset: offset)
+            }
+            if _fastPath(count < 65 && overflow.isEmpty) {
+                frames[count] = frame
+            } else {
+                if overflow.isEmpty {
+                    overflow.reserveCapacity(130)
+                    for index in 0..<65 {
+                        overflow.append(frames[index])
+                    }
+                }
+                overflow.append(frame)
+            }
+            count &+= 1
+        }
+
+        @inline(__always)
+        mutating func pop() {
+            count &-= 1
+            if !overflow.isEmpty { overflow.removeLast() }
+        }
+    }
+
     /// Non-recursive iterative CBOR validator and skipper.
     /// Uses `InlineArray<65, _SkipFrame>` (0 heap allocations for depth <= 64).
     @usableFromInline
@@ -537,49 +577,25 @@ internal enum _CBORWireValidator {
         let maxElems = options.maximumContainerElements
 
         var offset = start
-        var frames = InlineArray<65, _SkipFrame>(repeating: _SkipFrame(kind: 0))
-        var overflowFrames: [_SkipFrame] = []
-        var sp = 0 // number of active frames
+        var stack = _SkipStack()
 
-        @inline(__always)
-        func pushFrame(_ f: _SkipFrame) throws(CBORError) {
-            let totalDepth = initialDepth &+ sp
-            guard _fastPath(totalDepth < maxDepth) else {
-                throw .depthLimitExceeded(offset: offset)
-            }
-            if _fastPath(sp < 65 && overflowFrames.isEmpty) {
-                frames[sp] = f
-                sp &+= 1
-            } else {
-                if overflowFrames.isEmpty {
-                    overflowFrames.reserveCapacity(maxDepth &+ 2)
-                    for i in 0..<65 {
-                        overflowFrames.append(frames[i])
-                    }
-                }
-                overflowFrames.append(f)
-                sp &+= 1
-            }
-        }
-
-        // Loop until `sp == 0` and we have consumed the top-level item.
+        // Loop until the stack is empty and we have consumed the top-level item.
         var readingTop = true
         while true {
             if !readingTop {
-                guard sp > 0 else { break }
-                let topIdx = sp &- 1
-                var top = overflowFrames.isEmpty ? frames[topIdx] : overflowFrames[topIdx]
+                guard stack.count > 0 else { break }
+                let topIdx = stack.count &- 1
+                var top = stack[topIdx]
                 var needNextItem = false
 
                 switch top.kind {
                 case 0: // definite array
                     if top.remaining > 0 {
                         top.remaining &-= 1
-                        if overflowFrames.isEmpty { frames[topIdx] = top } else { overflowFrames[topIdx] = top }
+                        stack[topIdx] = top
                         needNextItem = true
                     } else {
-                        sp &-= 1
-                        if !overflowFrames.isEmpty { overflowFrames.removeLast() }
+                        stack.pop()
                     }
                 case 1: // definite map expecting key
                     if top.remaining > 0 {
@@ -623,12 +639,12 @@ internal enum _CBORWireValidator {
                             top.prevKeyLen = kLen
                             top.entryCount &+= 1
                             top.kind = 2 // mapValue next
-                            if overflowFrames.isEmpty { frames[topIdx] = top } else { overflowFrames[topIdx] = top }
+                            stack[topIdx] = top
                             needNextItem = true
                         } else {
                             // .rfc8949: key can be any CBOR item
                             top.kind = 2
-                            if overflowFrames.isEmpty { frames[topIdx] = top } else { overflowFrames[topIdx] = top }
+                            stack[topIdx] = top
                             needNextItem = true
                         }
                     } else {
@@ -641,19 +657,17 @@ internal enum _CBORWireValidator {
                                 options: options
                             )
                         }
-                        sp &-= 1
-                        if !overflowFrames.isEmpty { overflowFrames.removeLast() }
+                        stack.pop()
                     }
                 case 2: // definite map after value -> back to mapKey
                     top.kind = 1
                     top.remaining &-= 1
-                    if overflowFrames.isEmpty { frames[topIdx] = top } else { overflowFrames[topIdx] = top }
+                    stack[topIdx] = top
                 case 3: // indefinite array (.rfc8949)
                     guard offset < end else { throw .unexpectedEndOfInput(offset: offset) }
                     if base[offset] == 0xFF {
                         offset &+= 1
-                        sp &-= 1
-                        if !overflowFrames.isEmpty { overflowFrames.removeLast() }
+                        stack.pop()
                     } else {
                         needNextItem = true
                     }
@@ -661,11 +675,10 @@ internal enum _CBORWireValidator {
                     guard offset < end else { throw .unexpectedEndOfInput(offset: offset) }
                     if base[offset] == 0xFF {
                         offset &+= 1
-                        sp &-= 1
-                        if !overflowFrames.isEmpty { overflowFrames.removeLast() }
+                        stack.pop()
                     } else {
                         top.kind = 5
-                        if overflowFrames.isEmpty { frames[topIdx] = top } else { overflowFrames[topIdx] = top }
+                        stack[topIdx] = top
                         needNextItem = true
                     }
                 case 5: // indefinite map expecting value (.rfc8949)
@@ -674,11 +687,10 @@ internal enum _CBORWireValidator {
                         throw .oddMapPairs(offset: offset)
                     }
                     top.kind = 4
-                    if overflowFrames.isEmpty { frames[topIdx] = top } else { overflowFrames[topIdx] = top }
+                    stack[topIdx] = top
                     needNextItem = true
                 case 6: // tag body finished
-                    sp &-= 1
-                    if !overflowFrames.isEmpty { overflowFrames.removeLast() }
+                    stack.pop()
                 default:
                     break
                 }
@@ -759,7 +771,7 @@ internal enum _CBORWireValidator {
             case 4: // array
                 if _slowPath(info == 31) {
                     guard !isDAG else { throw .indefiniteLengthNotAllowed(offset: itemOff) }
-                    try pushFrame(_SkipFrame(kind: 3))
+                    try stack.push(_SkipFrame(kind: 3), initialDepth: initialDepth, limit: maxDepth, at: offset)
                 } else {
                     let count64 = try readArgument(info: info, base: base, offset: &offset, end: end, requireCanonical: isDAG)
                     guard _fastPath(count64 <= UInt64(maxElems)) else {
@@ -770,9 +782,9 @@ internal enum _CBORWireValidator {
                     }
                     let count = Int(count64)
                     if count > 0 {
-                        try pushFrame(_SkipFrame(kind: 0, remaining: count))
+                        try stack.push(_SkipFrame(kind: 0, remaining: count), initialDepth: initialDepth, limit: maxDepth, at: offset)
                     } else {
-                        guard _fastPath(initialDepth &+ sp < maxDepth) else {
+                        guard _fastPath(initialDepth &+ stack.count < maxDepth) else {
                             throw .depthLimitExceeded(offset: itemOff)
                         }
                     }
@@ -780,7 +792,7 @@ internal enum _CBORWireValidator {
             case 5: // map
                 if _slowPath(info == 31) {
                     guard !isDAG else { throw .indefiniteLengthNotAllowed(offset: itemOff) }
-                    try pushFrame(_SkipFrame(kind: 4))
+                    try stack.push(_SkipFrame(kind: 4), initialDepth: initialDepth, limit: maxDepth, at: offset)
                 } else {
                     let count64 = try readArgument(info: info, base: base, offset: &offset, end: end, requireCanonical: isDAG)
                     guard _fastPath(count64 <= UInt64(maxElems)) else {
@@ -791,9 +803,9 @@ internal enum _CBORWireValidator {
                     }
                     let count = Int(count64)
                     if count > 0 {
-                        try pushFrame(_SkipFrame(kind: 1, remaining: count, mapBodyStart: offset))
+                        try stack.push(_SkipFrame(kind: 1, remaining: count, mapBodyStart: offset), initialDepth: initialDepth, limit: maxDepth, at: offset)
                     } else {
-                        guard _fastPath(initialDepth &+ sp < maxDepth) else {
+                        guard _fastPath(initialDepth &+ stack.count < maxDepth) else {
                             throw .depthLimitExceeded(offset: itemOff)
                         }
                     }
@@ -805,15 +817,15 @@ internal enum _CBORWireValidator {
                 let tag = try readArgument(info: info, base: base, offset: &offset, end: end, requireCanonical: isDAG)
                 switch options.tagPolicy {
                 case .any:
-                    try pushFrame(_SkipFrame(kind: 6))
+                    try stack.push(_SkipFrame(kind: 6), initialDepth: initialDepth, limit: maxDepth, at: offset)
                 case .none:
                     throw .disallowedTag(tag: tag, offset: itemOff)
                 case .only(let allowed):
                     guard tag == allowed else { throw .disallowedTag(tag: tag, offset: itemOff) }
-                    try pushFrame(_SkipFrame(kind: 6))
+                    try stack.push(_SkipFrame(kind: 6), initialDepth: initialDepth, limit: maxDepth, at: offset)
                 case .dagCBORLinkOnly:
                     guard tag == 42 else { throw .disallowedTag(tag: tag, offset: itemOff) }
-                    guard initialDepth &+ sp < maxDepth else { throw .depthLimitExceeded(offset: itemOff) }
+                    guard initialDepth &+ stack.count < maxDepth else { throw .depthLimitExceeded(offset: itemOff) }
                     guard offset < end else { throw .unexpectedEndOfInput(offset: offset) }
                     let bodyOff = offset
                     let bodyInitial = base[offset]
