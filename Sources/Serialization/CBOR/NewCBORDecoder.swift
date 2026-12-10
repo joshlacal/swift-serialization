@@ -129,8 +129,10 @@ extension NewCBORDecoder {
         }
     }
 
-    /// Validates a complete CBOR / DAG-CBOR item in `bytes` with zero heap allocations
-    /// (for ASCII-only maps and mixed maps with up to 16 keys) and returns the number of bytes consumed.
+    /// Validates a complete CBOR / DAG-CBOR item in `bytes` and returns the number of bytes consumed.
+    /// No heap allocation happens when every map key is ASCII and nesting stays within 30 levels;
+    /// a DAG-CBOR map with a non-ASCII key adds one allocating pass that compares keys for
+    /// Unicode canonical equivalence.
     @inline(never)
     public static func validateDAGCBOR(
         _ bytes: RawSpan,
@@ -391,33 +393,34 @@ internal enum _CBORWireValidator {
 
     @usableFromInline
     internal struct _SkipFrame {
-        // kind: 0 = array, 1 = mapKey, 2 = mapValue, 3 = indefArray, 4 = indefMapKey, 5 = indefMapValue, 6 = tag
+        // kind: 0 = array, 1 = mapKey, 2 = mapValue, 3 = indefArray, 4 = indefMapKey, 5 = indefMapValue,
+        //       6 = tag (wrapped item not read yet), 7 = tag (wrapped item read),
+        //       8 = general-profile map whose key was read and whose value comes next
         var kind: UInt8
         var sawNonASCII: Bool
         var remaining: Int
         var prevKeyStart: Int
         var prevKeyLen: Int
-        var mapBodyStart: Int
-        var entryCount: Int
 
         @inline(__always)
         init(
             kind: UInt8,
-            remaining: Int = 0,
-            mapBodyStart: Int = 0
+            remaining: Int = 0
         ) {
             self.kind = kind
             self.sawNonASCII = false
             self.remaining = remaining
             self.prevKeyStart = -1
             self.prevKeyLen = 0
-            self.mapBodyStart = mapBodyStart
-            self.entryCount = 0
         }
     }
 
-    /// Cold NFC/NFD collision check over an already-validated DAG-CBOR map starting at `mapBodyStart`.
-    /// Uses an inline stack buffer for maps with up to 16 keys.
+    /// Cold NFC/NFD collision check over the direct keys of one already-validated DAG-CBOR map whose
+    /// first key starts at `mapBodyStart`. Uses an inline stack buffer for maps with up to 16 keys.
+    ///
+    /// Values are stepped over structurally. They were validated, and their own maps checked, when
+    /// they were decoded or skipped; validating them again here would repeat that work once for
+    /// every enclosing map, which doubles the cost of each extra nesting level.
     @usableFromInline
     @inline(never)
     @_optimize(size)
@@ -428,26 +431,30 @@ internal enum _CBORWireValidator {
         pairCount: Int,
         options: NewCBORDecoder.Options
     ) throws(CBORError) {
+        guard pairCount >= 2 else { return }
         var offset = mapBodyStart
         var stackSlices = InlineArray<16, (start: Int, len: Int)>(repeating: (0, 0))
         var stackCount = 0
         var overflowSlices: [(start: Int, len: Int)] = []
 
         for _ in 0..<pairCount {
+            guard offset < end else { throw .unexpectedEndOfInput(offset: offset) }
+            let keyOffset = offset
             let initial = base[offset]
             offset &+= 1
-            let keyLen = Int(try readArgument(
+            let keyLen64 = try readArgument(
                 info: initial & 0x1F,
                 base: base,
                 offset: &offset,
                 end: end,
                 requireCanonical: true
-            ))
+            )
+            guard keyLen64 <= UInt64(end &- offset) else { throw .invalidLength(offset: keyOffset) }
+            let keyLen = Int(keyLen64)
             let keyStart = offset
-            let keyEnd = keyStart &+ keyLen
-            offset = keyEnd
+            offset = keyStart &+ keyLen
 
-            // Unicode canonical equivalence can cross the ASCII boundary (K and K).
+            // Unicode canonical equivalence can cross the ASCII boundary (K and K).
             // The caller already established that this map has a non-ASCII key.
             if stackCount < 16 {
                 stackSlices[stackCount] = (keyStart, keyLen)
@@ -462,21 +469,10 @@ internal enum _CBORWireValidator {
                 overflowSlices.append((keyStart, keyLen))
             }
 
-            // Skip already-validated value using a throwaway node budget.
-            var dummyNodes = Int.max
-            offset = try validateAndSkipItem(
-                base: base,
-                start: offset,
-                end: end,
-                initialDepth: 0,
-                nodesRemaining: &dummyNodes,
-                options: options,
-                allowSkippedFiniteFloat64: true
-            )
+            offset = try skipValidatedItem(base: base, start: offset, end: end)
         }
 
         if overflowSlices.isEmpty {
-            guard stackCount >= 2 else { return }
             for i in 0..<stackCount {
                 let si = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: stackSlices[i].start), count: stackSlices[i].len), isKnownASCII: false)
                 for j in (i &+ 1)..<stackCount {
@@ -487,25 +483,208 @@ internal enum _CBORWireValidator {
                 }
             }
         } else {
-            #if !hasFeature(Embedded)
-            var seen = Set<String>(minimumCapacity: overflowSlices.count)
-            for item in overflowSlices {
+            try checkKeysForCollisions(base: base, keys: overflowSlices[...])
+        }
+    }
+
+    /// Throws if two of `keys` (byte ranges of valid UTF-8 in `base`) are canonically equivalent.
+    @inline(never)
+    @_optimize(size)
+    private static func checkKeysForCollisions(
+        base: UnsafePointer<UInt8>,
+        keys: ArraySlice<(start: Int, len: Int)>
+    ) throws(CBORError) {
+        guard keys.count >= 2 else { return }
+        #if !hasFeature(Embedded)
+        if keys.count > 16 {
+            var seen = Set<String>(minimumCapacity: keys.count)
+            for item in keys {
                 let s = String(copying: UTF8Span(unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: item.start), count: item.len), isKnownASCII: false))
                 if !seen.insert(s).inserted {
                     throw .duplicateOrCollidingMapKey(offset: item.start)
                 }
             }
-            #else
-            for i in 0..<overflowSlices.count {
-                let si = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: overflowSlices[i].start), count: overflowSlices[i].len), isKnownASCII: false)
-                for j in (i &+ 1)..<overflowSlices.count {
-                    let sj = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: overflowSlices[j].start), count: overflowSlices[j].len), isKnownASCII: false)
-                    if si.isCanonicallyEquivalent(to: sj) {
-                        throw .duplicateOrCollidingMapKey(offset: overflowSlices[j].start)
-                    }
+            return
+        }
+        #endif
+        for i in keys.indices {
+            let si = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: keys[i].start), count: keys[i].len), isKnownASCII: false)
+            for j in (i &+ 1)..<keys.endIndex {
+                let sj = UTF8Span(unchecked: Span<UInt8>(_unsafeStart: base.advanced(by: keys[j].start), count: keys[j].len), isKnownASCII: false)
+                if si.isCanonicallyEquivalent(to: sj) {
+                    throw .duplicateOrCollidingMapKey(offset: keys[j].start)
                 }
             }
-            #endif
+        }
+    }
+
+    /// Steps over one well-formed, definite-length CBOR item without validating it and without a
+    /// stack: each container header adds the number of items it holds to a pending count.
+    /// Bounds are still checked, so unexpected input throws instead of reading out of range.
+    @usableFromInline
+    @inline(never)
+    internal static func skipValidatedItem(
+        base: UnsafePointer<UInt8>,
+        start: Int,
+        end: Int
+    ) throws(CBORError) -> Int {
+        var offset = start
+        var pending: UInt64 = 1
+        while pending > 0 {
+            pending &-= 1
+            guard offset < end else { throw .unexpectedEndOfInput(offset: offset) }
+            let itemOff = offset
+            let initial = base[offset]
+            offset &+= 1
+            let major = initial &>> 5
+            let info = initial & 0x1F
+            if major == 7 {
+                let width: Int
+                switch info {
+                case 24: width = 1
+                case 25: width = 2
+                case 26: width = 4
+                case 27: width = 8
+                case 31: throw .unexpectedBreak(offset: itemOff)
+                default: width = 0
+                }
+                guard end &- offset >= width else { throw .unexpectedEndOfInput(offset: offset) }
+                offset &+= width
+                continue
+            }
+            guard info != 31 else { throw .indefiniteLengthNotAllowed(offset: itemOff) }
+            let argument = try readArgument(info: info, base: base, offset: &offset, end: end, requireCanonical: false)
+            switch major {
+            case 2, 3:
+                guard argument <= UInt64(end &- offset) else { throw .invalidLength(offset: itemOff) }
+                offset &+= Int(argument)
+            case 4:
+                guard argument <= UInt64(end &- offset) else { throw .invalidLength(offset: itemOff) }
+                pending &+= argument
+            case 5:
+                guard argument <= UInt64((end &- offset) / 2) else { throw .invalidLength(offset: itemOff) }
+                pending &+= argument &* 2
+            case 6:
+                pending &+= 1
+            default:
+                break
+            }
+        }
+        return offset
+    }
+
+    private struct _CollisionFrame {
+        /// Array elements or map pairs that have not been started yet.
+        var remaining: Int
+        var isMap: Bool
+        var sawNonASCII: Bool
+        /// Index in the key log where this map's keys begin.
+        var keyBase: Int
+    }
+
+    /// Checks every map inside one already-validated DAG-CBOR item for canonically equivalent keys.
+    ///
+    /// This is a single pass. Keys go onto a log that is cut back when their map closes, so a map's
+    /// keys are compared without walking its values again and each byte is visited once however
+    /// deeply maps nest.
+    @inline(never)
+    @_optimize(size)
+    private static func checkNestedMapKeyCollisions(
+        base: UnsafePointer<UInt8>,
+        start: Int,
+        end: Int
+    ) throws(CBORError) {
+        var frames: [_CollisionFrame] = []
+        var keys: [(start: Int, len: Int)] = []
+        var offset = start
+        var atRoot = true
+        while true {
+            if atRoot {
+                atRoot = false
+            } else {
+                // Close finished containers, then start the next element or pair of the innermost open one.
+                var startedNext = false
+                while let top = frames.last {
+                    let topIdx = frames.count &- 1
+                    if top.remaining == 0 {
+                        if top.isMap {
+                            if top.sawNonASCII {
+                                try checkKeysForCollisions(base: base, keys: keys[top.keyBase...])
+                            }
+                            keys.removeSubrange(top.keyBase...)
+                        }
+                        frames.removeLast()
+                        continue
+                    }
+                    frames[topIdx].remaining &-= 1
+                    if top.isMap {
+                        guard offset < end else { throw .unexpectedEndOfInput(offset: offset) }
+                        let keyOffset = offset
+                        let initial = base[offset]
+                        offset &+= 1
+                        let keyLen64 = try readArgument(info: initial & 0x1F, base: base, offset: &offset, end: end, requireCanonical: true)
+                        guard keyLen64 <= UInt64(end &- offset) else { throw .invalidLength(offset: keyOffset) }
+                        let keyStart = offset
+                        let keyLen = Int(keyLen64)
+                        offset = keyStart &+ keyLen
+                        keys.append((keyStart, keyLen))
+                        if !top.sawNonASCII {
+                            let (_, isASCII) = validateUTF8(base: base, start: keyStart, end: offset)
+                            if !isASCII { frames[topIdx].sawNonASCII = true }
+                        }
+                    }
+                    startedNext = true
+                    break
+                }
+                if !startedNext { return }
+            }
+
+            // Read one item. A tag is followed directly by the item it wraps.
+            var readWrappedItem: Bool
+            repeat {
+                readWrappedItem = false
+                guard offset < end else { throw .unexpectedEndOfInput(offset: offset) }
+                let itemOff = offset
+                let initial = base[offset]
+                offset &+= 1
+                let major = initial &>> 5
+                let info = initial & 0x1F
+                if major == 7 {
+                    let width: Int
+                    switch info {
+                    case 24: width = 1
+                    case 25: width = 2
+                    case 26: width = 4
+                    case 27: width = 8
+                    case 31: throw .unexpectedBreak(offset: itemOff)
+                    default: width = 0
+                    }
+                    guard end &- offset >= width else { throw .unexpectedEndOfInput(offset: offset) }
+                    offset &+= width
+                    continue
+                }
+                guard info != 31 else { throw .indefiniteLengthNotAllowed(offset: itemOff) }
+                let argument = try readArgument(info: info, base: base, offset: &offset, end: end, requireCanonical: false)
+                switch major {
+                case 2, 3:
+                    guard argument <= UInt64(end &- offset) else { throw .invalidLength(offset: itemOff) }
+                    offset &+= Int(argument)
+                case 4:
+                    guard argument <= UInt64(end &- offset) else { throw .invalidLength(offset: itemOff) }
+                    if argument > 0 {
+                        frames.append(_CollisionFrame(remaining: Int(argument), isMap: false, sawNonASCII: false, keyBase: 0))
+                    }
+                case 5:
+                    guard argument <= UInt64((end &- offset) / 2) else { throw .invalidLength(offset: itemOff) }
+                    if argument > 0 {
+                        frames.append(_CollisionFrame(remaining: Int(argument), isMap: true, sawNonASCII: false, keyBase: keys.count))
+                    }
+                case 6:
+                    readWrappedItem = true
+                default:
+                    break
+                }
+            } while readWrappedItem
         }
     }
 
@@ -530,12 +709,12 @@ internal enum _CBORWireValidator {
             guard _fastPath(initialDepth &+ count < limit) else {
                 throw .depthLimitExceeded(offset: offset)
             }
-            if _fastPath(count < 65 && overflow.isEmpty) {
+            if _fastPath(count < frames.count && overflow.isEmpty) {
                 frames[count] = frame
             } else {
                 if overflow.isEmpty {
-                    overflow.reserveCapacity(130)
-                    for index in 0..<65 {
+                    overflow.reserveCapacity(frames.count &* 2)
+                    for index in 0..<frames.count {
                         overflow.append(frames[index])
                     }
                 }
@@ -552,7 +731,7 @@ internal enum _CBORWireValidator {
     }
 
     /// Non-recursive iterative CBOR validator and skipper.
-    /// Keeps the first 65 traversal frames in temporary stack storage.
+    /// Keeps the first 30 traversal frames in temporary stack storage.
     @usableFromInline
     @inline(never)
     internal static func validateAndSkipItem(
@@ -564,9 +743,10 @@ internal enum _CBORWireValidator {
         options: NewCBORDecoder.Options,
         allowSkippedFiniteFloat64: Bool
     ) throws(CBORError) -> Int {
-        var storage = InlineArray<65, _SkipFrame>(repeating: _SkipFrame(kind: 0))
-        var span = storage.mutableSpan
-        return try span.withUnsafeMutableBufferPointer { frames throws(CBORError) in
+        // 30 frames of 32 bytes is 960 bytes, inside the 1,024 bytes `withUnsafeTemporaryAllocation`
+        // keeps on the stack. The buffer is left uninitialised, so skipping a scalar costs nothing
+        // here; deeper nesting spills to the heap inside `_SkipStack`.
+        return try withUnsafeTemporaryAllocation(of: _SkipFrame.self, capacity: 30) { frames throws(CBORError) in
             var stack = _SkipStack(frames: frames)
             return try scanItem(
                 base: base,
@@ -597,6 +777,8 @@ internal enum _CBORWireValidator {
         let maxElems = options.maximumContainerElements
 
         var offset = start
+        // Set when a DAG-CBOR map with a non-ASCII key closes; the keys are compared once at the end.
+        var needsKeyCollisionPass = false
 
         // Loop until the stack is empty and we have consumed the top-level item.
         var readingTop = true
@@ -656,25 +838,18 @@ internal enum _CBORWireValidator {
                             }
                             top.prevKeyStart = kStart
                             top.prevKeyLen = kLen
-                            top.entryCount &+= 1
                             top.kind = 2 // mapValue next
                             stack[topIdx] = top
                             needNextItem = true
                         } else {
-                            // .rfc8949: key can be any CBOR item
-                            top.kind = 2
+                            // .rfc8949: the key can be any CBOR item. Read it, then the value.
+                            top.kind = 8
                             stack[topIdx] = top
                             needNextItem = true
                         }
                     } else {
                         if _slowPath(isDAG && top.sawNonASCII) {
-                            try checkMapNonASCIICollisions(
-                                base: base,
-                                mapBodyStart: top.mapBodyStart,
-                                end: end,
-                                pairCount: top.entryCount,
-                                options: options
-                            )
+                            needsKeyCollisionPass = true
                         }
                         stack.pop()
                     }
@@ -708,8 +883,16 @@ internal enum _CBORWireValidator {
                     top.kind = 4
                     stack[topIdx] = top
                     needNextItem = true
-                case 6: // tag body finished
+                case 6: // tag: read the item it wraps
+                    top.kind = 7
+                    stack[topIdx] = top
+                    needNextItem = true
+                case 7: // tag: wrapped item finished
                     stack.pop()
+                case 8: // general-profile map: key finished, read the value
+                    top.kind = 2
+                    stack[topIdx] = top
+                    needNextItem = true
                 default:
                     break
                 }
@@ -822,7 +1005,7 @@ internal enum _CBORWireValidator {
                     }
                     let count = Int(count64)
                     if count > 0 {
-                        try stack.push(_SkipFrame(kind: 1, remaining: count, mapBodyStart: offset), initialDepth: initialDepth, limit: maxDepth, at: offset)
+                        try stack.push(_SkipFrame(kind: 1, remaining: count), initialDepth: initialDepth, limit: maxDepth, at: offset)
                     } else {
                         guard _fastPath(initialDepth &+ stack.count < maxDepth) else {
                             throw .depthLimitExceeded(offset: itemOff)
@@ -878,14 +1061,14 @@ internal enum _CBORWireValidator {
                     let s = base[offset]
                     guard s >= 32 else { throw .invalidSimpleValue(value: s, offset: itemOff) }
                     offset &+= 1
-                case 25: // float16
-                    guard !options.disallowFloats else {
+                case 25: // float16 (DAG-CBOR floats are always 64-bit)
+                    guard !options.disallowFloats && !isDAG else {
                         throw .floatNotAllowed(offset: itemOff)
                     }
                     guard end &- offset >= 2 else { throw .unexpectedEndOfInput(offset: offset) }
                     offset &+= 2
-                case 26: // float32
-                    guard !options.disallowFloats else {
+                case 26: // float32 (DAG-CBOR floats are always 64-bit)
+                    guard !options.disallowFloats && !isDAG else {
                         throw .floatNotAllowed(offset: itemOff)
                     }
                     guard end &- offset >= 4 else { throw .unexpectedEndOfInput(offset: offset) }
@@ -899,6 +1082,11 @@ internal enum _CBORWireValidator {
                         let bits = loadBE64(base, at: offset)
                         let d = Double(bitPattern: bits)
                         guard d.isFinite else {
+                            throw .nonFiniteFloatNotAllowed(offset: itemOff)
+                        }
+                    } else if isDAG {
+                        // DAG-CBOR has no NaN or infinity.
+                        guard Double(bitPattern: loadBE64(base, at: offset)).isFinite else {
                             throw .nonFiniteFloatNotAllowed(offset: itemOff)
                         }
                     }
@@ -918,6 +1106,9 @@ internal enum _CBORWireValidator {
             }
         }
 
+        if _slowPath(needsKeyCollisionPass) {
+            try checkNestedMapKeyCollisions(base: base, start: start, end: offset)
+        }
         return offset
     }
 

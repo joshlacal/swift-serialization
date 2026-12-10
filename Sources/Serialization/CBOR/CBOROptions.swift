@@ -22,8 +22,13 @@ public enum CBORProfile: Sendable, Hashable {
     /// - Canonical minimal big-endian integers and lengths
     /// - No indefinite-length items or `0xff` break codes
     /// - Valid UTF-8 major-3 map keys sorted strictly by `(utf8ByteLength, utf8Bytes)`
-    /// - No floating-point values (unless `allowFiniteFloat64InSkippedFields` is enabled on decode)
-    /// - Tag 42 only, containing a major-2 byte string starting with `0x00` and length > 1
+    /// - No two keys of one map that are canonically equivalent under Unicode, such as a
+    ///   precomposed and a decomposed "é". DAG-CBOR itself compares key bytes, so this is stricter:
+    ///   it keeps every accepted map loadable into a Swift dictionary keyed by `String`.
+    /// - No floating-point values (unless `allowFiniteFloat64InSkippedFields` is enabled on decode).
+    ///   A decoder that turns `disallowFloats` off accepts finite 64-bit floats only.
+    /// - Tag 42 only, containing a major-2 byte string starting with `0x00` and length > 1.
+    ///   The CID inside that byte string is not parsed here; the type that decodes the link does that.
     case dagCBOR
 }
 

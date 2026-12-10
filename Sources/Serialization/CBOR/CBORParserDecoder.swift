@@ -531,8 +531,11 @@ public struct CBORParserDecoder: CBORDecoderProtocol, ~Escapable {
             let info = initial & 0x1F
             let off = reader.readOffset
             let end = reader.endOffset
+            // DAG-CBOR floats are always 64-bit and finite.
+            let isDAG = options[].profile == .dagCBOR
             switch info {
             case 25:
+                guard !isDAG else { try _throwCBOR(.floatNotAllowed(offset: itemOff)) }
                 guard end &- off >= 2 else { try _throwCBOR(.unexpectedEndOfInput(offset: off)) }
                 let bits = reader.bytes.withUnsafeBytes { raw in
                     _CBORWireValidator.loadBE16(raw.baseAddress!.assumingMemoryBound(to: UInt8.self), at: off)
@@ -540,6 +543,7 @@ public struct CBORParserDecoder: CBORDecoderProtocol, ~Escapable {
                 reader.readOffset = off &+ 2
                 return _CBORWireValidator.decodeFloat16(bits)
             case 26:
+                guard !isDAG else { try _throwCBOR(.floatNotAllowed(offset: itemOff)) }
                 guard end &- off >= 4 else { try _throwCBOR(.unexpectedEndOfInput(offset: off)) }
                 let bits = reader.bytes.withUnsafeBytes { raw in
                     _CBORWireValidator.loadBE32(raw.baseAddress!.assumingMemoryBound(to: UInt8.self), at: off)
@@ -551,8 +555,12 @@ public struct CBORParserDecoder: CBORDecoderProtocol, ~Escapable {
                 let bits = reader.bytes.withUnsafeBytes { raw in
                     _CBORWireValidator.loadBE64(raw.baseAddress!.assumingMemoryBound(to: UInt8.self), at: off)
                 }
+                let value = Double(bitPattern: bits)
+                guard !isDAG || value.isFinite else {
+                    try _throwCBOR(.nonFiniteFloatNotAllowed(offset: itemOff))
+                }
                 reader.readOffset = off &+ 8
-                return Double(bitPattern: bits)
+                return value
             default:
                 try _throwCBOR(.typeMismatch(expected: "floating-point number", actual: "simple(\(info))", offset: itemOff))
             }
