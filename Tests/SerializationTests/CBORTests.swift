@@ -11,12 +11,48 @@
 //===----------------------------------------------------------------------===//
 
 import Testing
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 #if canImport(FoundationEssentials)
 import FoundationEssentials
 #elseif FOUNDATION_FRAMEWORK
 import Foundation
 #endif
 import SIMDSerialization
+
+#if canImport(Darwin) || canImport(Glibc)
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private func withCBORGuardPage<R>(
+    _ bytes: [UInt8],
+    _ body: (RawSpan) -> R
+) -> R {
+    let pageSize = Int(getpagesize())
+    precondition(bytes.count <= pageSize, "Guard-page payload must fit in one page")
+    #if canImport(Darwin)
+    let anonFlag = MAP_ANON
+    #else
+    let anonFlag = MAP_ANONYMOUS
+    #endif
+    let base = mmap(nil, pageSize * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | anonFlag, -1, 0)
+    precondition(base != MAP_FAILED && base != nil, "mmap failed")
+    defer { _ = munmap(base, pageSize * 2) }
+
+    let guardPage = base!.advanced(by: pageSize)
+    precondition(mprotect(guardPage, pageSize, PROT_NONE) == 0, "mprotect(PROT_NONE) failed")
+
+    let startPtr = base!.advanced(by: pageSize - bytes.count)
+    if !bytes.isEmpty {
+        bytes.withUnsafeBytes { src in
+            startPtr.copyMemory(from: src.baseAddress!, byteCount: bytes.count)
+        }
+    }
+    let rawBuf = UnsafeRawBufferPointer(start: startPtr, count: bytes.count)
+    return body(RawSpan(_unsafeBytes: rawBuf))
+}
+#endif
 
 private func hexBytes(_ hex: String) -> [UInt8] {
     var out = [UInt8]()
@@ -809,4 +845,76 @@ struct CBORTests {
             _ = try decodeDAG(CanonicalOrderRecord.self, dupRFCWire)
         }
     }
+
+    #if canImport(Darwin) || canImport(Glibc)
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test func guardPageTruncatedCBORInputs() throws {
+        // Test every truncated prefix 0..<count flush against a PROT_NONE guard page.
+        let inner = CanonicalOrderRecord(
+            longFieldName: "café-long-utf8-payload-exceeding-16-bytes-for-simd16",
+            z: Int.min,
+            aa: true,
+            b: [0x00, 0x01, 0x02, 0xFF],
+            withDefault: 77
+        )
+        let env = MultiFormatEnvelope(
+            kind: "app.bsky.feed.post",
+            seq: Int64.max,
+            payload: [UInt8](repeating: 0xAB, count: 40),
+            nested: inner
+        )
+        let fullEnv = try encodeDAG(env)
+        for prefixLen in 0..<fullEnv.count {
+            let prefix = Array(fullEnv.prefix(prefixLen))
+            let allFailed = withCBORGuardPage(prefix) { span -> Bool in
+                let a = (try? NewCBORDecoder.validateDAGCBOR(span)) == nil
+                let b = (try? NewCBORDecoder(options: .dagCBOR).decode(MultiFormatEnvelope.self, from: span)) == nil
+                let c = (try? NewCBORDecoder(options: .dagCBOR).decode(CBORPrimitive.self, from: span)) == nil
+                return a && b && c
+            }
+            #expect(allFailed)
+        }
+        let fullOk = withCBORGuardPage(fullEnv) { span -> Bool in
+            let validated = try? NewCBORDecoder.validateDAGCBOR(span)
+            let decoded = try? NewCBORDecoder(options: .dagCBOR).decode(MultiFormatEnvelope.self, from: span)
+            return validated == fullEnv.count && decoded == env
+        }
+        #expect(fullOk)
+
+        // Also guard-page test Tag 42 CID, >23-byte keys, and RFC 8949 indefinite-length / float payloads.
+        let cidPayload = [UInt8](repeating: 0x55, count: 36)
+        let tag42Owned = try NewCBOREncoder(options: .dagCBOR).withEncoder { enc throws(CodingError.Encoding) in
+            try enc.encodeTaggedBytes(tag: 42, prefixByte: 0x00, cidPayload.span.bytes)
+        }
+        let tag42Bytes = tag42Owned.span.withUnsafeBufferPointer { Array($0) }
+        for prefixLen in 0..<tag42Bytes.count {
+            let prefix = Array(tag42Bytes.prefix(prefixLen))
+            let allFailed = withCBORGuardPage(prefix) { span -> Bool in
+                let a = (try? NewCBORDecoder.validateDAGCBOR(span)) == nil
+                let b = (try? NewCBORDecoder(options: .dagCBOR).withDecoder(from: span) { dec throws(CodingError.Decoding) in
+                    try dec.decodeTaggedBytes(expectedTag: 42, prefixByte: 0x00) { _ in () }
+                }) == nil
+                return a && b
+            }
+            #expect(allFailed)
+        }
+
+        let indefAndFloat = hexBytes("bf6161fb400c00000000000061627f63666f6f63626172ffff")
+        for prefixLen in 0..<indefAndFloat.count {
+            let prefix = Array(indefAndFloat.prefix(prefixLen))
+            let failed = withCBORGuardPage(prefix) { span -> Bool in
+                (try? NewCBORDecoder(options: .rfc8949).decode(CBORPrimitive.self, from: span)) == nil
+            }
+            #expect(failed)
+        }
+        let indefOk = withCBORGuardPage(indefAndFloat) { span -> Bool in
+            guard let prim = try? NewCBORDecoder(options: .rfc8949).decode(CBORPrimitive.self, from: span),
+                  case .map(let pairs) = prim else {
+                return false
+            }
+            return pairs.count == 2
+        }
+        #expect(indefOk)
+    }
+    #endif
 }
