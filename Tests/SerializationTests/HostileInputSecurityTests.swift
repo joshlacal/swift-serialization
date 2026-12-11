@@ -755,10 +755,11 @@ struct JSONDecoderDepthAndDuplicateKeyTests {
         #expect(decodeError(JSONPrimitive.self, "[]", options: none) != nil)
         #expect(decodeError(JSONPrimitive.self, "{}", options: none) != nil)
         #expect(decodeError(Int.self, "7", options: none) == nil)
-        // The default still accepts 512 levels. Not on Windows: 512 levels of
-        // JSONPrimitive overflow the 1 MiB test thread stack in a debug build,
-        // which is why callers on small stacks should pass a lower limit.
-        #if !os(Windows)
+        // The default still accepts 512 levels. Not on Windows or Android: 512
+        // levels of JSONPrimitive can overflow their smaller test thread stacks
+        // in a debug build, which is why callers on small stacks should pass a
+        // lower limit.
+        #if !os(Windows) && !os(Android)
         #expect(decodeError(JSONPrimitive.self, nestedArrays(512)) == nil)
         #expect(decodeError(JSONPrimitive.self, nestedArrays(513)) != nil)
         #endif
