@@ -690,6 +690,14 @@ private struct HostileOnlyA: Equatable, JSONDecodable {
     }
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private indirect enum HostileNestedArray: JSONDecodable {
+    case list([HostileNestedArray])
+    static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> HostileNestedArray {
+        .list(try decoder.decode([HostileNestedArray].self, sizeHint: 0))
+    }
+}
+
 private func nestedArrays(_ depth: Int) -> String {
     String(repeating: "[", count: depth) + String(repeating: "]", count: depth)
 }
@@ -755,11 +763,12 @@ struct JSONDecoderDepthAndDuplicateKeyTests {
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("JSONPrimitiveDecoder honours maximumRecursionDepth")
     func depthOptionOnPrimitiveDecoder() throws {
+        // A JSONPrimitive target is returned as-is, so walk the tree with a recursive type.
         let deep = try NewJSONDecoder().decode(JSONPrimitive.self, from: Array(nestedArrays(40).utf8).span.bytes)
         var shallowLimit = JSONPrimitiveDecoder(value: deep, options: .init(maximumRecursionDepth: 20))
-        #expect(throws: CodingError.Decoding.self) { _ = try shallowLimit.decode(JSONPrimitive.self) }
+        #expect(throws: CodingError.Decoding.self) { _ = try shallowLimit.decode(HostileNestedArray.self) }
         var roomyLimit = JSONPrimitiveDecoder(value: deep, options: .init(maximumRecursionDepth: 80))
-        #expect(try roomyLimit.decode(JSONPrimitive.self) == deep)
+        _ = try roomyLimit.decode(HostileNestedArray.self)
     }
 
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
@@ -772,11 +781,11 @@ struct JSONDecoderDepthAndDuplicateKeyTests {
             (#"{"a":{"b":1},"a":2}"#, "a", 13),
             (#"{"x":[0,{"y":{"k":1,"k":[]}}]}"#, "x[1].y.k", nil),
             // An escape spelling the same key.
-            (#"{"a":1,"a":2}"#, "a", 7),
-            (#"{"a\"b":1,"a"b":2}"#, "a\"b", nil),
+            (#"{"a":1,"\u0061":2}"#, "a", 7),
+            (#"{"a\"b":1,"a\u0022b":2}"#, "a\"b", nil),
             // Canonically equivalent spellings, as a [String: Value] would merge them.
             ("{\"caf\u{E9}\":1,\"cafe\\u0301\":2}", "cafe\u{301}", nil),
-            (#"{"K":1,"K":2}"#, "\u{212A}", nil),
+            (#"{"K":1,"\u212A":2}"#, "\u{212A}", nil),
             // Past the pairwise limit, where keys go into a set.
             ("{" + (0..<20).map { "\"k\($0)\":\($0)" }.joined(separator: ",") + ",\"k5\":0}", "k5", nil),
             // Trailing commas are accepted by the parser and do not hide a repeat.

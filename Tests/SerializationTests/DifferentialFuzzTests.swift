@@ -582,7 +582,10 @@ struct DifferentialFuzzTests {
             // Typed and skip paths accept one trailing comma by design (see ParserState.skipValue); apart from
             // that they must agree with raw-slice capture exactly.
             let tolerant = StrictJSONReference.accepts(doc, allowTrailingComma: true)
-            if tolerant != expected { tolerantOnly += 1 }
+            // Counted without duplicate rejection: the generator reuses a few keys, so most documents that
+            // differ only by a trailing comma also repeat a key and are refused for that.
+            if StrictJSONReference.accepts(doc, allowTrailingComma: true, rejectDuplicateKeys: false)
+                != StrictJSONReference.accepts(doc, rejectDuplicateKeys: false) { tolerantOnly += 1 }
             let primitive = decodes(JSONPrimitive.self, doc)
             if (primitive != nil) != tolerant { log.fail("primitive-accept(prim=\(primitive != nil),raw=\(raw != nil))", show(doc)) }
 

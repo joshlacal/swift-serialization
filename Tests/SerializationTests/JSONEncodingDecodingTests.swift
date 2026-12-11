@@ -1119,8 +1119,14 @@ struct JSONEncodingDecodingTests {
 }
 """.data(using: .utf8)!
         
-        let dict = try NewJSONDecoder().decode([String:Bool].self, from: json)
+        // The two keys are canonically equivalent, so they are the same Swift String: refused as a
+        // repeated key by default, merged to the first occurrence when repeats are allowed.
+        #expect(throws: (any Error).self) {
+            try NewJSONDecoder().decode([String:Bool].self, from: json)
+        }
+        let dict = try NewJSONDecoder(options: .init(rejectsDuplicateKeys: false)).decode([String:Bool].self, from: json)
         #expect(dict.count == 1)
+        #expect(dict["caf\u{E9}"] == true)
     }
     
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
