@@ -66,8 +66,10 @@ private enum Tagged: Equatable, JSONDecodable {
 @Suite("skipValue strictness and peekField contract")
 struct SkipValueStrictnessTests {
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-    private func decode<T: JSONDecodable>(_: T.Type, _ bytes: [UInt8]) throws(CodingError.Decoding) -> T {
-        try NewJSONDecoder().decode(T.self, from: Data(bytes).bytes)
+    private func decode<T: JSONDecodable>(
+        _: T.Type, _ bytes: [UInt8], options: NewJSONDecoder.Options = .init()
+    ) throws(CodingError.Decoding) -> T {
+        try NewJSONDecoder(options: options).decode(T.self, from: Data(bytes).bytes)
     }
 
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
@@ -131,11 +133,11 @@ struct SkipValueStrictnessTests {
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("peekField: first matching key wins on duplicates")
     func peekFieldFirstMatchWins() throws {
-        #expect(try decode(Tagged.self, Array(#"{"$type":"first","$type":"second","a":1}"#.utf8)) == .first(1))
-        #expect(try decode(Tagged.self, Array(#"{"a":2,"$type":"second","$type":"first"}"#.utf8)) == .second(2))
+        #expect(try decode(Tagged.self, Array(#"{"$type":"first","$type":"second","a":1}"#.utf8), options: .init(rejectsDuplicateKeys: false)) == .first(1))
+        #expect(try decode(Tagged.self, Array(#"{"a":2,"$type":"second","$type":"first"}"#.utf8), options: .init(rejectsDuplicateKeys: false)) == .second(2))
         // Escaped spelling of the key participates in first-match ordering too.
-        #expect(try decode(Tagged.self, Array(#"{"$type":"second","$type":"first","a":3}"#.utf8)) == .second(3))
-        #expect(try decode(Tagged.self, Array(#"{"$type":"first","$type":"second","a":4}"#.utf8)) == .first(4))
+        #expect(try decode(Tagged.self, Array(#"{"$type":"second","$type":"first","a":3}"#.utf8), options: .init(rejectsDuplicateKeys: false)) == .second(3))
+        #expect(try decode(Tagged.self, Array(#"{"$type":"first","$type":"second","a":4}"#.utf8), options: .init(rejectsDuplicateKeys: false)) == .first(4))
     }
 
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)

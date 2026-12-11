@@ -23,6 +23,9 @@
 // 4. Seeded fuzzing: generated DAG-CBOR documents, every truncation, random mutations and a
 //    corpus of hostile headers must be refused or round-trip exactly, never crash. Run this
 //    suite under `swift test --sanitize=address` to also catch out-of-bounds access.
+// 5. JSON decode: `maximumRecursionDepth` is a caller option, honoured by the parser, the
+//    skip path and JSONPrimitiveDecoder, and objects that repeat a key are refused by default
+//    (`rejectsDuplicateKeys`), including objects the decoded type skips.
 
 import Testing
 #if canImport(Foundation)
@@ -662,5 +665,216 @@ struct JSONDecoderHostileInputTests {
             _ = try? NewJSONDecoder().decode(Int64.self, from: bytes.span.bytes)
             _ = try? NewJSONDecoder().decode(String.self, from: bytes.span.bytes)
         }
+    }
+}
+
+// MARK: - JSON nesting depth option and repeated keys
+
+/// Reads only `"a"`; every other member is skipped without being decoded.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private struct HostileOnlyA: Equatable, JSONDecodable {
+    let a: Int
+
+    static func decode(from decoder: inout some JSONDecoderProtocol & ~Escapable) throws(CodingError.Decoding) -> HostileOnlyA {
+        try decoder.decodeStruct { s throws(CodingError.Decoding) in
+            var a: Int?
+            var isA = false
+            try s.decodeEachField { f throws(CodingError.Decoding) in
+                isA = f.matches("a")
+            } andValue: { v throws(CodingError.Decoding) in
+                if isA { a = try v.decode(Int.self) }
+            }
+            guard let a else { throw CodingError.dataCorrupted(debugDescription: "missing a") }
+            return HostileOnlyA(a: a)
+        }
+    }
+}
+
+private func nestedArrays(_ depth: Int) -> String {
+    String(repeating: "[", count: depth) + String(repeating: "]", count: depth)
+}
+
+private func number(_ text: String) -> JSONPrimitive {
+    .number(.init(extendedPrecisionRepresentation: text))
+}
+
+/// Decodes `json` and returns the error, or nil when it decoded.
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private func decodeError<T: JSONDecodable>(
+    _ type: T.Type, _ json: String, options: NewJSONDecoder.Options = .init()
+) -> CodingError.Decoding? {
+    let bytes = Array(json.utf8)
+    do throws(CodingError.Decoding) {
+        _ = try NewJSONDecoder(options: options).decode(T.self, from: bytes.span.bytes)
+        return nil
+    } catch {
+        return error
+    }
+}
+
+@Suite("JSON decoder depth option and duplicate keys")
+struct JSONDecoderDepthAndDuplicateKeyTests {
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("The defaults are a 512 nesting limit and refusing repeated keys")
+    func defaults() {
+        let options = NewJSONDecoder.Options()
+        #expect(options.maximumRecursionDepth == 512)
+        #expect(options.rejectsDuplicateKeys)
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("maximumRecursionDepth is honoured by typed decoding and by the skip path")
+    func depthOptionOnTheParser() {
+        for limit in [1, 3, 64] {
+            let options = NewJSONDecoder.Options(maximumRecursionDepth: limit)
+            #expect(decodeError(JSONPrimitive.self, nestedArrays(limit), options: options) == nil, "limit \(limit)")
+            let tooDeep = decodeError(JSONPrimitive.self, nestedArrays(limit + 1), options: options)
+            #expect(tooDeep != nil, "limit \(limit)")
+            if let tooDeep, case .dataCorrupted = tooDeep.kind {} else {
+                Issue.record("Expected dataCorrupted for depth \(limit + 1) at limit \(limit), got \(String(describing: tooDeep))")
+            }
+            // The same limit applies to members a struct skips: the outer object is one level.
+            if limit >= 2 {
+                let skippedAtLimit = #"{"x":"# + nestedArrays(limit - 1) + #","a":1}"#
+                let skippedTooDeep = #"{"x":"# + nestedArrays(limit) + #","a":1}"#
+                #expect(decodeError(HostileOnlyA.self, skippedAtLimit, options: options) == nil, "limit \(limit)")
+                #expect(decodeError(HostileOnlyA.self, skippedTooDeep, options: options) != nil, "limit \(limit)")
+            }
+        }
+        // A limit below 1 refuses every container but still decodes scalars.
+        let none = NewJSONDecoder.Options(maximumRecursionDepth: 0)
+        #expect(decodeError(JSONPrimitive.self, "[]", options: none) != nil)
+        #expect(decodeError(JSONPrimitive.self, "{}", options: none) != nil)
+        #expect(decodeError(Int.self, "7", options: none) == nil)
+        // The default still accepts 512 levels.
+        #expect(decodeError(JSONPrimitive.self, nestedArrays(512)) == nil)
+        #expect(decodeError(JSONPrimitive.self, nestedArrays(513)) != nil)
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("JSONPrimitiveDecoder honours maximumRecursionDepth")
+    func depthOptionOnPrimitiveDecoder() throws {
+        let deep = try NewJSONDecoder().decode(JSONPrimitive.self, from: Array(nestedArrays(40).utf8).span.bytes)
+        var shallowLimit = JSONPrimitiveDecoder(value: deep, options: .init(maximumRecursionDepth: 20))
+        #expect(throws: CodingError.Decoding.self) { _ = try shallowLimit.decode(JSONPrimitive.self) }
+        var roomyLimit = JSONPrimitiveDecoder(value: deep, options: .init(maximumRecursionDepth: 80))
+        #expect(try roomyLimit.decode(JSONPrimitive.self) == deep)
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Repeated keys are refused with the key's path and byte offset")
+    func repeatedKeysAreRefused() {
+        let cases: [(json: String, path: String, offset: Int?)] = [
+            (#"{"a":1,"a":2}"#, "a", 7),
+            (#"{"x":{"k":1,"k":2}}"#, "x.k", 12),
+            (#"[{"a":1},{"b":1,"b":2}]"#, "[1].b", 16),
+            (#"{"a":{"b":1},"a":2}"#, "a", 13),
+            (#"{"x":[0,{"y":{"k":1,"k":[]}}]}"#, "x[1].y.k", nil),
+            // An escape spelling the same key.
+            (#"{"a":1,"a":2}"#, "a", 7),
+            (#"{"a\"b":1,"a"b":2}"#, "a\"b", nil),
+            // Canonically equivalent spellings, as a [String: Value] would merge them.
+            ("{\"caf\u{E9}\":1,\"cafe\\u0301\":2}", "cafe\u{301}", nil),
+            (#"{"K":1,"K":2}"#, "\u{212A}", nil),
+            // Past the pairwise limit, where keys go into a set.
+            ("{" + (0..<20).map { "\"k\($0)\":\($0)" }.joined(separator: ",") + ",\"k5\":0}", "k5", nil),
+            // Trailing commas are accepted by the parser and do not hide a repeat.
+            (#"{"a":1,"a":2,}"#, "a", 7),
+        ]
+        for (json, path, offset) in cases {
+            guard let error = decodeError(JSONPrimitive.self, json) else {
+                Issue.record("Accepted a repeated key: \(json)")
+                continue
+            }
+            if case .dataCorrupted = error.kind {} else { Issue.record("Wrong error kind for \(json): \(error.kind)") }
+            #expect(error.userDebugDescription?.contains("Duplicate key") == true, "\(json)")
+            #expect(error.codingPath?.description == path, "\(json): \(String(describing: error.codingPath))")
+            if let offset {
+                #expect(error.sourceLocation?.byteOffset == offset, "\(json)")
+            }
+        }
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Distinct keys, the same key in different objects, and keys that only look alike are accepted")
+    func distinctKeysAreAccepted() {
+        let accepted = [
+            #"{"a":1,"b":2}"#,
+            #"[{"a":1},{"a":2}]"#,
+            #"{"a":{"a":{"a":1}}}"#,
+            #"{"a":{"b":1},"b":2}"#,
+            #"{"a":"b","b":"a"}"#,
+            #"{"a":["a","a"],"b":{"a":1}}"#,
+            #"{"a\"b":1,"a\\b":2}"#,
+            #"{"A":1,"a":2}"#,
+            #"{"":1,"x":{"":2}}"#,
+            "{" + (0..<40).map { "\"k\($0)\":\($0)" }.joined(separator: ",") + "}",
+        ]
+        for json in accepted {
+            #expect(decodeError(JSONPrimitive.self, json) == nil, "\(json)")
+        }
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("A repeated key inside a member the struct skips is still refused")
+    func repeatedKeyInSkippedMember() {
+        #expect(decodeError(HostileOnlyA.self, #"{"x":{"k":1,"j":2},"a":1}"#) == nil)
+        #expect(decodeError(HostileOnlyA.self, #"{"x":{"k":1,"k":2},"a":1}"#) != nil)
+        #expect(decodeError(HostileOnlyA.self, #"{"x":[{"k":1,"k":2}],"a":1}"#) != nil)
+        // The field the struct reads, repeated with a different value.
+        #expect(decodeError(HostileOnlyA.self, #"{"a":1,"a":2}"#) != nil)
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("Brace-less input and UTF8Span input are checked too")
+    func otherEntryPoints() throws {
+        let braceLess = NewJSONDecoder(options: .init(assumesTopLevelDictionary: true))
+        do throws(CodingError.Decoding) {
+            _ = try braceLess.decode([String: Int].self, from: Array(#""a":1,"a":2"#.utf8).span.bytes)
+            Issue.record("Brace-less input accepted a repeated key")
+        } catch {
+            #expect(error.codingPath?.description == "a")
+            // The offset is in the caller's input, not in the wrapped copy.
+            #expect(error.sourceLocation?.byteOffset == 6)
+        }
+        #expect(try braceLess.decode([String: Int].self, from: Array(#""a":1,"b":2"#.utf8).span.bytes) == ["a": 1, "b": 2])
+
+        let json = #"{"a":1,"a":2}"#
+        let fromSpan: CodingError.Decoding? = json.utf8Span.span.withUnsafeBytes { raw in
+            let utf8 = UTF8Span(unchecked: Span<UInt8>(_bytes: RawSpan(_unsafeBytes: raw)))
+            do throws(CodingError.Decoding) {
+                _ = try NewJSONDecoder().decode([String: Int].self, from: utf8)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        #expect(fromSpan?.codingPath?.description == "a")
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("rejectsDuplicateKeys false keeps the first occurrence")
+    func optOutKeepsFirstOccurrence() throws {
+        let firstWins = NewJSONDecoder(options: .init(rejectsDuplicateKeys: false))
+        #expect(try firstWins.decode([String: Int].self, from: Array(#"{"a":1,"a":2}"#.utf8).span.bytes) == ["a": 1])
+        // A repeat inside a skipped member is no longer refused either.
+        #expect(try firstWins.decode(HostileOnlyA.self, from: Array(#"{"x":{"k":1,"k":2},"a":1}"#.utf8).span.bytes) == HostileOnlyA(a: 1))
+    }
+
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+    @Test("JSONPrimitiveDecoder refuses repeated keys in a tree unless told not to")
+    func primitiveDecoderRepeatedKeys() throws {
+        let tree = JSONPrimitive.dictionary([(key: "a", value: number("1")), (key: "a", value: number("2"))])
+        var strictDictionary = JSONPrimitiveDecoder(value: tree)
+        #expect(throws: CodingError.Decoding.self) { _ = try strictDictionary.decode([String: Int].self) }
+        var strictStruct = JSONPrimitiveDecoder(value: tree)
+        #expect(throws: CodingError.Decoding.self) { _ = try strictStruct.decode(HostileOnlyA.self) }
+
+        let permissive = NewJSONDecoder.Options(rejectsDuplicateKeys: false)
+        var firstWinsDictionary = JSONPrimitiveDecoder(value: tree, options: permissive)
+        #expect(try firstWinsDictionary.decode([String: Int].self) == ["a": 1])
+        var permissiveStruct = JSONPrimitiveDecoder(value: tree, options: permissive)
+        _ = try permissiveStruct.decode(HostileOnlyA.self)
     }
 }

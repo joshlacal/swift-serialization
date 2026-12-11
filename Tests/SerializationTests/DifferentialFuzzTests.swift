@@ -65,7 +65,8 @@ private struct Fuzzer {
 
 /// Minimal, obviously-correct RFC 8259 validator. Accepts exactly one value surrounded by optional
 /// whitespace; rejects invalid UTF-8 (overlongs, encoded surrogates, > U+10FFFF), unescaped control
-/// characters, lone surrogate escapes, trailing commas, and leading zeros.
+/// characters, lone surrogate escapes, trailing commas, and leading zeros. Like NewJSONDecoder's
+/// default, it also rejects an object that repeats a key, comparing decoded keys as Swift strings.
 private struct StrictJSONReference {
     let b: [UInt8]
     var i = 0
@@ -74,14 +75,17 @@ private struct StrictJSONReference {
     /// documented grammar of NewJSONDecoder's typed decoding and skip paths (upstream swift-foundation
     /// compatibility, see ParserState.skipValue); raw-slice capture and the strict default reject it.
     var allowTrailingComma = false
+    /// When true (the decoder's default), an object that repeats a key is rejected.
+    var rejectDuplicateKeys = true
 
-    init(_ bytes: [UInt8], allowTrailingComma: Bool = false) {
+    init(_ bytes: [UInt8], allowTrailingComma: Bool = false, rejectDuplicateKeys: Bool = true) {
         b = bytes
         self.allowTrailingComma = allowTrailingComma
+        self.rejectDuplicateKeys = rejectDuplicateKeys
     }
 
-    static func accepts(_ bytes: [UInt8], allowTrailingComma: Bool = false) -> Bool {
-        var v = StrictJSONReference(bytes, allowTrailingComma: allowTrailingComma)
+    static func accepts(_ bytes: [UInt8], allowTrailingComma: Bool = false, rejectDuplicateKeys: Bool = true) -> Bool {
+        var v = StrictJSONReference(bytes, allowTrailingComma: allowTrailingComma, rejectDuplicateKeys: rejectDuplicateKeys)
         return v.document()
     }
 
@@ -135,10 +139,14 @@ private struct StrictJSONReference {
         i += 1
         ws()
         if peek == 0x7D { i += 1; return true }
+        var seenKeys = Set<String>()
         while true {
             ws()
             if allowTrailingComma && peek == 0x7D { i += 1; return true }
-            guard peek == 0x22, string() != nil else { return false }
+            guard peek == 0x22, let key = string() else { return false }
+            if rejectDuplicateKeys {
+                guard seenKeys.insert(String(decoding: key, as: UTF8.self)).inserted else { return false }
+            }
             ws()
             guard peek == 0x3A else { return false }
             i += 1
@@ -310,8 +318,10 @@ private struct SkipAllFields: JSONDecodable {
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-private func decodes<T: JSONDecodable>(_ type: T.Type, _ bytes: [UInt8]) -> T? {
-    try? NewJSONDecoder().decode(type, from: bytes.span.bytes)
+private func decodes<T: JSONDecodable>(
+    _ type: T.Type, _ bytes: [UInt8], options: NewJSONDecoder.Options = .init()
+) -> T? {
+    try? NewJSONDecoder(options: options).decode(type, from: bytes.span.bytes)
 }
 
 private func show(_ b: [UInt8]) -> String {
@@ -550,6 +560,7 @@ struct DifferentialFuzzTests {
         var log = MismatchLog()
         let mutationBytes: [UInt8] = Array("{}[],:\"\\ 0-.e1tfn\n".utf8) + [0x01, 0xFF, 0xC3]
         var tolerantOnly = 0
+        var duplicateOnly = 0
         for _ in 0..<Self.iterations {
             var doc = Array(Self.genValue(&f, depth: 0).utf8)
             let mutations = [0, 0, 1, 1, 2, 3][f.int(6)]
@@ -578,9 +589,17 @@ struct DifferentialFuzzTests {
             let wrapped = Array(#"{"k":"#.utf8) + doc + Array(#","z":1}"#.utf8)
             let skipped = decodes(SkipAllFields.self, wrapped)
             if (skipped != nil) != StrictJSONReference.accepts(wrapped, allowTrailingComma: true) { log.fail("skip-accept(skip=\(skipped != nil))", show(wrapped)) }
+
+            // With duplicate rejection turned off, the decoder agrees with a reference that allows repeated keys.
+            let permissive = StrictJSONReference.accepts(doc, allowTrailingComma: true, rejectDuplicateKeys: false)
+            if permissive != tolerant { duplicateOnly += 1 }
+            let firstWins = decodes(JSONPrimitive.self, doc, options: .init(rejectsDuplicateKeys: false))
+            if (firstWins != nil) != permissive { log.fail("first-wins-accept(prim=\(firstWins != nil))", show(doc)) }
         }
         // Positive control: the corpus does exercise the trailing-comma divergence.
         #expect(tolerantOnly > 0)
+        // Positive control: the corpus does repeat keys, so the duplicate check is exercised.
+        #expect(duplicateOnly > 0)
         log.check()
     }
 

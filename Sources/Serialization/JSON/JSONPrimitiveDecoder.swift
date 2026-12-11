@@ -12,7 +12,10 @@
 
 /// Decoder reading from an already-materialized ``JSONPrimitive`` value tree.
 ///
-/// - Note: **Duplicate-key policy:** `[Key: Value]` dictionary decoding keeps the **first
+/// - Note: **Duplicate-key policy:** when ``NewJSONDecoder/Options/rejectsDuplicateKeys`` is
+///   `true` (the default), a repeated key in an object is refused with `dataCorrupted` by
+///   ``StructDecoder`` and `[Key: Value]` decoding. When it is `false`, `[Key: Value]` dictionary
+///   decoding keeps the **first
 ///   occurrence** (decoding and validating every pair before collapsing duplicates), matching
 ///   ``JSONParserDecoder`` in this fork (which intentionally differs from upstream
 ///   `swiftlang/swift-serialization` `d8815e97` last-occurrence-wins on its parser fast paths),
@@ -108,7 +111,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         @_optimize(size)
         init(elements: [(key: String, value: JSONPrimitive)], options: Options, codingPath: CodingPath, depth: Int = 0) throws(CodingError.Decoding) {
             // Check depth limit before creating container
-            guard depth < JSONPrimitiveDecoder.maximumRecursionDepth else {
+            guard depth < options.maximumRecursionDepth else {
                 throw CodingError.dataCorrupted(at: codingPath, debugDescription: "Too many nested arrays or dictionaries")
             }
             
@@ -134,6 +137,9 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
                 deduped = out
             } else {
                 deduped = Self._dedupLarge(elements)
+            }
+            if _slowPath(options.rejectsDuplicateKeys && deduped.count != elements.count) {
+                throw CodingError.dataCorrupted(at: codingPath, debugDescription: "Duplicate key in JSON object")
             }
             self.elements = deduped
             self.sizeHint = deduped.count
@@ -337,7 +343,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         @_optimize(size)
         init(array: [JSONPrimitive], options: NewJSONDecoder.Options, codingPath: CodingPath, depth: Int = 0) throws(CodingError.Decoding) {
             // Check depth limit before creating container
-            guard depth < JSONPrimitiveDecoder.maximumRecursionDepth else {
+            guard depth < options.maximumRecursionDepth else {
                 throw CodingError.dataCorrupted(at: codingPath, debugDescription: "Too many nested arrays or dictionaries")
             }
             
@@ -403,7 +409,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         _ caseDecoder: (inout FieldDecoder) throws(CodingError.Decoding) -> Void,
         associatedValues valueDecoder: (inout StructDecoder) throws(CodingError.Decoding) -> T
     ) throws(CodingError.Decoding) -> T {
-        guard self.depth < Self.maximumRecursionDepth else {
+        guard self.depth < self.options.maximumRecursionDepth else {
             throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
         }
 
@@ -438,7 +444,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         guard case let .dictionary(elements) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "dictionary", at: self.codingPath)
         }
-        guard self.depth < Self.maximumRecursionDepth else {
+        guard self.depth < self.options.maximumRecursionDepth else {
             throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
         }
         var decoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(""), depth: self.depth + 1)
@@ -449,7 +455,13 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
             decoder.value = pair.value
             let k = try Key.codingStringKeyVisitor.visitString(pair.key)
             let v = try decodeValue(&decoder)
-            _noopTouch(&result[k, default: v])
+            if self.options.rejectsDuplicateKeys {
+                guard result.updateValue(v, forKey: k) == nil else {
+                    throw CodingError.dataCorrupted(at: decoder.codingPath, debugDescription: "Duplicate key \"\(pair.key)\" in JSON object")
+                }
+            } else {
+                _noopTouch(&result[k, default: v])
+            }
         }
         return result
     }
@@ -461,7 +473,7 @@ public struct JSONPrimitiveDecoder: JSONDecoderProtocol {
         guard case let .array(array) = value else {
             throw value.typeMismatchError(expectedTypeDescription: "array", at: self.codingPath)
         }
-        guard self.depth < Self.maximumRecursionDepth else {
+        guard self.depth < self.options.maximumRecursionDepth else {
             throw CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries")
         }
         var decoder = JSONPrimitiveDecoder(value: .null, options: self.options, codingPath: self.codingPath.appending(index: -1), depth: self.depth + 1)
@@ -815,7 +827,7 @@ extension JSONPrimitiveDecoder: CommonDecoder {
                 try iterator.finish()
                 return result
             case .array(let array):
-                guard self.depth < Self.maximumRecursionDepth else {
+                guard self.depth < self.options.maximumRecursionDepth else {
                     throw .decoding(CodingError.dataCorrupted(at: self.codingPath, debugDescription: "Too many nested arrays or dictionaries"))
                 }
                 var iterator = JSONPrimitiveArrayByteIterator(iterator: array.makeIterator())

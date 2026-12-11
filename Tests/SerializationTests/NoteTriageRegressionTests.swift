@@ -678,13 +678,13 @@ struct NoteTriageRegressionTests {
     func fastPathDictionaryDuplicateKeysFirstWins() throws {
         let json = Data(#"{"a":1,"b":2,"a":99}"#.utf8)
         let foundationDict = try JSONDecoder().decode([String: Int].self, from: json)
-        let parserJSONDict = try NewJSONDecoder().decode([String: Int].self, from: json.bytes)
-        let parserCommonDict = try NewJSONDecoder().decode([String: CommonInt].self, from: json.bytes)
+        let parserJSONDict = try NewJSONDecoder(options: .init(rejectsDuplicateKeys: false)).decode([String: Int].self, from: json.bytes)
+        let parserCommonDict = try NewJSONDecoder(options: .init(rejectsDuplicateKeys: false)).decode([String: CommonInt].self, from: json.bytes)
 
-        let prim = try NewJSONDecoder().decode(JSONPrimitive.self, from: json.bytes)
-        var primDec1 = JSONPrimitiveDecoder(value: prim)
+        let prim = try NewJSONDecoder(options: .init(rejectsDuplicateKeys: false)).decode(JSONPrimitive.self, from: json.bytes)
+        var primDec1 = JSONPrimitiveDecoder(value: prim, options: .init(rejectsDuplicateKeys: false))
         let primJSONDict = try primDec1.decode([String: Int].self)
-        var primDec2 = JSONPrimitiveDecoder(value: prim)
+        var primDec2 = JSONPrimitiveDecoder(value: prim, options: .init(rejectsDuplicateKeys: false))
         let primCommonDict = try primDec2.decode([String: CommonInt].self)
 
         // Confirm Foundation parity + parser/primitive parity on first-wins:
@@ -696,12 +696,12 @@ struct NoteTriageRegressionTests {
 
         // Optional values: first-wins even when the first occurrence is `null`.
         let optJSON = Data(#"{"a":null,"a":2}"#.utf8)
-        let parserOptDict = try NewJSONDecoder().decode([String: Int?].self, from: optJSON.bytes)
+        let parserOptDict = try NewJSONDecoder(options: .init(rejectsDuplicateKeys: false)).decode([String: Int?].self, from: optJSON.bytes)
         #expect(parserOptDict["a"] == .some(nil))
 
         // Malformed duplicate value must still be rejected, not skipped silently.
         #expect(throws: CodingError.Decoding.self) {
-            _ = try NewJSONDecoder().decode([String: Int].self, from: Data(#"{"a":1,"a":"bad"}"#.utf8).bytes)
+            _ = try NewJSONDecoder(options: .init(rejectsDuplicateKeys: false)).decode([String: Int].self, from: Data(#"{"a":1,"a":"bad"}"#.utf8).bytes)
         }
     }
 
@@ -1177,7 +1177,7 @@ struct NoteTriageRegressionTests {
     @Test("DictionaryCodingStrategy uses first-occurrence-wins for duplicate keys")
     func strategyDictionaryFirstWins() throws {
         let json = Data(#"{"1":10,"2":20,"1":99}"#.utf8)
-        let decoded = try NewJSONDecoder().decode(StrategyDictBox.self, from: json.bytes)
+        let decoded = try NewJSONDecoder(options: .init(rejectsDuplicateKeys: false)).decode(StrategyDictBox.self, from: json.bytes)
         #expect(decoded.map == [1: 10, 2: 20])
     }
 }

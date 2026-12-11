@@ -563,10 +563,22 @@ struct SIMDCodecTests {
         }
 
         // Valid RFC 8259 pass fixtures pass rawSlice capture cleanly.
-        for name in ["pass1-utf8", "pass2", "pass3", "pass4", "pass5", "pass6", "pass7", "pass8", "pass9", "pass10", "pass11", "pass12", "pass13", "pass14", "pass15"] {
+        for name in ["pass1-utf8", "pass2", "pass3", "pass4", "pass5", "pass6", "pass7", "pass8", "pass9", "pass10", "pass11", "pass12", "pass14"] {
             if let data = testData(forResource: name, withExtension: "json", subdirectory: "JSON/pass") {
                 let raw = try decoder.decode(RawJSONValue.self, from: data.bytes)
                 #expect(!raw.bytes.isEmpty)
+            }
+        }
+        // pass13 and pass15 repeat a key inside one object. RFC 8259 allows that, so they are
+        // captured when duplicate rejection is turned off and refused by the default decoder.
+        let firstWinsDecoder = NewJSONDecoder(options: .init(rejectsDuplicateKeys: false))
+        for name in ["pass13", "pass15"] {
+            if let data = testData(forResource: name, withExtension: "json", subdirectory: "JSON/pass") {
+                let raw = try firstWinsDecoder.decode(RawJSONValue.self, from: data.bytes)
+                #expect(!raw.bytes.isEmpty)
+                #expect(throws: CodingError.Decoding.self, "Expected duplicate-key refusal for \(name)") {
+                    _ = try decoder.decode(RawJSONValue.self, from: data.bytes)
+                }
             }
         }
     }

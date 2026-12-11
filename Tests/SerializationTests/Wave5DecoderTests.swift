@@ -385,8 +385,12 @@ struct Wave5DecoderTests {
         let rawBox = try decoder.decode(Wave5RawBytesBox.self, from: Data("\"x\": 42".utf8).bytes)
         #expect(rawBox.raw == "{\"x\": 42}")
 
-        // 7. Duplicate-key first-occurrence-wins policy preserved
-        let dup = try decoder.decode([String: Int].self, from: Data("\"a\": 1, \"a\": 2".utf8).bytes)
+        // 7. Duplicate keys are refused by default, and the first occurrence wins when refusal is turned off
+        #expect(throws: CodingError.Decoding.self) {
+            _ = try decoder.decode([String: Int].self, from: Data("\"a\": 1, \"a\": 2".utf8).bytes)
+        }
+        let firstWins = NewJSONDecoder(options: .init(assumesTopLevelDictionary: true, rejectsDuplicateKeys: false))
+        let dup = try firstWins.decode([String: Int].self, from: Data("\"a\": 1, \"a\": 2".utf8).bytes)
         #expect(dup == ["a": 1])
 
         // 8. Large brace-less input (> 510 bytes -> heap-backed wrap path)

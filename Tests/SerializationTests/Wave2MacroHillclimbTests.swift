@@ -51,22 +51,28 @@ private struct CommonDecodeBox<T: CommonDecodable & ~Copyable>: JSONDecodable, ~
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-private func decodeJSON<T: JSONDecodable & ~Copyable>(_ type: T.Type, from json: String) throws(CodingError.Decoding) -> T {
+private func decodeJSON<T: JSONDecodable & ~Copyable>(
+    _ type: T.Type, from json: String, options: NewJSONDecoder.Options = .init()
+) throws(CodingError.Decoding) -> T {
     let bytes = Array(json.utf8)
-    return try NewJSONDecoder().decode(T.self, from: bytes.span.bytes)
+    return try NewJSONDecoder(options: options).decode(T.self, from: bytes.span.bytes)
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-private func decodeCommon<T: CommonDecodable & ~Copyable>(_ type: T.Type, from json: String) throws(CodingError.Decoding) -> T {
+private func decodeCommon<T: CommonDecodable & ~Copyable>(
+    _ type: T.Type, from json: String, options: NewJSONDecoder.Options = .init()
+) throws(CodingError.Decoding) -> T {
     let bytes = Array(json.utf8)
-    return try NewJSONDecoder().decode(CommonDecodeBox<T>.self, from: bytes.span.bytes).value
+    return try NewJSONDecoder(options: options).decode(CommonDecodeBox<T>.self, from: bytes.span.bytes).value
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-private func decodeViaPrimitive<T: JSONDecodable & ~Copyable>(_ type: T.Type, from json: String) throws(CodingError.Decoding) -> T {
+private func decodeViaPrimitive<T: JSONDecodable & ~Copyable>(
+    _ type: T.Type, from json: String, options: NewJSONDecoder.Options = .init()
+) throws(CodingError.Decoding) -> T {
     let bytes = Array(json.utf8)
-    let prim = try NewJSONDecoder().decode(JSONPrimitive.self, from: bytes.span.bytes)
-    var decoder = JSONPrimitiveDecoder(value: prim)
+    let prim = try NewJSONDecoder(options: options).decode(JSONPrimitive.self, from: bytes.span.bytes)
+    var decoder = JSONPrimitiveDecoder(value: prim, options: options)
     return try T.decode(from: &decoder)
 }
 
@@ -411,9 +417,13 @@ struct Wave2MacroHillclimbTests {
         }
         """#
         let expectedFirstWins = DualOrderFixture(name: "first", age: 10, active: false, note: "fallback", score: 1.5)
-        #expect(try decodeJSON(DualOrderFixture.self, from: dupJSON) == expectedFirstWins)
-        #expect(try decodeViaPrimitive(DualOrderFixture.self, from: dupJSON) == expectedFirstWins)
-        #expect(try decodeCommon(DualOrderFixture.self, from: dupJSON) == expected)
+        #expect(try decodeJSON(DualOrderFixture.self, from: dupJSON, options: .init(rejectsDuplicateKeys: false)) == expectedFirstWins)
+        #expect(try decodeViaPrimitive(DualOrderFixture.self, from: dupJSON, options: .init(rejectsDuplicateKeys: false)) == expectedFirstWins)
+        #expect(try decodeCommon(DualOrderFixture.self, from: dupJSON, options: .init(rejectsDuplicateKeys: false)) == expected)
+        // The default decoder refuses the repeated key, including the escaped spelling of "name".
+        #expect(throws: CodingError.Decoding.self) { _ = try decodeJSON(DualOrderFixture.self, from: dupJSON) }
+        #expect(throws: CodingError.Decoding.self) { _ = try decodeCommon(DualOrderFixture.self, from: dupJSON) }
+        #expect(throws: CodingError.Decoding.self) { _ = try decodeViaPrimitive(DualOrderFixture.self, from: dupJSON) }
 
         // Malformed duplicate earlier value must still be rejected even when a valid duplicate follows.
         let badDup = #"{"name":"Alice","age":"not-an-int","age":37,"active":true}"#
@@ -925,16 +935,16 @@ struct Wave2MacroHillclimbTests {
         let expectedDupAfter = SpecWireOrderFixture(
             leadOpt: nil, id: 1, midOpt: nil, count: 2, score: 1.0, flag: false, nested: [1], tailOpt: "dup"
         )
-        #expect(try decodeJSON(SpecWireOrderFixture.self, from: dupAfter) == expectedDupAfter)
-        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: dupAfter) == expectedDupAfter)
+        #expect(try decodeJSON(SpecWireOrderFixture.self, from: dupAfter, options: .init(rejectsDuplicateKeys: false)) == expectedDupAfter)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: dupAfter, options: .init(rejectsDuplicateKeys: false)) == expectedDupAfter)
 
         // 5. Duplicate key in the MIDDLE of speculative sequence (first-wins parity with JSONPrimitiveDecoder)
         let dupMid = #"{"id":1,"id":2,"score":2.5,"flag":true,"nested":[4,5]}"#
         let expectedDupMid = SpecWireOrderFixture(
             leadOpt: nil, id: 1, midOpt: nil, count: 42, score: 2.5, flag: true, nested: [4, 5], tailOpt: nil
         )
-        #expect(try decodeJSON(SpecWireOrderFixture.self, from: dupMid) == expectedDupMid)
-        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: dupMid) == expectedDupMid)
+        #expect(try decodeJSON(SpecWireOrderFixture.self, from: dupMid, options: .init(rejectsDuplicateKeys: false)) == expectedDupMid)
+        #expect(try decodeViaPrimitive(SpecWireOrderFixture.self, from: dupMid, options: .init(rejectsDuplicateKeys: false)) == expectedDupMid)
 
         // 6. Leading, interspersed, and trailing unknown keys (with nested objects/arrays) + trailing comma
         let unknowns = #"{"extraLead":{"a":[1,2]},"id":77,"extraMid":[true,null],"score":4.0,"flag":true,"nested":[],"extraTail":"bye",}"#
