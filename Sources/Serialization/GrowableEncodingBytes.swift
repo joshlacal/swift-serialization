@@ -109,7 +109,9 @@ extension GrowableEncodingBytes {
     public consuming func deconstruct() -> (
         storage: UnsafeMutableRawBufferPointer, count: Int
     ) {
-        assert(_ownsStorage, "deconstruct() requires heap-owned storage")
+        // Handing a stack buffer to a caller who will free it is memory corruption, so this
+        // must hold in release builds too.
+        precondition(_ownsStorage, "deconstruct() requires heap-owned storage")
         let result = unsafe (
             UnsafeMutableRawBufferPointer(start: _pointer, count: capacity),
             count

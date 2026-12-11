@@ -742,6 +742,10 @@ public struct CBORDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         prefixByte: UInt8? = nil,
         _ bytes: RawSpan
     ) throws(CodingError.Encoding) {
+        // A tag adds a nesting level for decoders, exactly as `encodeTag` counts it.
+        guard _fastPath(state.depth < state.options.maximumRecursionDepth) else {
+            throw _tooManyNestedError("tag")
+        }
         try _validateTag(tag)
         let rawCount = bytes.byteCount
         let payloadCount = rawCount &+ (prefixByte != nil ? 1 : 0)
@@ -805,7 +809,11 @@ public struct CBORDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
         state.depth &+= 1
         let arg = UInt64(bitPattern: Int64(count))
         let hdrLen = Self._headerByteLength(for: arg)
-        state.data.reserveCapacity(state.data._count &+ hdrLen &+ Swift.max(0, estimatedCapacity))
+        // The header write below is unchecked, so its bytes must always be reserved. The payload
+        // estimate is only a hint: clamp it so a huge or wrapping value can never shrink the
+        // reservation below the header.
+        let payloadHint = Swift.min(Swift.max(0, estimatedCapacity), 1 << 24)
+        state.data.reserveCapacity(state.data._count &+ hdrLen &+ payloadHint)
         Self._writeHeaderReserved(major: 5, argument: arg, to: &state.data)
     }
 
@@ -1053,6 +1061,9 @@ public struct CBORDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
                     statePtr.pointee.currentTopCodingPathNode = savedParent
                 }
                 statePtr.pointee.depth &-= 1
+                // Drop the unwritten header slot and any partial elements, so a caller that
+                // catches this error never leaves uninitialized bytes in the output.
+                statePtr.pointee.data._count = headerOffset
                 throw error
             }
             let actualCount = encoder.elementIndex &+ 1
@@ -1166,20 +1177,29 @@ public struct CBORDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
             } catch {
                 statePtr.pointee.depth &-= 1
                 statePtr.pointee.currentTopCodingPathNode = savedParent
+                // Drop the unwritten header slot and any partial entries (see encodeArray).
+                statePtr.pointee.data._count = headerOffset
                 throw error
             }
             statePtr.pointee.depth &-= 1
             statePtr.pointee.currentTopCodingPathNode = savedParent
             let actualCount = encoder.entryCount
             if sortKeys && actualCount > 1 {
-                try Self._canonicalizeMapEntries(
-                    entries: &encoder.entries,
-                    sawNonASCII: encoder.sawNonASCIIKey,
-                    headerOffset: headerOffset,
-                    reservedHeaderLen: reservedHeaderLen,
-                    data: &statePtr.pointee.data,
-                    codingPath: self.codingPath
-                )
+                do throws(CodingError.Encoding) {
+                    try Self._canonicalizeMapEntries(
+                        entries: &encoder.entries,
+                        sawNonASCII: encoder.sawNonASCIIKey,
+                        headerOffset: headerOffset,
+                        reservedHeaderLen: reservedHeaderLen,
+                        data: &statePtr.pointee.data,
+                        codingPath: self.codingPath
+                    )
+                } catch {
+                    // A refused map (duplicate or colliding keys) must not leave its unwritten
+                    // header slot behind for a caller that catches the error.
+                    statePtr.pointee.data._count = headerOffset
+                    throw error
+                }
             } else {
                 Self._finalizeContainerHeader(
                     major: 5,
@@ -1205,6 +1225,28 @@ public struct CBORDirectEncoder: CommonEncoder, ~Copyable, ~Escapable {
     ) throws(CodingError.Encoding) {
         let count = entries.count
         let bodyEnd = data._count
+
+        // The reorder below copies exactly the recorded entries over the body. Refuse a body
+        // that is not one unbroken run of them, so no unrecorded byte can reach the output.
+        var expectedStart = headerOffset &+ reservedHeaderLen
+        for entry in entries {
+            guard entry.entryStart == expectedStart, entry.entryEnd >= entry.entryStart else {
+                throw CodingError.invalidEncodedValue(
+                    valueDescription: "map body",
+                    at: codingPath,
+                    debugDescription: "map body is not a contiguous run of recorded entries"
+                )
+            }
+            expectedStart = entry.entryEnd
+        }
+        guard expectedStart == bodyEnd else {
+            throw CodingError.invalidEncodedValue(
+                valueDescription: "map body",
+                at: codingPath,
+                debugDescription: "map body is not a contiguous run of recorded entries"
+            )
+        }
+
         let base = data._pointer!.assumingMemoryBound(to: UInt8.self)
 
         // Fast check: are entries already strictly increasing in canonical (keyLen, keyBytes) order?
@@ -1689,25 +1731,34 @@ extension CBORDirectEncoder {
             }
             elementIndex &+= 1
             codingPathNode.pointee.index = elementIndex
-            try elementEncoder(&innerEncoder)
+            let elementStart = innerEncoder.state.data._count
+            do throws(CodingError.Encoding) {
+                try elementEncoder(&innerEncoder)
+            } catch {
+                // A caller may catch a failed element and keep going: drop its partial bytes
+                // and do not count it.
+                innerEncoder.state.data._count = elementStart
+                elementIndex &-= 1
+                throw error
+            }
         }
 
         @inlinable @_lifetime(self: copy self)
-        public mutating func encode(_ value: Double) throws(CodingError.Encoding) { elementIndex &+= 1; try innerEncoder.encode(value) }
+        public mutating func encode(_ value: Double) throws(CodingError.Encoding) { try innerEncoder.encode(value); elementIndex &+= 1 }
         @inlinable @_lifetime(self: copy self)
-        public mutating func encode(_ value: Float) throws(CodingError.Encoding) { elementIndex &+= 1; try innerEncoder.encode(value) }
+        public mutating func encode(_ value: Float) throws(CodingError.Encoding) { try innerEncoder.encode(value); elementIndex &+= 1 }
         @inlinable @_lifetime(self: copy self)
-        public mutating func encode(_ value: Int) throws(CodingError.Encoding) { elementIndex &+= 1; try innerEncoder.encode(value) }
+        public mutating func encode(_ value: Int) throws(CodingError.Encoding) { try innerEncoder.encode(value); elementIndex &+= 1 }
         @inlinable @_lifetime(self: copy self)
-        public mutating func encode(_ value: Int64) throws(CodingError.Encoding) { elementIndex &+= 1; try innerEncoder.encode(value) }
+        public mutating func encode(_ value: Int64) throws(CodingError.Encoding) { try innerEncoder.encode(value); elementIndex &+= 1 }
         @inlinable @_lifetime(self: copy self)
-        public mutating func encode(_ value: UInt64) throws(CodingError.Encoding) { elementIndex &+= 1; try innerEncoder.encode(value) }
+        public mutating func encode(_ value: UInt64) throws(CodingError.Encoding) { try innerEncoder.encode(value); elementIndex &+= 1 }
         @inlinable @_lifetime(self: copy self)
-        public mutating func encode(_ value: UInt8) throws(CodingError.Encoding) { elementIndex &+= 1; try innerEncoder.encode(value) }
+        public mutating func encode(_ value: UInt8) throws(CodingError.Encoding) { try innerEncoder.encode(value); elementIndex &+= 1 }
         @inlinable @_lifetime(self: copy self)
-        public mutating func encode(_ value: Bool) throws(CodingError.Encoding) { elementIndex &+= 1; try innerEncoder.encode(value) }
+        public mutating func encode(_ value: Bool) throws(CodingError.Encoding) { try innerEncoder.encode(value); elementIndex &+= 1 }
         @inlinable @_lifetime(self: copy self)
-        public mutating func encode(_ value: borrowing String) throws(CodingError.Encoding) { elementIndex &+= 1; try innerEncoder.encodeString(value) }
+        public mutating func encode(_ value: borrowing String) throws(CodingError.Encoding) { try innerEncoder.encodeString(value); elementIndex &+= 1 }
 
         @inline(__always) @_alwaysEmitIntoClient @_lifetime(self: copy self)
         public mutating func encode<T: CBOREncodable & ~Copyable>(_ value: borrowing T) throws(CodingError.Encoding) {
@@ -1770,61 +1821,69 @@ extension CBORDirectEncoder {
             var capturedIsASCII = true
             var capturedString: String? = nil
 
-            try DictionaryKeyEncoder.withWrapper(
-                &innerEncoder,
-                capturedString: &capturedString,
-                keyPayloadStart: &capturedKeyPayloadStart,
-                keyPayloadLen: &capturedKeyPayloadLen,
-                isASCII: &capturedIsASCII,
-                closure: keyEncoder
-            )
+            // A caller may catch a failed entry and keep encoding the map. Drop the partial
+            // key and value so the body stays a run of complete entries; otherwise the
+            // canonical reorder copies bytes no recorded entry covers into the output.
+            do throws(CodingError.Encoding) {
+                try DictionaryKeyEncoder.withWrapper(
+                    &innerEncoder,
+                    capturedString: &capturedString,
+                    keyPayloadStart: &capturedKeyPayloadStart,
+                    keyPayloadLen: &capturedKeyPayloadLen,
+                    isASCII: &capturedIsASCII,
+                    closure: keyEncoder
+                )
 
-            if trackCanonicalEntries {
-                if capturedKeyPayloadStart < 0 {
-                    let keyEnd = innerEncoder.state.data._count
-                    if keyEnd > entryStart {
-                        let b0 = innerEncoder.state.data.bytes._loadByteUnchecked(entryStart)
-                        if (b0 &>> 5) == 3 {
-                            let info = b0 & 0x1F
-                            let hdrLen: Int
-                            if info < 24 { hdrLen = 1 }
-                            else if info == 24 { hdrLen = 2 }
-                            else if info == 25 { hdrLen = 3 }
-                            else if info == 26 { hdrLen = 5 }
-                            else if info == 27 { hdrLen = 9 }
-                            else { hdrLen = -1 }
-                            if hdrLen > 0 && entryStart &+ hdrLen <= keyEnd {
-                                capturedKeyPayloadStart = entryStart &+ hdrLen
-                                capturedKeyPayloadLen = keyEnd &- capturedKeyPayloadStart
-                                var ascii = true
-                                for idx in capturedKeyPayloadStart..<keyEnd {
-                                    if innerEncoder.state.data.bytes._loadByteUnchecked(idx) >= 0x80 {
-                                        ascii = false
-                                        break
+                if trackCanonicalEntries {
+                    if capturedKeyPayloadStart < 0 {
+                        let keyEnd = innerEncoder.state.data._count
+                        if keyEnd > entryStart {
+                            let b0 = innerEncoder.state.data.bytes._loadByteUnchecked(entryStart)
+                            if (b0 &>> 5) == 3 {
+                                let info = b0 & 0x1F
+                                let hdrLen: Int
+                                if info < 24 { hdrLen = 1 }
+                                else if info == 24 { hdrLen = 2 }
+                                else if info == 25 { hdrLen = 3 }
+                                else if info == 26 { hdrLen = 5 }
+                                else if info == 27 { hdrLen = 9 }
+                                else { hdrLen = -1 }
+                                if hdrLen > 0 && entryStart &+ hdrLen <= keyEnd {
+                                    capturedKeyPayloadStart = entryStart &+ hdrLen
+                                    capturedKeyPayloadLen = keyEnd &- capturedKeyPayloadStart
+                                    var ascii = true
+                                    for idx in capturedKeyPayloadStart..<keyEnd {
+                                        if innerEncoder.state.data.bytes._loadByteUnchecked(idx) >= 0x80 {
+                                            ascii = false
+                                            break
+                                        }
                                     }
+                                    capturedIsASCII = ascii
                                 }
-                                capturedIsASCII = ascii
                             }
                         }
                     }
+                    guard capturedKeyPayloadStart >= 0 else {
+                        throw CodingError.invalidEncodedValue(
+                            valueDescription: "non-text map key",
+                            at: innerEncoder.codingPath,
+                            debugDescription: "DAG-CBOR map keys must be text strings"
+                        )
+                    }
                 }
-                guard capturedKeyPayloadStart >= 0 else {
-                    throw CodingError.invalidEncodedValue(
-                        valueDescription: "non-text map key",
-                        at: innerEncoder.codingPath,
-                        debugDescription: "DAG-CBOR map keys must be text strings"
-                    )
-                }
-            }
 
-            if var ownedKey = capturedString {
-                try ownedKey.withUTF8 { keyBuf throws(CodingError.Encoding) in
-                    innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuf)
-                    defer { innerEncoder.state.currentTopCodingPathNode.pointee.clearBorrowedDictionaryKey() }
+                if var ownedKey = capturedString {
+                    try ownedKey.withUTF8 { keyBuf throws(CodingError.Encoding) in
+                        innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuf)
+                        defer { innerEncoder.state.currentTopCodingPathNode.pointee.clearBorrowedDictionaryKey() }
+                        try valueEncoder(&innerEncoder)
+                    }
+                } else {
                     try valueEncoder(&innerEncoder)
                 }
-            } else {
-                try valueEncoder(&innerEncoder)
+            } catch {
+                innerEncoder.state.data._count = entryStart
+                throw error
             }
 
             let entryEnd = innerEncoder.state.data._count
@@ -1857,7 +1916,13 @@ extension CBORDirectEncoder {
 
                 innerEncoder.state.currentTopCodingPathNode.pointee.setBorrowedDictionaryKey(keyBuffer)
                 defer { innerEncoder.state.currentTopCodingPathNode.pointee.clearBorrowedDictionaryKey() }
-                try valueEncoder(&innerEncoder)
+                do throws(CodingError.Encoding) {
+                    try valueEncoder(&innerEncoder)
+                } catch {
+                    // Drop the key and partial value (see encodeKey).
+                    innerEncoder.state.data._count = entryStart
+                    throw error
+                }
 
                 let entryEnd = innerEncoder.state.data._count
                 entryCount &+= 1

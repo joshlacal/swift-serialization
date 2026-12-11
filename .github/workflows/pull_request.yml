@@ -50,6 +50,22 @@ jobs:
       swift_nightly_flags: --target SIMDSerialization --target SIMDSerializationCompileSmokeTest --toolset Toolsets/Embedded.json --build-system native
       swift_flags: --target SIMDSerialization --target SIMDSerializationCompileSmokeTest --toolset Toolsets/Embedded.json --build-system native
 
+  address_sanitizer:
+    name: Address Sanitizer
+    runs-on: ubuntu-latest
+    container: swift:6.4-noble
+    steps:
+      - name: Checkout Sources
+        uses: actions/checkout@v7
+      - name: Run hostile-input and fuzz suites under Address Sanitizer
+        shell: bash
+        # Untrusted-input suites: out-of-bounds reads and writes and use-after-free in the
+        # decoders and encoders show up here even when a debug or release run passes. Leak
+        # checking is off because the Swift runtime and test harness keep allocations alive.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: swift test --sanitize=address --filter 'Hostile|CBORValidatorReview|DifferentialFuzz|JSONPrimitiveHardening'
+
   benchmarks:
     name: Build Benchmarks
     runs-on: ubuntu-latest
