@@ -346,9 +346,11 @@ struct CBOREncoderHostileUseTests {
                         try a.encodeElement { e throws(CodingError.Encoding) in
                             try e.encodeArray(elementCount: 1 << 32) { inner throws(CodingError.Encoding) in
                                 try inner.encode(true)
-                                try inner.encodeArray(elementCount: nil) { deeper throws(CodingError.Encoding) in
-                                    try deeper.encode(String(repeating: "d", count: 40))
-                                    try deeper.encode(Double.nan)
+                                try inner.encodeElement { ie throws(CodingError.Encoding) in
+                                    try ie.encodeArray(elementCount: nil) { deeper throws(CodingError.Encoding) in
+                                        try deeper.encode(String(repeating: "d", count: 40))
+                                        try deeper.encode(Double.nan)
+                                    }
                                 }
                             }
                         }
