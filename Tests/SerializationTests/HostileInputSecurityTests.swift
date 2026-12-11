@@ -702,6 +702,7 @@ private func nestedArrays(_ depth: Int) -> String {
     String(repeating: "[", count: depth) + String(repeating: "]", count: depth)
 }
 
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 private func number(_ text: String) -> JSONPrimitive {
     .number(.init(extendedPrecisionRepresentation: text))
 }
@@ -755,13 +756,15 @@ struct JSONDecoderDepthAndDuplicateKeyTests {
         #expect(decodeError(JSONPrimitive.self, "[]", options: none) != nil)
         #expect(decodeError(JSONPrimitive.self, "{}", options: none) != nil)
         #expect(decodeError(Int.self, "7", options: none) == nil)
-        // The default still accepts 512 levels. Not on Windows or Android: 512
-        // levels of JSONPrimitive can overflow their smaller test thread stacks
-        // in a debug build, which is why callers on small stacks should pass a
-        // lower limit.
+        // The default still accepts 512 levels. In a debug build 512 levels of
+        // JSONPrimitive overflow a test worker's stack (512 KB on Apple platforms),
+        // so this runs on a thread with a large stack; it is also why callers on
+        // small stacks should pass a lower limit. Still skipped on Windows and Android.
         #if !os(Windows) && !os(Android)
-        #expect(decodeError(JSONPrimitive.self, nestedArrays(512)) == nil)
-        #expect(decodeError(JSONPrimitive.self, nestedArrays(513)) != nil)
+        let atDefaultLimit = hostileOnLargeStack { decodeError(JSONPrimitive.self, nestedArrays(512)) }
+        let pastDefaultLimit = hostileOnLargeStack { decodeError(JSONPrimitive.self, nestedArrays(513)) }
+        #expect(atDefaultLimit == nil)
+        #expect(pastDefaultLimit != nil)
         #endif
     }
 
