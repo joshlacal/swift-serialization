@@ -313,6 +313,7 @@ struct Wave5EncoderTests {
         }
     }
 
+    #if canImport(Darwin) || canImport(Glibc)
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("SIMD16 Base64 encode: guard-page boundary safety (zero over-read)")
     func simd16Base64GuardPageSafety() throws {
@@ -343,6 +344,7 @@ struct Wave5EncoderTests {
             }
         }
     }
+    #endif
 
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("BytesEncodingStrategy: default .array backwards-compatibility & [UInt8]/InlineArray decoupling under .base64")
