@@ -426,8 +426,10 @@ private struct Wave3RangeCommonHolder {
 @Suite("Wave 2 Decoder Hillclimb Correctness & Safety")
 struct Wave2DecoderHillclimbTests {
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-    private func decode<T: JSONDecodable & ~Copyable>(_: T.Type, _ json: String) throws(CodingError.Decoding) -> T {
-        try NewJSONDecoder().decode(T.self, from: Data(json.utf8).bytes)
+    private func decode<T: JSONDecodable & ~Copyable>(
+        _: T.Type, _ json: String, options: NewJSONDecoder.Options = .init()
+    ) throws(CodingError.Decoding) -> T {
+        try NewJSONDecoder(options: options).decode(T.self, from: Data(json.utf8).bytes)
     }
 
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
@@ -1025,35 +1027,35 @@ struct Wave2DecoderHillclimbTests {
     @Test("Single-probe dictionary insert preserves leading null on duplicate keys and validates duplicates")
     func singleProbeFirstWinsDictionary() throws {
         // Leading null MUST win over subsequent non-nil value (verifies `_modify` inserts nil value!)
-        let dOptInt = try decode([String: Int?].self, #"{"a":null,"a":42,"b":7,"b":null}"#)
+        let dOptInt = try decode([String: Int?].self, #"{"a":null,"a":42,"b":7,"b":null}"#, options: .init(rejectsDuplicateKeys: false))
         #expect(dOptInt.keys.contains("a"))
         #expect(dOptInt["a"] == Optional<Int?>.some(nil))
         #expect(dOptInt["b"] == Optional<Int?>.some(7))
 
-        let dOptStr = try decode([String: String?].self, #"{"k":null,"k":"later"}"#)
+        let dOptStr = try decode([String: String?].self, #"{"k":null,"k":"later"}"#, options: .init(rejectsDuplicateKeys: false))
         #expect(dOptStr.keys.contains("k"))
         #expect(dOptStr["k"] == Optional<String?>.some(nil))
 
-        let dIntKey = try decode([Int: Int?].self, #"{"1":null,"1":99,"2":5,"2":6}"#)
+        let dIntKey = try decode([Int: Int?].self, #"{"1":null,"1":99,"2":5,"2":6}"#, options: .init(rejectsDuplicateKeys: false))
         #expect(dIntKey.keys.contains(1))
         #expect(dIntKey[1] == Optional<Int?>.some(nil))
         #expect(dIntKey[2] == Optional<Int?>.some(5))
 
         // CommonDecodable parity
-        let cOptInt = try decode(CommonOnlyBox<[String: Int?]>.self, #"{"a":null,"a":42,"b":7,"b":null}"#).value
+        let cOptInt = try decode(CommonOnlyBox<[String: Int?]>.self, #"{"a":null,"a":42,"b":7,"b":null}"#, options: .init(rejectsDuplicateKeys: false)).value
         #expect(cOptInt.keys.contains("a"))
         #expect(cOptInt["a"] == Optional<Int?>.some(nil))
         #expect(cOptInt["b"] == Optional<Int?>.some(7))
 
         // Duplicate invalid values MUST still be decoded and rejected
         #expect(throws: CodingError.Decoding.self) {
-            _ = try decode([String: Int].self, #"{"a":1,"a":"bad"}"#)
+            _ = try decode([String: Int].self, #"{"a":1,"a":"bad"}"#, options: .init(rejectsDuplicateKeys: false))
         }
         #expect(throws: CodingError.Decoding.self) {
-            _ = try decode([String: Int?].self, #"{"a":null,"a":"bad"}"#)
+            _ = try decode([String: Int?].self, #"{"a":null,"a":"bad"}"#, options: .init(rejectsDuplicateKeys: false))
         }
         #expect(throws: CodingError.Decoding.self) {
-            _ = try decode(CommonOnlyBox<[String: Int?]>.self, #"{"a":null,"a":"bad"}"#)
+            _ = try decode(CommonOnlyBox<[String: Int?]>.self, #"{"a":null,"a":"bad"}"#, options: .init(rejectsDuplicateKeys: false))
         }
     }
 
@@ -2293,7 +2295,7 @@ struct Wave2DecoderHillclimbTests {
             for i in 0..<uniqueCount {
                 pairs.append((key: "k\(i)", value: .number(.init(extendedPrecisionRepresentation: "\(i + 100_000)"))))
             }
-            var structDec = JSONPrimitiveDecoder(value: .dictionary(pairs))
+            var structDec = JSONPrimitiveDecoder(value: .dictionary(pairs), options: .init(rejectsDuplicateKeys: false))
             let collected: [(String, Int)] = try structDec.decodeStruct { s throws(CodingError.Decoding) in
                 var out: [(String, Int)] = []
                 out.reserveCapacity(uniqueCount)
@@ -2317,13 +2319,13 @@ struct Wave2DecoderHillclimbTests {
         for i in 0..<20 {
             dupPairs.append((key: "k\(i)", value: .number(.init(extendedPrecisionRepresentation: "\(i + 1000)"))))
         }
-        var primDictDec = JSONPrimitiveDecoder(value: .dictionary(dupPairs))
+        var primDictDec = JSONPrimitiveDecoder(value: .dictionary(dupPairs), options: .init(rejectsDuplicateKeys: false))
         let decodedDict = try primDictDec.decode([String: Int].self)
         #expect(decodedDict.count == 20)
         for i in 0..<20 { #expect(decodedDict["k\(i)"] == i) }
 
         // Leading null preserved on duplicate key in JSONPrimitiveDecoder
-        var primNullDec = JSONPrimitiveDecoder(value: .dictionary([(key: "a", value: .null), (key: "a", value: .number(.init(extendedPrecisionRepresentation: "9")))]))
+        var primNullDec = JSONPrimitiveDecoder(value: .dictionary([(key: "a", value: .null), (key: "a", value: .number(.init(extendedPrecisionRepresentation: "9")))]), options: .init(rejectsDuplicateKeys: false))
         let decodedOptDict = try primNullDec.decode([String: Int?].self)
         #expect(decodedOptDict["a"] == Optional<Int>.none)
 
@@ -2340,9 +2342,9 @@ struct Wave2DecoderHillclimbTests {
             #"{"a":1,"$type":"first","b":2,"$type":"second"}"#,
         ]
         for json in peekCases {
-            let parserRes = try decode(Wave3PeekAndSkipPayload.self, json)
-            let prim = try decode(JSONPrimitive.self, json)
-            var primDec = JSONPrimitiveDecoder(value: prim)
+            let parserRes = try decode(Wave3PeekAndSkipPayload.self, json, options: .init(rejectsDuplicateKeys: false))
+            let prim = try decode(JSONPrimitive.self, json, options: .init(rejectsDuplicateKeys: false))
+            var primDec = JSONPrimitiveDecoder(value: prim, options: .init(rejectsDuplicateKeys: false))
             let primRes = try primDec.decode(Wave3PeekAndSkipPayload.self)
             #expect(primRes == parserRes, "JSONPrimitiveDecoder peekField parity mismatch on \(json)")
 
@@ -2374,7 +2376,7 @@ struct Wave2DecoderHillclimbTests {
                     }
                 }
             }
-            let m1 = try decode(Mode1PeekSkip.self, json)
+            let m1 = try decode(Mode1PeekSkip.self, json, options: .init(rejectsDuplicateKeys: false))
             #expect(m1.tag == parserRes.tag)
             #expect(m1.sum == parserRes.remaining.reduce(0) { $0 + $1.1 })
         }
@@ -2592,7 +2594,7 @@ struct Wave2DecoderHillclimbTests {
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("Wave 4D: _decodeDictionary smart cap (>512B) & pretty SWAR separators, escaped Base64 utf8Span iterators, and CodingPath/InlineArray decimal descriptions")
     func wave4DDictionaryPrettySeparatorsAndSizeEndgameParity() throws {
-        let decoder = NewJSONDecoder()
+        let decoder = NewJSONDecoder(options: .init(rejectsDuplicateKeys: false))
 
         // 19a. Compact & pretty-printed dictionaries across 0, 1, 4, 16, 17, 64, 250 entries (crossing >512B heuristic)
         // with indent lengths 0, 1, 4, 8, 16, 24, 33 + duplicate first-wins + trailing comma + guard page
@@ -2610,7 +2612,7 @@ struct Wave2DecoderHillclimbTests {
                     entries.append("\"key_0\": 999999")
                 }
                 let json = count == 0 ? "{}" : "{\n\(indent)" + entries.joined(separator: sep) + "\n}"
-                let dict = try decode([String: Int].self, json)
+                let dict = try decode([String: Int].self, json, options: .init(rejectsDuplicateKeys: false))
                 #expect(dict.count == count)
                 for i in 0..<count {
                     #expect(dict["key_\(i)"] == i, "Mismatch at key_\(i) for count=\(count) indent=\(indentLen)")

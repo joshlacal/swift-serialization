@@ -483,7 +483,7 @@ struct EncoderCodingPathLifetimeTests {
                     #expect(extractStringKeys(dict.codingPath) == [])
 
                     // 2. Temporary Int key via withCodingStringUTF8Span (withUnsafeTemporaryAllocation)
-                    try 1234567890123456789.withCodingStringUTF8Span { span throws(CodingError.Encoding) in
+                    try Int.max.withCodingStringUTF8Span { span throws(CodingError.Encoding) in
                         try dict.encode(key: span, value: 2)
                     }
                     _ = churnStackAndHeap()

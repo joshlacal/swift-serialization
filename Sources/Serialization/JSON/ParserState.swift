@@ -69,6 +69,22 @@ extension JSONParserDecoder {
             self.currentTopCodingPathNode.pointee.path(in: self.reader.bytes)
         }
 
+        /// The deepest array and object nesting this parse accepts
+        /// (``NewJSONDecoder/Options/maximumRecursionDepth``).
+        @inlinable
+        @inline(__always)
+        var maximumDepth: Int {
+            self.options[].maximumRecursionDepth
+        }
+
+        /// Whether a repeated key in one JSON object is refused
+        /// (``NewJSONDecoder/Options/rejectsDuplicateKeys``).
+        @inlinable
+        @inline(__always)
+        var rejectsDuplicateKeys: Bool {
+            self.options[].rejectsDuplicateKeys
+        }
+
         @usableFromInline
         @inline(never)
         @_optimize(size)
@@ -1530,7 +1546,7 @@ extension JSONParserDecoder {
         @_lifetime(self: copy self)
         mutating func skipValue() throws(CodingError.Decoding) {
             do throws(JSONError) {
-                let remainingDepth = max(0, JSONParserDecoder.maximumRecursionDepth - self.depth)
+                let remainingDepth = max(0, self.maximumDepth - self.depth)
                 // NewJSONDecoder has no trailing-comma option: every decoding path
                 // (prepareForArrayElement, prepareForDictKey, decodeEachField, ...) accepts a
                 // single trailing comma, as upstream swift-foundation does. Skipped values use
@@ -5128,7 +5144,7 @@ extension JSONParserDecoder.ParserState {
                 throw JSONError.unexpectedCharacter(ascii: byte, location: reader.sourceLocation)
             }
 
-            let remainingDepth = max(0, JSONParserDecoder.maximumRecursionDepth - self.depth)
+            let remainingDepth = max(0, self.maximumDepth - self.depth)
             try reader.validateAndSkipValue(
                 maxDepth: remainingDepth,
                 allowTrailingCommas: true

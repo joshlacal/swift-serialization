@@ -257,7 +257,7 @@ extension JSONParserDecoder {
     ) throws(CodingError.Decoding) -> _JSONStructCursor {
         var cursor: _JSONStructCursor
         if !midContainer {
-            if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            if _slowPath(state.depth >= state.maximumDepth) {
                 try state._throwTooManyNestedContainers()
             }
             state.depth &+= 1
@@ -334,7 +334,7 @@ extension JSONParserDecoder {
             && state.reader.bytes._loadByteUnchecked(startPos) == ._openbrace
             && state.reader.bytes._loadByteUnchecked(startPos &+ 1) == ._quote
         #endif
-        if _fastPath(!midContainer && state.depth < Self.maximumRecursionDepth && isCompactOpenAndQuote) {
+        if _fastPath(!midContainer && state.depth < state.maximumDepth && isCompactOpenAndQuote) {
             state.depth &+= 1
             state.reader.readOffset = startPos &+ 1
             return _JSONStructCursor(peekedMatchOffset: -1, peekedJumpOffset: -1, hasMore: true)

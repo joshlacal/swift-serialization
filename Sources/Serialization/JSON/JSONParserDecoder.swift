@@ -35,7 +35,10 @@ internal import BasicContainers
 /// Streaming UTF-8 JSON decoder backing ``NewJSONDecoder``.
 ///
 /// - Note: **Duplicate-key policy (fork deviation from upstream `d8815e97`):**
-///   The `[Key: Value]` fast paths (`decode([Key: Value].self, sizeHint:)` for both
+///   When ``NewJSONDecoder/Options/rejectsDuplicateKeys`` is `true` (the default),
+///   ``NewJSONDecoder`` checks the whole document for repeated object keys before this parser
+///   runs and refuses it with `dataCorrupted`, so none of the paths below sees a repeated key.
+///   When it is `false`, the `[Key: Value]` fast paths (`decode([Key: Value].self, sizeHint:)` for both
 ///   `JSONDecodable` and `CommonDecodable`) keep the **first occurrence** of duplicate keys while
 ///   still decoding and validating subsequent duplicate values, matching ``JSONPrimitiveDecoder``,
 ///   Swift Foundation's `JSONDecoder`, and Petrel's iOS 18↔26 backend parity contract. Pristine
@@ -134,7 +137,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 self.peekedMatchOffset = -1
                 self.peekedJumpOffset = -1
                 self.peekedKeyAndLeading = -1
-                if _slowPath(self.innerParser.state.depth >= JSONParserDecoder.maximumRecursionDepth) {
+                if _slowPath(self.innerParser.state.depth >= self.innerParser.state.maximumDepth) {
                     try self.innerParser.state._throwTooManyNestedContainers()
                 }
                 self.innerParser.state.depth += 1
@@ -740,7 +743,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
                 }
 
                 isFirstField = false
-                let remainingDepth = max(0, JSONParserDecoder.maximumRecursionDepth - self.innerParser.state.depth)
+                let remainingDepth = max(0, self.innerParser.state.maximumDepth - self.innerParser.state.depth)
                 try innerParser.state._fastSkipValueDecoding(maxDepth: remainingDepth)
 
                 let sep = try innerParser.state.consumeWhitespaceAndPeekDecoding()
@@ -844,7 +847,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
             
             if !midContainer {
                 // Check depth limit before creating container
-                if _slowPath(self.innerParser.state.depth >= JSONParserDecoder.maximumRecursionDepth) {
+                if _slowPath(self.innerParser.state.depth >= self.innerParser.state.maximumDepth) {
                     try self.innerParser.state._throwTooManyNestedContainers()
                 }
                 
@@ -1028,7 +1031,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         associatedValues valueDecoder: (inout StructDecoder) throws(CodingError.Decoding) -> T
     ) throws(CodingError.Decoding) -> T {
         // Check depth limit before creating container
-        guard state.depth < Self.maximumRecursionDepth else {
+        guard state.depth < state.maximumDepth else {
             throw JSONError.tooManyNestedArraysOrDictionaries(location: state.reader.sourceLocation).at(self.codingPath)
         }
 
@@ -1170,7 +1173,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         sizeHint: Int,
         decodeValue: (inout JSONParserDecoder) throws(CodingError.Decoding) -> Value
     ) throws(CodingError.Decoding) -> [Key: Value] {
-        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+        if _slowPath(state.depth >= state.maximumDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
@@ -1351,14 +1354,14 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         #if _endian(little)
         let fastStart = state.reader.readOffset
         if _fastPath((state.reader.endOffset &- fastStart) >= 2 && state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: fastStart, as: UInt16.self) == 0x5D5B) {
-            if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            if _slowPath(state.depth >= state.maximumDepth) {
                 try state._throwTooManyNestedContainersAtLocation()
             }
             state.reader.readOffset = fastStart &+ 2
             return []
         }
         #endif
-        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+        if _slowPath(state.depth >= state.maximumDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
@@ -1464,14 +1467,14 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         #if _endian(little)
         let fastStart = state.reader.readOffset
         if _fastPath((state.reader.endOffset &- fastStart) >= 2 && state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: fastStart, as: UInt16.self) == 0x5D5B) {
-            if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            if _slowPath(state.depth >= state.maximumDepth) {
                 try state._throwTooManyNestedContainersAtLocation()
             }
             state.reader.readOffset = fastStart &+ 2
             return []
         }
         #endif
-        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+        if _slowPath(state.depth >= state.maximumDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
@@ -1584,14 +1587,14 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         #if _endian(little)
         let fastStart = state.reader.readOffset
         if _fastPath((state.reader.endOffset &- fastStart) >= 2 && state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: fastStart, as: UInt16.self) == 0x5D5B) {
-            if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            if _slowPath(state.depth >= state.maximumDepth) {
                 try state._throwTooManyNestedContainersAtLocation()
             }
             state.reader.readOffset = fastStart &+ 2
             return []
         }
         #endif
-        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+        if _slowPath(state.depth >= state.maximumDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
@@ -1869,14 +1872,14 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         #if _endian(little)
         let fastStart = state.reader.readOffset
         if _fastPath((state.reader.endOffset &- fastStart) >= 2 && state.reader.bytes.unsafeLoadUnaligned(fromUncheckedByteOffset: fastStart, as: UInt16.self) == 0x5D5B) {
-            if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            if _slowPath(state.depth >= state.maximumDepth) {
                 try state._throwTooManyNestedContainersAtLocation()
             }
             state.reader.readOffset = fastStart &+ 2
             return []
         }
         #endif
-        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+        if _slowPath(state.depth >= state.maximumDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
@@ -1958,7 +1961,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @_optimize(size)
     @_lifetime(self: copy self)
     internal mutating func _decodeEmptyInlineArray() throws(CodingError.Decoding) {
-        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+        if _slowPath(state.depth >= state.maximumDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
@@ -1997,7 +2000,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @usableFromInline
     @_lifetime(self: copy self)
     internal mutating func _decodeDoublePair() throws(CodingError.Decoding) -> (Double, Double) {
-        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+        if _slowPath(state.depth >= state.maximumDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
@@ -2096,7 +2099,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         count: Int,
         decodeOne: (inout ParserState, UInt8) throws(CodingError.Decoding) -> T
     ) throws(CodingError.Decoding) {
-        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+        if _slowPath(state.depth >= state.maximumDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
@@ -2188,7 +2191,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
     @usableFromInline
     @_lifetime(self: copy self)
     internal mutating func _decodeFixedUInt8Elements(into dst: UnsafeMutablePointer<UInt8>, count: Int) throws(CodingError.Decoding) {
-        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+        if _slowPath(state.depth >= state.maximumDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
@@ -2426,7 +2429,7 @@ public struct JSONParserDecoder: JSONDecoderProtocol, ~Escapable {
         }
         #endif
 
-        if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+        if _slowPath(state.depth >= state.maximumDepth) {
             try state._throwTooManyNestedContainersAtLocation()
         }
         state.depth += 1
@@ -2887,7 +2890,7 @@ extension JSONParserDecoder {
         _ body: (Span<UInt8>) throws(CodingError.Decoding) -> T
     ) throws(CodingError.Decoding) -> T {
         if midContainer {
-            let remainingDepth = max(1, Self.maximumRecursionDepth - self.state.depth + 1)
+            let remainingDepth = max(1, state.maximumDepth - self.state.depth + 1)
             let beforeStart = self.state.reader.readOffset
             try self.state._validateAndSkipRestOfObjectLeavingCloseBraceDecoding(
                 maxDepth: remainingDepth,
@@ -2906,7 +2909,7 @@ extension JSONParserDecoder {
                 return try body(assembled.span)
             }
         } else {
-            let remainingDepth = max(0, Self.maximumRecursionDepth - self.state.depth)
+            let remainingDepth = max(0, state.maximumDepth - self.state.depth)
             _ = try self.state.consumeWhitespaceAndPeekDecoding()
             let start = self.state.reader.readOffset
             try self.state._validateAndSkipValueDecoding(
@@ -3451,7 +3454,7 @@ extension JSONParserDecoder: CommonDecoder {
                 try state._rethrowWithCodingPath(error)
             }
         case ._openbracket:
-            if _slowPath(state.depth >= Self.maximumRecursionDepth) {
+            if _slowPath(state.depth >= state.maximumDepth) {
                 try state._throwTooManyNestedContainersAtLocation()
             }
             state.depth += 1

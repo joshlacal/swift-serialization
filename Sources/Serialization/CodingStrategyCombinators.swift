@@ -74,7 +74,9 @@ public struct ArrayElementCodingStrategy<Element: CommonCodingStrategy>: CommonC
         try decoder.decodeArray { arrayDecoder throws(CodingError.Decoding) in
             var result = [Element.Value]()
             if let hint = arrayDecoder.sizeHint {
-                result.reserveCapacity(hint)
+                // A hint can come straight from an untrusted container header; cap the
+                // up-front reservation and let the array grow past it.
+                result.reserveCapacity(Swift.min(hint, 4096))
             }
             while let element = try arrayDecoder.decodeNext({ elementDecoder throws(CodingError.Decoding) in
                 try elementDecoder.decode(using: elementStrategy)

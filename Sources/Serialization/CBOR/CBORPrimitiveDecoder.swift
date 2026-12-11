@@ -90,6 +90,11 @@ public struct CBORPrimitiveDecoder: CBORDecoderProtocol {
         ) -> [(key: CBORPrimitive, value: CBORPrimitive)] {
             // Preserve non-text keys in order; collapse duplicate .textString keys (first-wins)
             // while omitting any peeked index requested to be skipped.
+            // Above 16 pairs, use a Set so a large untrusted map costs O(N), not O(N²),
+            // matching JSONPrimitiveDecoder.StructDecoder.
+            if pairs.count > 16 {
+                return _filterAndDedupLarge(pairs, skippingIndex: skippingIndex)
+            }
             var seenTextKeys = [String]()
             var out = [(key: CBORPrimitive, value: CBORPrimitive)]()
             out.reserveCapacity(pairs.count)
@@ -98,6 +103,25 @@ public struct CBORPrimitiveDecoder: CBORDecoderProtocol {
                 if case .textString(let s) = pair.key {
                     if seenTextKeys.contains(s) { continue }
                     seenTextKeys.append(s)
+                }
+                out.append(pair)
+            }
+            return out
+        }
+
+        @inline(never)
+        @_optimize(size)
+        private static func _filterAndDedupLarge(
+            _ pairs: [(key: CBORPrimitive, value: CBORPrimitive)],
+            skippingIndex: Int?
+        ) -> [(key: CBORPrimitive, value: CBORPrimitive)] {
+            var seenTextKeys = Set<String>(minimumCapacity: pairs.count)
+            var out = [(key: CBORPrimitive, value: CBORPrimitive)]()
+            out.reserveCapacity(pairs.count)
+            for (idx, pair) in pairs.enumerated() {
+                if idx == skippingIndex { continue }
+                if case .textString(let s) = pair.key {
+                    if !seenTextKeys.insert(s).inserted { continue }
                 }
                 out.append(pair)
             }

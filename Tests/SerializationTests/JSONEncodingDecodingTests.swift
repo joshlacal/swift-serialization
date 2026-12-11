@@ -1119,8 +1119,14 @@ struct JSONEncodingDecodingTests {
 }
 """.data(using: .utf8)!
         
-        let dict = try NewJSONDecoder().decode([String:Bool].self, from: json)
+        // The two keys are canonically equivalent, so they are the same Swift String: refused as a
+        // repeated key by default, merged to the first occurrence when repeats are allowed.
+        #expect(throws: (any Error).self) {
+            try NewJSONDecoder().decode([String:Bool].self, from: json)
+        }
+        let dict = try NewJSONDecoder(options: .init(rejectsDuplicateKeys: false)).decode([String:Bool].self, from: json)
         #expect(dict.count == 1)
+        #expect(dict["caf\u{E9}"] == true)
     }
     
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
@@ -2025,10 +2031,10 @@ struct JSONEncodingDecodingTests {
     //    }
     
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-    private func _run_passTest<T:Codable & JSONCodable & Equatable>(name: String, json5: Bool = false, type: T.Type, sourceLocation: SourceLocation = #_sourceLocation) {
+    private func _run_passTest<T:Codable & JSONCodable & Equatable>(name: String, json5: Bool = false, type: T.Type, options: NewJSONDecoder.Options = .init(), sourceLocation: SourceLocation = #_sourceLocation) {
         let jsonData = testData(forResource: name, withExtension: json5 ? "json5" : "json" , subdirectory: json5 ? "JSON5/pass" : "JSON/pass")!
         
-        let decoder = NewJSONDecoder()
+        let decoder = NewJSONDecoder(options: options)
         //        let decoder = json5Decoder
         
         let decoded: T
@@ -2053,7 +2059,7 @@ struct JSONEncodingDecodingTests {
         
         #expect(throws: Never.self, sourceLocation: sourceLocation) {
             // TODO: json5
-            let oldDecodedJSON = try NewJSONDecoder().decode(T.self, from: jsonData)
+            let oldDecodedJSON = try NewJSONDecoder(options: options).decode(T.self, from: jsonData)
             #expect(oldDecodedJSON == decoded)
         }
     }
@@ -2077,9 +2083,16 @@ struct JSONEncodingDecodingTests {
         _run_passTest(name: "pass10", type: JSONPass.Test10.self)
         _run_passTest(name: "pass11", type: JSONPass.Test11.self)
         _run_passTest(name: "pass12", type: JSONPass.Test12.self)
-        _run_passTest(name: "pass13", type: JSONPass.Test13.self)
+        // pass13 and pass15 repeat a key inside one object, which the default decoder refuses.
+        _run_passTest(name: "pass13", type: JSONPass.Test13.self, options: .init(rejectsDuplicateKeys: false))
         _run_passTest(name: "pass14", type: JSONPass.Test14.self)
-        _run_passTest(name: "pass15", type: JSONPass.Test15.self)
+        _run_passTest(name: "pass15", type: JSONPass.Test15.self, options: .init(rejectsDuplicateKeys: false))
+        for name in ["pass13", "pass15"] {
+            let jsonData = testData(forResource: name, withExtension: "json", subdirectory: "JSON/pass")!
+            #expect(throws: CodingError.Decoding.self, "Expected duplicate-key refusal for \(name)") {
+                _ = try NewJSONDecoder().decode(JSONPrimitive.self, from: jsonData.bytes)
+            }
+        }
     }
     
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)

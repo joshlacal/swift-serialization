@@ -26,6 +26,18 @@ import WASILibc
 #endif
 #endif
 
+/// The most elements the decoder reserves storage for before it has decoded any of them.
+///
+/// A container header's count is checked only against the bytes left in the input, and every
+/// nested level is checked against the same tail. Reserving the declared count at each level
+/// lets a small input reserve gigabytes (for example 64 nested headers of one million elements
+/// each, followed by one megabyte of padding). Collections still grow normally past this.
+@inlinable
+@inline(__always)
+internal func _cborCappedReservation(_ count: Int) -> Int {
+    count < 4096 ? count : 4096
+}
+
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 @frozen
 public struct CBORParserDecoder: CBORDecoderProtocol, ~Escapable {
@@ -1544,7 +1556,7 @@ extension CBORParserDecoder {
         try decodeDictionary { dictDecoder throws(CodingError.Decoding) in
             var result = [Key: Value]()
             if let hint = dictDecoder.sizeHint, hint > 0 {
-                result.reserveCapacity(hint)
+                result.reserveCapacity(_cborCappedReservation(hint))
             } else if sizeHint > 0 {
                 result.reserveCapacity(sizeHint)
             }
@@ -1577,7 +1589,7 @@ extension CBORParserDecoder {
         try decodeDictionary { dictDecoder throws(CodingError.Decoding) in
             var result = [Key: Value]()
             if let hint = dictDecoder.sizeHint, hint > 0 {
-                result.reserveCapacity(hint)
+                result.reserveCapacity(_cborCappedReservation(hint))
             } else if sizeHint > 0 {
                 result.reserveCapacity(sizeHint)
             }
@@ -1619,7 +1631,7 @@ extension CBORParserDecoder {
         }
         return try decodeArray { arrayDecoder throws(CodingError.Decoding) in
             var result = [Element]()
-            let reserve = max(sizeHint, arrayDecoder.sizeHint ?? 0)
+            let reserve = max(sizeHint, _cborCappedReservation(arrayDecoder.sizeHint ?? 0))
             if reserve > 0 { result.reserveCapacity(reserve) }
             try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
                 result.append(try Element.decode(from: &elementDecoder))
@@ -1642,7 +1654,7 @@ extension CBORParserDecoder {
             defer { state.currentTopCodingPathNode = savedParent }
             var arrayDecoder = try ArrayDecoder(parserState: self.state, midContainer: false)
             var result = [Element]()
-            let reserve = max(sizeHint, arrayDecoder.sizeHint ?? 0)
+            let reserve = max(sizeHint, _cborCappedReservation(arrayDecoder.sizeHint ?? 0))
             if reserve > 0 { result.reserveCapacity(reserve) }
             while try arrayDecoder._hasNext() {
                 arrayDecoder.innerParser.state.currentTopCodingPathNode.pointee.incrementArrayIndex()
@@ -1674,7 +1686,7 @@ extension CBORParserDecoder {
         #endif
         return try decodeArray { arrayDecoder throws(CodingError.Decoding) in
             var result = [Element]()
-            let reserve = max(sizeHint, arrayDecoder.sizeHint ?? 0)
+            let reserve = max(sizeHint, _cborCappedReservation(arrayDecoder.sizeHint ?? 0))
             if reserve > 0 { result.reserveCapacity(reserve) }
             try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
                 result.append(try Element.decode(from: &elementDecoder))
@@ -1898,7 +1910,7 @@ extension CBORParserDecoder {
         if major == 4 && state.options[].bytesCodingStrategy == .array {
             var bytes = [UInt8]()
             try decodeArray { arrayDecoder throws(CodingError.Decoding) in
-                if let hint = arrayDecoder.sizeHint, hint > 0 { bytes.reserveCapacity(hint) }
+                if let hint = arrayDecoder.sizeHint, hint > 0 { bytes.reserveCapacity(_cborCappedReservation(hint)) }
                 try arrayDecoder.decodeEachElement { elementDecoder throws(CodingError.Decoding) in
                     bytes.append(try elementDecoder.decode(UInt8.self))
                 }
@@ -2358,7 +2370,7 @@ extension CBORParserDecoder {
         case 4:
             var elements = [CBORPrimitive]()
             try decodeArray { arr throws(CodingError.Decoding) in
-                if let hint = arr.sizeHint, hint > 0 { elements.reserveCapacity(hint) }
+                if let hint = arr.sizeHint, hint > 0 { elements.reserveCapacity(_cborCappedReservation(hint)) }
                 try arr.decodeEachElement { el throws(CodingError.Decoding) in
                     elements.append(try el.decodeCBORPrimitive())
                 }
@@ -2367,7 +2379,7 @@ extension CBORParserDecoder {
         case 5:
             var pairs = [(key: CBORPrimitive, value: CBORPrimitive)]()
             try decodeStruct { mapDec throws(CodingError.Decoding) in
-                if let hint = mapDec.sizeHint, hint > 0 { pairs.reserveCapacity(hint) }
+                if let hint = mapDec.sizeHint, hint > 0 { pairs.reserveCapacity(_cborCappedReservation(hint)) }
                 try mapDec.decodeEachKey { keyDec throws(CodingError.Decoding) in
                     let k = try keyDec.decodeCBORPrimitive()
                     pairs.append((key: k, value: .null))

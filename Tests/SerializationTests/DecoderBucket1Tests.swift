@@ -428,7 +428,7 @@ struct DecoderBucket1Tests {
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
     @Test("Item 6: duplicate $type keys (first wins; second is still validated)")
     func item6DuplicateTypeKeys() throws {
-        let decoder = NewJSONDecoder()
+        let decoder = NewJSONDecoder(options: .init(rejectsDuplicateKeys: false))
 
         let dupFirst = #"{"$type":"first","$type":"second","name":"x","count":1}"#
         let m1 = try decoder.decode(Item6UnionMode1.self, from: Array(dupFirst.utf8).span.bytes)

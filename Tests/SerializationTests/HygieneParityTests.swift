@@ -138,14 +138,22 @@ private struct ColdGenericBox<T: JSONDecodable>: JSONDecodable {
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
 private func decodeColdGeneric<T: JSONDecodable>(
     _ type: T.Type,
-    from bytes: RawSpan
+    from bytes: RawSpan,
+    options: NewJSONDecoder.Options = .init()
 ) throws(CodingError.Decoding) -> T {
-    try NewJSONDecoder().decode(ColdGenericBox<T>.self, from: bytes).value
+    try NewJSONDecoder(options: options).decode(ColdGenericBox<T>.self, from: bytes).value
+}
+
+/// Decoder options that accept repeated keys and keep the first occurrence, for the
+/// first-wins parity tests (the default refuses repeated keys).
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+private var firstWinsOptions: NewJSONDecoder.Options {
+    .init(rejectsDuplicateKeys: false)
 }
 
 @available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
-private func decodeViaAdaptor<T: Decodable>(_ type: T.Type, from json: String) throws -> T {
-    let prim = try NewJSONDecoder().decode(JSONPrimitive.self, from: Array(json.utf8).span.bytes)
+private func decodeViaAdaptor<T: Decodable>(_ type: T.Type, from json: String, options: NewJSONDecoder.Options = .init()) throws -> T {
+    let prim = try NewJSONDecoder(options: options).decode(JSONPrimitive.self, from: Array(json.utf8).span.bytes)
     let adaptor = AdaptorDecoder(value: prim, decoderContext: .init(userInfo: [:], options: .init()), codingPath: [])
     return try T(from: adaptor)
 }
@@ -163,21 +171,21 @@ struct HygieneParityTests {
             let bytes = Array(json.utf8)
 
             // Fast concrete JSONParserDecoder path
-            let fast = try NewJSONDecoder().decode(SingleFieldDupFixture.self, from: bytes.span.bytes)
+            let fast = try NewJSONDecoder(options: firstWinsOptions).decode(SingleFieldDupFixture.self, from: bytes.span.bytes)
             #expect(fast.a == 1)
 
             // Cold generic JSONDecoderProtocol path on JSONParserDecoder
-            let coldParser = try decodeColdGeneric(SingleFieldDupFixture.self, from: bytes.span.bytes)
+            let coldParser = try decodeColdGeneric(SingleFieldDupFixture.self, from: bytes.span.bytes, options: firstWinsOptions)
             #expect(coldParser.a == 1)
 
             // JSONPrimitiveDecoder path
-            let prim = try NewJSONDecoder().decode(JSONPrimitive.self, from: bytes.span.bytes)
-            var primDec = JSONPrimitiveDecoder(value: prim)
+            let prim = try NewJSONDecoder(options: firstWinsOptions).decode(JSONPrimitive.self, from: bytes.span.bytes)
+            var primDec = JSONPrimitiveDecoder(value: prim, options: firstWinsOptions)
             let fromPrim = try SingleFieldDupFixture.decode(from: &primDec)
             #expect(fromPrim.a == 1)
 
             // AdaptorDecoder path
-            let fromAdaptor = try decodeViaAdaptor(SingleFieldDecodableFixture.self, from: json)
+            let fromAdaptor = try decodeViaAdaptor(SingleFieldDecodableFixture.self, from: json, options: firstWinsOptions)
             #expect(fromAdaptor.a == 1)
         }
 
@@ -185,34 +193,34 @@ struct HygieneParityTests {
         let malformed = #"{"a":1,"a":tru}"#
         let badBytes = Array(malformed.utf8)
         #expect(throws: CodingError.Decoding.self) {
-            _ = try NewJSONDecoder().decode(SingleFieldDupFixture.self, from: badBytes.span.bytes)
+            _ = try NewJSONDecoder(options: firstWinsOptions).decode(SingleFieldDupFixture.self, from: badBytes.span.bytes)
         }
         #expect(throws: CodingError.Decoding.self) {
-            _ = try decodeColdGeneric(SingleFieldDupFixture.self, from: badBytes.span.bytes)
+            _ = try decodeColdGeneric(SingleFieldDupFixture.self, from: badBytes.span.bytes, options: firstWinsOptions)
         }
         #expect(throws: CodingError.Decoding.self) {
-            let prim = try NewJSONDecoder().decode(JSONPrimitive.self, from: badBytes.span.bytes)
-            var primDec = JSONPrimitiveDecoder(value: prim)
+            let prim = try NewJSONDecoder(options: firstWinsOptions).decode(JSONPrimitive.self, from: badBytes.span.bytes)
+            var primDec = JSONPrimitiveDecoder(value: prim, options: firstWinsOptions)
             _ = try SingleFieldDupFixture.decode(from: &primDec)
         }
         #expect(throws: (any Error).self) {
-            _ = try decodeViaAdaptor(SingleFieldDecodableFixture.self, from: malformed)
+            _ = try decodeViaAdaptor(SingleFieldDecodableFixture.self, from: malformed, options: firstWinsOptions)
         }
 
         // 3. Leading null on optional property is preserved on duplicate non-null value
         for json in [#"{"a":null,"a":2,"b":"ok"}"#, #"{"b":"ok","a":null,"a":"bad"}"#] {
             let bytes = Array(json.utf8)
-            let fast = try NewJSONDecoder().decode(OptionalDupFixture.self, from: bytes.span.bytes)
+            let fast = try NewJSONDecoder(options: firstWinsOptions).decode(OptionalDupFixture.self, from: bytes.span.bytes)
             #expect(fast == OptionalDupFixture(a: nil, b: "ok"))
 
-            let cold = try decodeColdGeneric(OptionalDupFixture.self, from: bytes.span.bytes)
+            let cold = try decodeColdGeneric(OptionalDupFixture.self, from: bytes.span.bytes, options: firstWinsOptions)
             #expect(cold == OptionalDupFixture(a: nil, b: "ok"))
 
-            let prim = try NewJSONDecoder().decode(JSONPrimitive.self, from: bytes.span.bytes)
-            var primDec = JSONPrimitiveDecoder(value: prim)
+            let prim = try NewJSONDecoder(options: firstWinsOptions).decode(JSONPrimitive.self, from: bytes.span.bytes)
+            var primDec = JSONPrimitiveDecoder(value: prim, options: firstWinsOptions)
             #expect(try OptionalDupFixture.decode(from: &primDec) == OptionalDupFixture(a: nil, b: "ok"))
 
-            #expect(try decodeViaAdaptor(OptionalDecodableFixture.self, from: json) == OptionalDecodableFixture(a: nil, b: "ok"))
+            #expect(try decodeViaAdaptor(OptionalDecodableFixture.self, from: json, options: firstWinsOptions) == OptionalDecodableFixture(a: nil, b: "ok"))
         }
     }
 
@@ -232,17 +240,17 @@ struct HygieneParityTests {
         let json = "{" + pairs.joined(separator: ",") + "}"
         let bytes = Array(json.utf8)
 
-        let decodedFast = try NewJSONDecoder().decode(Wide66PropsFixture.self, from: bytes.span.bytes)
+        let decodedFast = try NewJSONDecoder(options: firstWinsOptions).decode(Wide66PropsFixture.self, from: bytes.span.bytes)
         #expect(decodedFast.p00 == 0)
         #expect(decodedFast.p63 == 63)
         #expect(decodedFast.p64 == 64)
         #expect(decodedFast.p65 == 65)
 
-        let decodedCold = try decodeColdGeneric(Wide66PropsFixture.self, from: bytes.span.bytes)
+        let decodedCold = try decodeColdGeneric(Wide66PropsFixture.self, from: bytes.span.bytes, options: firstWinsOptions)
         #expect(decodedCold == decodedFast)
 
-        let prim = try NewJSONDecoder().decode(JSONPrimitive.self, from: bytes.span.bytes)
-        var primDec = JSONPrimitiveDecoder(value: prim)
+        let prim = try NewJSONDecoder(options: firstWinsOptions).decode(JSONPrimitive.self, from: bytes.span.bytes)
+        var primDec = JSONPrimitiveDecoder(value: prim, options: firstWinsOptions)
         let decodedPrim = try Wide66PropsFixture.decode(from: &primDec)
         #expect(decodedPrim == decodedFast)
     }
